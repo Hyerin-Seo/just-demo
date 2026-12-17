@@ -13,3 +13,5 @@ export * from "./embed-mount";
 export * from "./attachments";
 export { PdfViewer, dataUrlToBytes, renderPdfCover, type PdfViewerOptions } from "./pdf-viewer";
 export { htmlToMarkdown } from "./html-to-markdown";
+export * from "./blocks";
+export { blockHandles, slashCompletion } from "./block-handle";

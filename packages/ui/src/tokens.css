@@ -456,6 +456,16 @@ button {
   color: var(--text-muted);
   display: flex;
 }
+.menu-heading {
+  padding: var(--size-2-2) var(--size-4-2) var(--size-2-1);
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
+.menu-item-icon.mod-submenu {
+  width: auto;
+  color: var(--text-faint);
+  margin-inline-start: auto;
+}
 .menu-item-hotkey {
   color: var(--text-faint);
   font-size: var(--font-ui-smaller);

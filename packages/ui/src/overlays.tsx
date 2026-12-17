@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { Check } from "lucide-react";
+import { Check, ChevronRight } from "lucide-react";
 
 /* ------------------------------------------------------------------ */
 /* Tiny external store helper                                          */
@@ -38,8 +38,11 @@ export type MenuItem =
       disabled?: boolean;
       warning?: boolean;
       hotkey?: string;
+      /** Items of a submenu that opens to the right on hover. */
+      submenu?: MenuItem[];
     }
-  | { separator: true };
+  | { separator: true }
+  | { heading: string };
 
 interface MenuState {
   x: number;
@@ -71,7 +74,7 @@ function MenuView({ state }: { state: MenuState }) {
   const ref = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ x: state.x, y: state.y });
   const actionable = state.items
-    .map((it, i) => ("separator" in it || it.disabled ? -1 : i))
+    .map((it, i) => (!("title" in it) || it.disabled ? -1 : i))
     .filter((i) => i >= 0);
   const [sel, setSel] = useState(-1);
 
@@ -106,8 +109,9 @@ function MenuView({ state }: { state: MenuState }) {
         e.preventDefault();
         e.stopPropagation();
         const it = state.items[sel];
+        if (it && "title" in it && it.submenu) return;
         closeMenu();
-        if (it && !("separator" in it)) it.onClick?.();
+        if (it && "title" in it) it.onClick?.();
       }
     };
     const onBlur = () => closeMenu();
@@ -123,19 +127,65 @@ function MenuView({ state }: { state: MenuState }) {
     };
   }, [state, sel, actionable]);
 
+  const [sub, setSub] = useState<{ index: number; x: number; y: number } | null>(null);
+
   return (
     <div className="menu" ref={ref} style={{ left: pos.x, top: pos.y }} onContextMenu={(e) => e.preventDefault()} role="menu">
-      {state.items.map((it, i) =>
+      <MenuItems
+        items={state.items}
+        sel={sel}
+        setSel={setSel}
+        openSub={sub?.index ?? -1}
+        onSubmenu={(index, el) => {
+          if (index < 0 || !el) return setSub(null);
+          const r = el.getBoundingClientRect();
+          setSub({ index, x: r.right + 2, y: r.top - 5 });
+        }}
+      />
+      {sub && (() => {
+        const it = state.items[sub.index];
+        return it && "title" in it && it.submenu ? <SubMenu items={it.submenu} at={sub} /> : null;
+      })()}
+    </div>
+  );
+}
+
+function MenuItems(props: {
+  items: MenuItem[];
+  sel: number;
+  setSel: (i: number) => void;
+  openSub: number;
+  onSubmenu: (index: number, el: HTMLElement | null) => void;
+}) {
+  const { items, sel, setSel, openSub, onSubmenu } = props;
+  return (
+    <>
+      {items.map((it, i) =>
         "separator" in it ? (
           <div key={i} className="menu-separator" />
+        ) : "heading" in it ? (
+          <div key={i} className="menu-heading">
+            {it.heading}
+          </div>
         ) : (
           <div
             key={i}
             role="menuitem"
-            className={cx("menu-item", it.disabled && "is-disabled", it.warning && "is-warning", sel === i && "is-selected")}
-            onMouseEnter={() => setSel(i)}
+            aria-haspopup={it.submenu ? "menu" : undefined}
+            className={cx(
+              "menu-item",
+              it.disabled && "is-disabled",
+              it.warning && "is-warning",
+              (sel === i || openSub === i) && "is-selected",
+              it.submenu && "has-submenu",
+            )}
+            onMouseEnter={(e) => {
+              setSel(i);
+              onSubmenu(it.submenu ? i : -1, e.currentTarget);
+            }}
             onMouseLeave={() => setSel(-1)}
-            onClick={() => {
+            onClick={(e) => {
+              if (it.submenu) return onSubmenu(i, e.currentTarget);
               closeMenu();
               it.onClick?.();
             }}
@@ -148,9 +198,35 @@ function MenuView({ state }: { state: MenuState }) {
                 <Check size={14} />
               </div>
             )}
+            {it.submenu && (
+              <div className="menu-item-icon mod-submenu">
+                <ChevronRight size={14} />
+              </div>
+            )}
           </div>
         ),
       )}
+    </>
+  );
+}
+
+/** A submenu: a second .menu beside its item, kept inside the parent so outside clicks still work. */
+function SubMenu({ items, at }: { items: MenuItem[]; at: { x: number; y: number } }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState({ x: at.x, y: at.y });
+  const [sel, setSel] = useState(-1);
+  useLayoutEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    let { x, y } = at;
+    if (x + r.width > window.innerWidth - 4) x = Math.max(4, at.x - r.width - (el.parentElement?.getBoundingClientRect().width ?? 0) - 4);
+    if (y + r.height > window.innerHeight - 4) y = Math.max(4, window.innerHeight - r.height - 4);
+    setPos({ x, y });
+  }, [at]);
+  return (
+    <div className="menu mod-submenu" ref={ref} style={{ left: pos.x, top: pos.y }} role="menu">
+      <MenuItems items={items} sel={sel} setSel={setSel} openSub={-1} onSubmenu={() => {}} />
     </div>
   );
 }

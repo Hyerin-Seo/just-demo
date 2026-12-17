@@ -30,6 +30,7 @@ import { editorHost, livePreview, sourceModeLinks, type EditorHost } from "./liv
 import { obsidianSyntax } from "./syntax";
 import { htmlToMarkdown } from "./html-to-markdown";
 import { dragManager } from "@just-demo/ui";
+import { blockHandles, slashCompletion, slashGlyph } from "./block-handle";
 
 /** Highlight classes named after Obsidian's CodeMirror classes so its CSS conventions apply. */
 export const obsidianHighlight = HighlightStyle.define([
@@ -81,7 +82,7 @@ export const modeCompartment = new Compartment();
 export const hostCompartment = new Compartment();
 
 export function modeExtension(mode: EditorMode): Extension {
-  return mode === "live" ? livePreview() : sourceModeLinks();
+  return mode === "live" ? [livePreview(), blockHandles()] : sourceModeLinks();
 }
 
 const foldMarker = (open: boolean) => {
@@ -131,11 +132,13 @@ export function createEditorExtensions(opts: EditorOptions): Extension[] {
     closeBrackets(),
     markdownLanguage.data.of({ closeBrackets: { brackets: ["(", "[", "{", "`"] } }),
     autocompletion({
-      override: [wikiLinkCompletion(opts.host), tagCompletion(opts.host)],
+      override: [wikiLinkCompletion(opts.host), tagCompletion(opts.host), slashCompletion],
       icons: false,
       defaultKeymap: true,
       closeOnBlur: true,
       maxRenderedOptions: 50,
+      addToOptions: [slashGlyph],
+      optionClass: (c) => (c.type === "slash" ? "mod-slash" : ""),
     }),
     search({ top: true }),
     highlightSelectionMatches({ minSelectionLength: 3, wholeWords: true }),

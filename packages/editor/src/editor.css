@@ -867,6 +867,30 @@
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
 }
+/* "/" menu rows: glyph + label on one line; the section name above them */
+.cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash {
+  flex-direction: row;
+  align-items: center;
+  gap: 10px;
+  font-size: var(--font-ui-medium);
+}
+.cm-slash-glyph {
+  width: 22px;
+  flex: none;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+.cm-tooltip.cm-tooltip-autocomplete completion-section {
+  display: list-item;
+  list-style: none;
+  padding: 6px 10px 2px;
+  border: 0;
+  opacity: 1;
+  color: var(--text-faint);
+  font-size: var(--font-ui-smaller);
+}
 .cm-completionMatchedText {
   text-decoration: none;
   color: var(--text-accent);
@@ -1435,4 +1459,115 @@
 .pdf-viewer .textLayer .mod-link-selection {
   background-color: var(--text-highlight-bg, rgba(255, 208, 0, 0.4));
   border-radius: 2px;
+}
+
+/* ---------- Block handle (Jenni's + ⋮⋮ ✨ beside a hovered block) ---------- */
+.cm-block-handle {
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 120ms ease;
+}
+.cm-block-handle.is-visible {
+  opacity: 1;
+  pointer-events: auto;
+}
+.cm-block-handle-button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 24px;
+  border-radius: var(--radius-s);
+  color: var(--text-faint);
+  cursor: var(--cursor, pointer);
+}
+.cm-block-handle-button svg {
+  width: 16px;
+  height: 16px;
+}
+.cm-block-handle-button:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+.cm-block-handle-button.mod-drag {
+  width: 18px;
+  cursor: grab;
+}
+.cm-block-handle-button.mod-ai {
+  color: var(--color-purple, #8a5cf5);
+}
+.is-dragging-block,
+.is-dragging-block * {
+  cursor: grabbing !important;
+}
+/* The block whose menu is open, or that is being dragged */
+.markdown-source-view .cm-line.cm-block-selected {
+  background: hsla(var(--interactive-accent-hsl), 0.14);
+}
+.markdown-source-view .cm-line.cm-block-selected.is-first {
+  border-top-left-radius: var(--radius-s);
+  border-top-right-radius: var(--radius-s);
+}
+.markdown-source-view .cm-line.cm-block-selected.is-last {
+  border-bottom-left-radius: var(--radius-s);
+  border-bottom-right-radius: var(--radius-s);
+}
+.is-dragging-block .cm-line.cm-block-selected {
+  opacity: 0.45;
+}
+/* Where the block will land: a line with a dot at its start */
+.cm-block-drop-indicator {
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 2px;
+  background: var(--interactive-accent);
+  border-radius: 1px;
+  pointer-events: none;
+  z-index: 5;
+  display: none;
+}
+.cm-block-drop-indicator.is-visible {
+  display: block;
+}
+.cm-block-drop-indicator::before {
+  content: "";
+  position: absolute;
+  left: -5px;
+  top: -4px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--interactive-accent);
+}
+/* What is being dragged, under the pointer */
+.cm-block-drag-ghost {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 80;
+  max-width: 420px;
+  padding: 4px 10px;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  box-shadow: var(--shadow-s);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  opacity: 0.9;
+}
+/* Live Preview keeps room left of the text for the block handle (and a heading's fold arrow). */
+.markdown-source-view.is-live-preview .view-scroller {
+  padding-inline-start: max(var(--block-handle-room, 96px), 32px);
 }
