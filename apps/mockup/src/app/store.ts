@@ -1,0 +1,313 @@
+import { useSyncExternalStore } from "react";
+import { Vault, loadVault, normalizePath, persistVault, type TFile } from "@just-demo/vault";
+import { ExplorerModel, type ExplorerPersisted } from "@just-demo/file-explorer";
+import { LayoutModel, type LayoutState, type ViewState } from "@just-demo/tab-layout";
+import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, type DocStats, type MarkdownViewApi, type ViewMode } from "@just-demo/editor";
+import { notice } from "@just-demo/ui";
+import { buildSampleVault } from "../sample-vault";
+import { outlineIndexText, retargetOutlineFiles } from "../outline/outline-document";
+import { DEMO_VAULT_ID, resolveCurrentVault, vaultKeyPrefix } from "./vaults";
+
+/** The vault this browser tab shows (Obsidian: one vault per window). */
+export const currentVault = resolveCurrentVault();
+const KEY = vaultKeyPrefix(currentVault.id);
+const storage = typeof localStorage !== "undefined" ? localStorage : null;
+
+function load<T>(name: string): T | null {
+  try {
+    const raw = storage?.getItem(KEY + name);
+    return raw ? (JSON.parse(raw) as T) : null;
+  } catch {
+    return null;
+  }
+}
+function save(name: string, value: unknown) {
+  try {
+    storage?.setItem(KEY + name, JSON.stringify(value));
+  } catch {
+    /* ignore quota */
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* tiny store                                                          */
+/* ------------------------------------------------------------------ */
+
+export function createStore<T extends object>(initial: T, persistAs?: string) {
+  let value: T = persistAs ? { ...initial, ...(load<Partial<T>>(persistAs) ?? {}) } : initial;
+  const subs = new Set<() => void>();
+  const store = {
+    get: () => value,
+    set: (patch: Partial<T>) => {
+      value = { ...value, ...patch };
+      if (persistAs) save(persistAs, value);
+      subs.forEach((s) => s());
+    },
+    subscribe: (fn: () => void) => {
+      subs.add(fn);
+      return () => subs.delete(fn);
+    },
+  };
+  return store;
+}
+
+export function useStore<T extends object>(store: { get: () => T; subscribe: (fn: () => void) => () => void }): T {
+  return useSyncExternalStore(store.subscribe, store.get);
+}
+
+/* ------------------------------------------------------------------ */
+/* settings / ui state                                                 */
+/* ------------------------------------------------------------------ */
+
+export interface Settings {
+  theme: "light" | "dark";
+  readableLineWidth: boolean;
+  showInlineTitle: boolean;
+  defaultMode: Exclude<ViewMode, "reading">;
+  confirmDelete: boolean;
+  leftOpen: boolean;
+  rightOpen: boolean;
+  leftWidth: number;
+  rightWidth: number;
+  leftTab: "files" | "search" | "tags";
+  rightTab: "outline" | "backlinks" | "outgoing";
+  /** Settings → Editor → "Convert pasted HTML to Markdown". */
+  autoConvertHtml: boolean;
+  /** Settings → Files and links → "Default location for new attachments" ("/", "./", "./sub" or a folder). */
+  attachmentFolderPath: string;
+  /** Outliner settings: how big an attached file looks, per kind (image, pdf…). */
+  outlineFileDisplay: Record<string, "title" | "small" | "large">;
+}
+
+const prefersDark = typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
+
+export const settings = createStore<Settings>(
+  {
+    theme: prefersDark ? "dark" : "light",
+    readableLineWidth: true,
+    showInlineTitle: true,
+    defaultMode: "live",
+    confirmDelete: true,
+    leftOpen: true,
+    rightOpen: true,
+    leftWidth: 300,
+    rightWidth: 280,
+    leftTab: "files",
+    rightTab: "outline",
+    autoConvertHtml: true,
+    attachmentFolderPath: "/",
+    outlineFileDisplay: {},
+  },
+  "settings",
+);
+
+export const ui = createStore<{
+  stats: DocStats | null;
+  cursorLine: number;
+  searchQuery: string;
+  searchFocus: number;
+  recent: string[];
+}>({ stats: null, cursorLine: 0, searchQuery: "", searchFocus: 0, recent: load<string[]>("recent") ?? [] });
+
+/** Per-tab one-shot requests (focus the editor, scroll to a line). */
+export const tabRequests = createStore<{ focus: Record<string, number>; reveal: Record<string, { line: number; nonce: number }> }>({
+  focus: {},
+  reveal: {},
+});
+let nonce = 0;
+function requestFocus(tabId: string) {
+  tabRequests.set({ focus: { ...tabRequests.get().focus, [tabId]: ++nonce } });
+}
+function requestReveal(tabId: string, line: number) {
+  tabRequests.set({ reveal: { ...tabRequests.get().reveal, [tabId]: { line, nonce: ++nonce } } });
+}
+
+/** API of the editor in the focused tab (outline, editor commands). */
+export const activeEditor: { api: MarkdownViewApi | null } = { api: null };
+
+/* ------------------------------------------------------------------ */
+/* vault / explorer / layout                                           */
+/* ------------------------------------------------------------------ */
+
+export let vault: Vault =
+  loadVault(storage ?? memoryStorage(), KEY + "vault") ?? (currentVault.id === DEMO_VAULT_ID ? buildSampleVault() : new Vault({ name: currentVault.name }));
+vault.name = currentVault.name;
+vault.registerTextExtractor("outline", outlineIndexText);
+let warnedQuota = false;
+let stopPersist = persistVault(vault, storage ?? memoryStorage(), KEY + "vault", 250, () => {
+  // Big attachments can outgrow the browser's storage; the vault keeps working until reload.
+  if (warnedQuota) return;
+  warnedQuota = true;
+  notice("Browser storage is full: changes from now on are kept only until you reload.", 8000);
+});
+
+export const explorer = new ExplorerModel(vault, load<ExplorerPersisted>("explorer") ?? { expanded: ["1. 프로젝트", "1. 프로젝트/AI 문서 어시스턴트"] });
+explorer.subscribe(() => save("explorer", explorer.persisted()));
+
+export const layout = new LayoutModel(load<LayoutState>("layout"));
+layout.subscribe(() => save("layout", layout.serialize()));
+if (!load("layout") && vault.getFileByPath("Welcome.md")) layout.open(viewFor(vault.getFileByPath("Welcome.md")!), "current");
+
+function wireVault(v: Vault) {
+  return v.subscribe((e) => {
+    if (e.type === "rename") {
+      layout.renamePath(e.oldPath, e.file.path);
+      // Files attached to outline bullets follow the rename (a folder rename moves everything inside).
+      const moved = e.file.path;
+      const moves = v
+        .getFiles()
+        .filter((f) => f.path === moved || f.path.startsWith(moved + "/"))
+        .map((f) => ({ file: f, oldPath: e.oldPath + f.path.slice(moved.length) }));
+      queueMicrotask(() => retargetOutlineFiles(v, moves));
+      const map = (p: string) => (p === e.oldPath ? e.file.path : p.startsWith(e.oldPath + "/") ? e.file.path + p.slice(e.oldPath.length) : p);
+      setRecent(ui.get().recent.map(map));
+    }
+    if (e.type === "delete") {
+      layout.removePath(e.path);
+      setRecent(ui.get().recent.filter((p) => p !== e.path && !p.startsWith(e.path + "/")));
+    }
+  });
+}
+wireVault(vault);
+
+function memoryStorage() {
+  const m = new Map<string, string>();
+  return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => void m.set(k, v), removeItem: (k: string) => void m.delete(k) };
+}
+
+/** Wipe local changes and reload the original demo vault. */
+export function resetDemo() {
+  stopPersist();
+  for (const k of ["vault", "layout", "explorer", "recent"]) storage?.removeItem(KEY + k);
+  location.reload();
+}
+
+/* ------------------------------------------------------------------ */
+/* opening files                                                       */
+/* ------------------------------------------------------------------ */
+
+const IMAGE: readonly string[] = IMAGE_EXTENSIONS;
+
+export function viewTypeFor(file: TFile): string {
+  if (file.extension === "md") return "markdown";
+  if (IMAGE.includes(file.extension)) return "image";
+  if (file.extension === "pdf") return "pdf";
+  if (file.extension === "outline") return "outline";
+  if (AUDIO_EXTENSIONS.includes(file.extension)) return "audio";
+  if (VIDEO_EXTENSIONS.includes(file.extension)) return "video";
+  return file.extension || "unknown";
+}
+
+export function viewFor(file: TFile, mode?: ViewMode): ViewState {
+  return { type: viewTypeFor(file), path: file.path, ...(file.extension === "md" ? { mode: mode ?? settings.get().defaultMode } : {}) };
+}
+
+function setRecent(list: string[]) {
+  const uniq = [...new Set(list)].slice(0, 30);
+  ui.set({ recent: uniq });
+  save("recent", uniq);
+}
+
+export type OpenHow = "current" | "tab" | "split" | "split-down";
+
+export function openFile(path: string, how: OpenHow = "current", opts: { focus?: boolean; line?: number; state?: Record<string, unknown> } = {}): string | null {
+  const file = vault.getFileByPath(path);
+  if (!file) return null;
+  const active = layout.getActiveTab();
+  const keepMode = how === "current" && active && !active.pinned && typeof active.view.mode === "string" ? (active.view.mode as ViewMode) : undefined;
+  const mode = how === "split" ? "split-right" : how === "split-down" ? "split-down" : how;
+  const tabId = layout.open({ ...viewFor(file, keepMode), ...opts.state }, mode);
+  setRecent([path, ...ui.get().recent]);
+  if (opts.line !== undefined) requestReveal(tabId, opts.line);
+  if (opts.focus !== false) requestFocus(tabId);
+  return tabId;
+}
+
+/** Follow a link the way Obsidian does: resolve, jump to #heading, or create the missing note. */
+export function openLinkText(linktext: string, sourcePath: string, newTab: boolean) {
+  const hash = linktext.indexOf("#");
+  const target = hash === -1 ? linktext : linktext.slice(0, hash);
+  const sub = hash === -1 ? "" : linktext.slice(hash + 1).replace(/^\^/, "");
+  let file = target ? vault.resolveLink(target, sourcePath) : vault.getFileByPath(sourcePath);
+  if (!file) {
+    const path = normalizePath(/\.[a-z0-9]+$/i.test(target) ? target : `${target}.md`);
+    try {
+      file = vault.create(path, "");
+      notice(`Created "${file.basename}"`);
+    } catch (err) {
+      notice(String((err as Error).message));
+      return;
+    }
+  }
+  let line: number | undefined;
+  const rawSub = hash === -1 ? "" : linktext.slice(hash + 1);
+  if (rawSub.startsWith("^") && file.extension === "md") {
+    line = blockLine(vault.read(file), rawSub.slice(1));
+  } else if (sub && file.extension === "md") {
+    const last = sub.split("#").pop()!.toLowerCase();
+    line = vault.getHeadings(file).find((h) => h.text.toLowerCase() === last)?.line;
+  }
+  // [[file.pdf#page=3]] opens that page; [[x.outline#nodeId]] zooms into that bullet.
+  const state: Record<string, unknown> = { nonce: Date.now() };
+  if (file.extension === "pdf") {
+    const q = new URLSearchParams(rawSub);
+    state.page = Number(q.get("page")) || 1;
+    state.selection = q.get("selection");
+  }
+  if (file.extension === "outline") state.zoom = rawSub || null;
+  const sameTab = !newTab && file.path === sourcePath && layout.getActiveTab()?.view.path === sourcePath;
+  if (sameTab && line !== undefined) {
+    activeEditor.api?.scrollToLine(line);
+    return;
+  }
+  const active = layout.getActiveTab();
+  if (!newTab && active?.view.path === file.path && file.extension !== "md") {
+    layout.updateViewState(active.id, state);
+    return;
+  }
+  openFile(file.path, newTab ? "tab" : "current", { line, state: file.extension === "md" ? undefined : state });
+}
+
+/** 0-based line of block `^id` (a standalone `^id` line marks the block above it). */
+export function blockLine(text: string, id: string): number | undefined {
+  const lines = text.split("\n");
+  const re = new RegExp(`(^|\\s)\\^${id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\s*$`);
+  const i = lines.findIndex((l) => re.test(l));
+  if (i === -1) return undefined;
+  if (lines[i].trim() !== `^${id}`) return i;
+  let j = i - 1;
+  while (j > 0 && !lines[j].trim()) j--;
+  // Back to the first line of that paragraph / list.
+  while (j > 0 && lines[j - 1].trim()) j--;
+  return Math.max(0, j);
+}
+
+export function createNewNote(how: OpenHow = "current", folder = "") {
+  const path = vault.getAvailablePathInFolder(folder, "Untitled", "md");
+  const file = vault.create(path, "");
+  const active = layout.getActiveTab();
+  const where = how === "current" && active && active.view.type !== "empty" ? "tab" : how;
+  const tabId = openFile(file.path, where, { focus: false });
+  // Obsidian focuses the inline title with the name selected.
+  setTimeout(() => {
+    const leaf = document.querySelector(".workspace-leaf.mod-active .inline-title") as HTMLElement | null;
+    if (!leaf) return;
+    leaf.focus();
+    const range = document.createRange();
+    range.selectNodeContents(leaf);
+    const sel = getSelection();
+    sel?.removeAllRanges();
+    sel?.addRange(range);
+  }, 30);
+  return tabId;
+}
+
+export function setTabMode(tabId: string, mode: ViewMode) {
+  layout.updateViewState(tabId, { mode });
+  requestFocus(tabId);
+}
+
+export function openSearch(query?: string) {
+  settings.set({ leftOpen: true, leftTab: "search" });
+  ui.set({ searchQuery: query ?? ui.get().searchQuery, searchFocus: ui.get().searchFocus + 1 });
+}

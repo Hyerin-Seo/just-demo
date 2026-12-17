@@ -1,0 +1,502 @@
+:root          --h1-weight: 700
+:root          --h2-weight: 680
+:root          --h3-weight: 660
+:root          --h4-weight: 640
+:root          --h5-weight: 620
+:root          --h6-weight: 600
+body           /* Blockquotes */
+  --blockquote-border-thickness: 2px
+body           --blockquote-border-color: var(--interactive-accent)
+body           --blockquote-font-style: normal
+body           --blockquote-color: inherit
+body           --blockquote-background-color: transparent
+body           /* Bold */
+  --bold-modifier: 200
+body           --bold-color: inherit
+body           --bold-weight: calc(var(--font-weight) + var(--bold-modifier))
+body           --callout-padding: var(--size-4-3) var(--size-4-3) var(--size-4-3) var(--size-4-6)
+body           /* Caret (text entry cursor) */
+  --caret-color: var(--text-normal)
+body           /* Checkboxes */
+  --checkbox-radius: var(--radius-s)
+body           --checkbox-size: var(--font-text-size)
+body           --checkbox-marker-color: var(--background-primary)
+body           --checkbox-color: var(--interactive-accent)
+body           --checkbox-color-hover: var(--interactive-accent-hover)
+body           --checkbox-border-color: var(--text-faint)
+body           --checkbox-border-color-hover: var(--text-muted)
+body           --checkbox-margin-inline-start: 0.85em
+body           /* Code */
+  --code-white-space: pre-wrap
+body           --code-border-width: 0px
+body           --code-border-color: var(--background-modifier-border)
+body           --code-bracket-background: var(--background-modifier-hover)
+body           --code-radius: var(--radius-s)
+body           --code-size: var(--font-smaller)
+body           --code-background: var(--background-primary-alt)
+body           --code-normal: var(--text-normal)
+body           --code-comment: var(--text-faint)
+body           --code-function: var(--color-yellow)
+body           --code-important: var(--color-orange)
+body           --code-keyword: var(--color-pink)
+body           --code-operator: var(--color-red)
+body           --code-property: var(--color-cyan)
+body           --code-punctuation: var(--text-muted)
+body           --code-string: var(--color-green)
+body           --code-tag: var(--color-red)
+body           --code-value: var(--color-purple)
+body           /* Cursor */
+  --cursor: default
+body           --cursor-link: pointer
+body           /* Dividers — between panes */
+  --divider-color: var(--background-modifier-border)
+body           --divider-color-hover: var(--interactive-accent)
+body           --divider-width: 1px
+body           --divider-width-hover: 3px
+body           --divider-vertical-height: calc(100% - var(--header-height))
+body           /* File layout */
+  --file-line-width: 700px
+body           --file-folding-offset: 24px
+body           --file-margins: var(--file-margins-y) var(--file-margins-x)
+body           --file-margins-x: var(--size-4-8)
+body           --file-margins-y: var(--size-4-8)
+body           --file-header-font: var(--font-interface)
+body           --file-header-font-size: var(--font-ui-small)
+body           --file-header-font-weight: 400
+body           --file-header-background: var(--background-primary)
+body           --file-header-background-focused: var(--background-primary)
+body           --file-header-border: var(--border-width) solid transparent
+body           --file-header-justify: center
+body           /* UI font sizes */
+  --font-ui-smaller: 12px
+body           --font-ui-small: 13px
+body           --font-ui-medium: 15px
+body           --font-ui-large: 20px
+body           --h1-size: 1.618em
+body           --h2-size: 1.462em
+body           --h3-size: 1.318em
+body           --h4-size: 1.188em
+body           --h5-size: 1.076em
+body           --h6-size: 1em
+body           /* View header */
+  --header-height: 40px
+body           /* Horizontal rules */
+  --hr-color: var(--background-modifier-border)
+body           --hr-thickness: 2px
+body           /* Icons */
+  --icon-size: var(--icon-m)
+body           --icon-stroke: var(--icon-m-stroke-width)
+body           --icon-xs: 14px
+body           --icon-s: 16px
+body           --icon-m: 18px
+body           --icon-l: 18px
+body           --icon-xl: 32px
+body           --icon-xs-stroke-width: 2px
+body           --icon-s-stroke-width: 2px
+body           --icon-m-stroke-width: 1.75px
+body           --icon-l-stroke-width: 1.75px
+body           --icon-xl-stroke-width: 1.25px
+body           --icon-color: var(--text-muted)
+body           --icon-color-hover: var(--text-muted)
+body           --icon-color-active: var(--text-accent)
+body           --icon-color-focused: var(--text-normal)
+body           --icon-opacity: 0.85
+body           --icon-opacity-hover: 1
+body           --icon-opacity-active: 1
+body           --clickable-icon-radius: var(--radius-s)
+body           /* Indentation guide */
+  --indentation-guide-width: var(--border-width)
+body           --indentation-guide-width-active: var(--border-width)
+body           --indentation-guide-color: rgba(var(--mono-rgb-100), 0.12)
+body           --indentation-guide-color-active: rgba(var(--mono-rgb-100), 0.3)
+body           --indentation-guide-editing-indent: 0.85em
+body           --indentation-guide-reading-indent: -0.85em
+body           --indentation-guide-source-indent: 0.25em
+body           /* Inline title */
+  --inline-title-color: var(--h1-color)
+body           --inline-title-font: var(--h1-font)
+body           --inline-title-line-height: var(--h1-line-height)
+body           --inline-title-size: var(--h1-size)
+body           --inline-title-style: var(--h1-style)
+body           --inline-title-variant: var(--h1-variant)
+body           --inline-title-weight: var(--h1-weight)
+body           --inline-title-margin-bottom: 0.5em
+body           /* Inputs */
+  --input-height: 30px
+body           /* Italic */
+  --italic-color: inherit
+body           --italic-weight: inherit
+body           /* Line heights */
+  --line-height-normal: 1.5
+body           --line-height-tight: 1.3
+body           /* Links */
+  --link-color: var(--text-accent)
+body           --link-color-hover: var(--text-accent-hover)
+body           --link-decoration: underline
+body           --link-decoration-hover: underline
+body           --link-decoration-thickness: auto
+body           --link-weight: var(--font-weight)
+body           --link-external-color: var(--text-accent)
+body           --link-external-color-hover: var(--text-accent-hover)
+body           --link-external-decoration: underline
+body           --link-external-decoration-hover: underline
+body           --link-external-filter: none
+body           --link-unresolved-color: var(--text-accent)
+body           --link-unresolved-opacity: 0.7
+body           --link-unresolved-filter: none
+body           --link-unresolved-decoration-style: solid
+body           --link-unresolved-decoration-color: hsla(var(--interactive-accent-hsl), 0.3)
+body           /* Lists */
+  --list-indent: calc(var(--indent-unit) * var(--indent-size))
+body           --list-indent-editing: 0.75em
+body           --list-indent-source: 0
+body           --list-spacing: 0.075em
+body           --list-marker-color: var(--text-faint)
+body           --list-marker-color-hover: var(--text-muted)
+body           --list-marker-color-collapsed: var(--text-accent)
+body           --list-bullet-border: none
+body           --list-bullet-radius: 50%
+body           --list-bullet-size: 0.3em
+body           --list-bullet-transform: none
+body           --list-numbered-style: decimal
+body           --list-bullet-end-padding: 1.3rem
+body           /* File navigator */
+  --nav-item-size: var(--font-ui-small)
+body           --nav-item-radius: var(--radius-s)
+body           --nav-item-color: var(--text-muted)
+body           --nav-item-color-hover: var(--text-normal)
+body           --nav-item-color-active: var(--text-normal)
+body           --nav-item-color-selected: var(--text-normal)
+body           --nav-item-color-highlighted: var(--text-accent)
+body           --nav-item-background-hover: var(--background-modifier-hover)
+body           --nav-item-background-active: var(--background-modifier-hover)
+body           --nav-item-background-selected: hsla(var(--color-accent-hsl), 0.15)
+body           --nav-item-padding: var(--size-4-1) var(--size-4-2) var(--size-4-1) var(--size-4-6)
+body           --nav-item-parent-padding: var(--nav-item-padding)
+body           --nav-item-margin-bottom: var(--size-2-1)
+body           --nav-item-children-padding-start: var(--size-2-2)
+body           --nav-item-children-margin-start: var(--size-4-3)
+body           --nav-item-weight: inherit
+body           --nav-item-weight-hover: inherit
+body           --nav-item-weight-active: inherit
+body           --nav-item-white-space: pre
+body           --nav-indentation-guide-width: var(--indentation-guide-width)
+body           --nav-indentation-guide-color: var(--indentation-guide-color)
+body           --nav-collapse-icon-color: var(--collapse-icon-color)
+body           --nav-collapse-icon-color-collapsed: var(--text-faint)
+body           --nav-heading-color: var(--text-normal)
+body           --nav-heading-color-hover: var(--text-normal)
+body           --nav-heading-color-collapsed: var(--text-faint)
+body           --nav-heading-color-collapsed-hover: var(--text-muted)
+body           --nav-heading-weight: var(--font-medium)
+body           --nav-heading-weight-hover: var(--font-medium)
+body           --nav-tag-background: transparent
+body           --nav-tag-radius: var(--radius-s)
+body           --nav-tag-color: var(--text-faint)
+body           --nav-tag-color-hover: var(--text-muted)
+body           --nav-tag-color-active: var(--text-muted)
+body           --nav-tag-weight: var(--font-semibold)
+body           /* Menus */
+  --menu-padding: var(--size-2-3)
+body           --menu-shadow: var(--shadow-s)
+body           --menu-radius: var(--radius-m)
+body           --menu-background: var(--background-secondary)
+body           --menu-border-color: var(--background-modifier-border-hover)
+body           --menu-border-width: var(--border-width)
+body           --menu-backdrop-filter: none
+body           --menu-scroll-mask: linear-gradient(to bottom, rgba(0, 0, 0, 0.05) 0%, rgba(0, 0, 0, 0.1) 48px)
+body           /* Metadata */
+  --metadata-background: transparent
+body           --metadata-display-reading: block
+body           --metadata-display-editing: block
+body           --metadata-max-width: none
+body           --metadata-padding: var(--size-4-2) 0
+body           --metadata-border-color: var(--background-modifier-border)
+body           --metadata-border-radius: 0
+body           --metadata-border-width: 0
+body           --metadata-divider-color: var(--background-modifier-border)
+body           --metadata-divider-color-hover: transparent
+body           --metadata-divider-color-focus: transparent
+body           --metadata-divider-width: 0
+body           --metadata-gap: 3px
+body           --metadata-property-padding: 0
+body           --metadata-property-radius: 6px
+body           --metadata-property-radius-hover: 6px
+body           --metadata-property-radius-focus: 6px
+body           --metadata-property-background: transparent
+body           --metadata-property-background-hover: transparent
+body           --metadata-property-background-active: var(--background-modifier-hover)
+body           --metadata-property-box-shadow-hover: 0 0 0 var(--border-width) var(--background-modifier-border-hover)
+body           --metadata-property-box-shadow-focus: 0 0 0 2px var(--background-modifier-border-focus)
+body           --metadata-label-background: transparent
+body           --metadata-label-background-hover: transparent
+body           --metadata-label-background-active: var(--background-modifier-hover)
+body           --metadata-label-font: var(--font-interface)
+body           --metadata-label-font-size: var(--font-smaller)
+body           --metadata-label-font-weight: inherit
+body           --metadata-label-text-color: var(--text-muted)
+body           --metadata-label-text-color-hover: var(--text-muted)
+body           --metadata-label-width: 9em
+body           --metadata-input-height: calc(var(--font-text-size) * 1.75)
+body           --metadata-input-text-color: var(--text-normal)
+body           --metadata-input-font: var(--font-interface)
+body           --metadata-input-font-size: var(--font-smaller)
+body           --metadata-input-background: transparent
+body           --metadata-input-background-hover: transparent
+body           --metadata-input-background-active: var(--background-modifier-hover)
+body           --metadata-input-longtext-lines: 3
+body           --metadata-input-padding: var(--size-4-1) var(--size-4-2)
+body           --metadata-sidebar-label-font-size: var(--font-ui-small)
+body           --metadata-sidebar-input-font-size: var(--font-ui-small)
+body           /* Modals - e.g. settings, community themes, community plugins */
+  --modal-background: var(--background-primary)
+body           --modal-width: 90vw
+body           --modal-header-height: auto
+body           --modal-height: 85vh
+body           --modal-max-width: 1100px
+body           --modal-max-height: 1000px
+body           --modal-max-width-narrow: 800px
+body           --modal-shadow: none
+body           --modal-border-width: var(--border-width)
+body           --modal-border-color: var(--color-base-40, var(--background-modifier-border-focus))
+body           --modal-radius: var(--radius-l)
+body           --modal-community-sidebar-width: 280px
+body           /* Prompts - e.g. quick switcher, command palette */
+  --prompt-background: var(--background-primary)
+body           --prompt-backdrop-filter: none
+body           --prompt-input-height: 40px
+body           --prompt-width: 700px
+body           --prompt-max-width: 80vw
+body           --prompt-max-height: 70vh
+body           --prompt-border-width: var(--border-width)
+body           --prompt-border-color: var(--color-base-40, var(--background-modifier-border-focus))
+body           /* Radiuses */
+  --radius-s: 4px
+body           --radius-m: 8px
+body           --radius-l: 12px
+body           --radius-xl: 16px
+body           /* Ribbon */
+  --ribbon-background: var(--background-secondary)
+body           --ribbon-background-collapsed: var(--background-primary)
+body           --ribbon-width: 44px
+body           --ribbon-padding: var(--size-4-2) var(--size-4-1) var(--size-4-3)
+body           /* Scrollbars */
+  --scrollbar-width: 12px
+body           --scrollbar-height: 12px
+body           --scrollbar-border-width: 3px 3px 3px 2px
+body           --scrollbar-radius: var(--radius-l)
+body           --scrollbar-active-thumb-bg: rgba(var(--mono-rgb-100), 0.2)
+body           --scrollbar-bg: rgba(var(--mono-rgb-100), 0.05)
+body           --scrollbar-thumb-bg: rgba(var(--mono-rgb-100), 0.1)
+body           /* Layout sizing - for padding and margins */
+  --size-2-1: 2px
+body           --size-2-2: 4px
+body           --size-2-3: 6px
+body           --size-4-1: 4px
+body           --size-4-2: 8px
+body           --size-4-3: 12px
+body           --size-4-4: 16px
+body           --size-4-5: 20px
+body           --size-4-6: 24px
+body           --size-4-8: 32px
+body           --size-4-9: 36px
+body           --size-4-10: 40px
+body           --size-4-12: 48px
+body           --size-4-16: 64px
+body           --size-4-18: 72px
+body           /* Sidebar */
+  --sidebar-markdown-font-size: calc(var(--font-text-size) * 0.9)
+body           --sidebar-tab-text-display: none
+body           --sidebar-left-toggle-inner-width: 8.33%
+body           --sidebar-right-toggle-inner-width: 8.33%
+body           --sidebar-left-toggle-inner-width-open: 24%
+body           --sidebar-right-toggle-inner-width-open: 24%
+body           /* Status bar */
+  --status-bar-background: var(--background-secondary)
+body           --status-bar-border-color: var(--divider-color)
+body           --status-bar-border-width: var(--border-width) 0 0 var(--border-width)
+body           --status-bar-font-size: var(--font-ui-smaller)
+body           --status-bar-text-color: var(--text-muted)
+body           --status-bar-position: fixed
+body           --status-bar-radius: var(--radius-m) 0 0 0
+body           /* Tabs */
+  --tab-background-active: var(--background-primary)
+body           --tab-text-color: var(--text-faint)
+body           --tab-text-color-active: var(--text-muted)
+body           --tab-text-color-focused: var(--text-muted)
+body           --tab-text-color-focused-active: var(--text-muted)
+body           --tab-text-color-focused-highlighted: var(--text-accent)
+body           --tab-text-color-focused-active-current: var(--text-normal)
+body           --tab-font-size: var(--font-ui-small)
+body           --tab-font-weight: inherit
+body           --tab-container-background: var(--background-secondary)
+body           --tab-divider-color: var(--background-modifier-border-hover)
+body           --tab-outline-color: var(--divider-color)
+body           --tab-outline-width: 1px
+body           --tab-curve: 6px
+body           --tab-radius: var(--radius-s)
+body           --tab-radius-active: 6px 6px 0 0
+body           --tab-width: 200px
+body           --tab-max-width: 320px
+body           /* Mobile tab switcher */
+  --tab-switcher-menubar-background: linear-gradient(to top, var(--background-secondary), transparent)
+body           --tab-switcher-background: var(--background-secondary)
+body           --tab-switcher-preview-radius: var(--radius-xl)
+body           --tab-switcher-preview-background-shadow: 0 4px 30px 2px rgba(0, 0, 0, 0.2)
+body           --tab-switcher-preview-shadow: 0 0 0 1px rgba(var(--mono-rgb-100), 0.05)
+body           --tab-switcher-preview-shadow-active: 0 0 0 2px var(--color-accent)
+body           /* Stacked tabs */
+  --tab-stacked-pane-width: 700px
+body           --tab-stacked-header-width: var(--header-height)
+body           --tab-stacked-font-size: var(--font-ui-small)
+body           --tab-stacked-font-weight: 400
+body           --tab-stacked-text-align: start
+body           --tab-stacked-text-transform: rotate(0deg)
+body           --tab-stacked-text-writing-mode: vertical-lr
+body           --tab-stacked-shadow: -8px 0 8px 0 rgba(0, 0, 0, 0.05)
+body           /* Tables */
+  --table-background: transparent
+body           --table-border-width: 1px
+body           --table-border-color: var(--background-modifier-border)
+body           --table-white-space: break-spaces
+body           --table-header-background: var(--table-background)
+body           --table-header-background-hover: inherit
+body           --table-header-border-width: var(--table-border-width)
+body           --table-header-border-color: var(--table-border-color)
+body           --table-header-font: inherit
+body           --table-header-size: var(--table-text-size)
+body           --table-header-weight: calc(var(--font-weight) + var(--bold-modifier))
+body           --table-header-color: var(--text-normal)
+body           --table-line-height: var(--line-height-tight)
+body           --table-text-size: var(--font-text-size)
+body           --table-text-color: inherit
+body           --table-column-min-width: 6ch
+body           --table-column-max-width: none
+body           --table-column-alt-background: var(--table-background)
+body           --table-column-first-border-width: var(--table-border-width)
+body           --table-column-last-border-width: var(--table-border-width)
+body           --table-row-background-hover: var(--table-background)
+body           --table-row-alt-background: var(--table-background)
+body           --table-row-alt-background-hover: var(--table-background)
+body           --table-row-last-border-width: var(--table-border-width)
+body           --table-selection: hsla(var(--color-accent-hsl), 0.1)
+body           --table-selection-blend-mode: var(--highlight-mix-blend-mode)
+body           --table-selection-border-color: var(--interactive-accent)
+body           --table-selection-border-width: 2px
+body           --table-selection-border-radius: 4px
+body           --table-cell-vertical-alignment: top
+body           --table-drag-handle-background: transparent
+body           --table-drag-handle-background-active: var(--table-selection-border-color)
+body           --table-drag-handle-color: var(--text-faint)
+body           --table-drag-handle-color-active: var(--text-on-accent)
+body           --table-drop-indicator-half-width: 2px
+body           --table-add-button-background: transparent
+body           --table-add-button-border-width: var(--table-border-width)
+body           --table-add-button-border-color: var(--background-modifier-border)
+body           /* Tags */
+  --tag-size: var(--font-smaller)
+body           --tag-color: var(--text-accent)
+body           --tag-color-hover: var(--text-accent)
+body           --tag-decoration: none
+body           --tag-decoration-hover: none
+body           --tag-background: hsla(var(--interactive-accent-hsl), 0.1)
+body           --tag-background-hover: hsla(var(--interactive-accent-hsl), 0.2)
+body           --tag-border-color: hsla(var(--interactive-accent-hsl), 0.15)
+body           --tag-border-color-hover: hsla(var(--interactive-accent-hsl), 0.15)
+body           --tag-border-width: 0px
+body           --tag-padding-x: 0.65em
+body           --tag-padding-y: 0.25em
+body           --tag-radius: 2em
+body           --tag-weight: inherit
+body           /* Window frame */
+  --titlebar-background: var(--background-secondary)
+body           --titlebar-background-focused: var(--background-secondary-alt)
+body           --titlebar-border-width: 0px
+body           --titlebar-border-color: var(--background-modifier-border)
+body           --titlebar-text-color: var(--text-muted)
+body           --titlebar-text-color-focused: var(--text-normal)
+body           --titlebar-text-weight: var(--font-bold)
+body           /* Workspace */
+  --workspace-background-translucent: rgba(var(--mono-rgb-0), 0.6)
+body           /* Color mappings ------------------------ */
+  /* Accent HSL values */
+  --accent-h: 258
+body           --accent-s: 88%
+body           --accent-l: 66%
+body           /* Backgrounds */
+  --background-primary: var(--color-base-00)
+body           --background-primary-alt: var(--color-base-10)
+body           --background-secondary: var(--color-base-20)
+body           --background-modifier-hover: rgba(var(--mono-rgb-100), 0.067)
+body           --background-modifier-active-hover: hsla(var(--interactive-accent-hsl), 0.1)
+body           --background-modifier-border: var(--color-base-30)
+body           --background-modifier-border-hover: var(--color-base-35)
+body           --background-modifier-border-focus: var(--color-base-40)
+body           --background-modifier-error-rgb: var(--color-red-rgb)
+body           --background-modifier-error: var(--color-red)
+body           --background-modifier-error-hover: var(--color-red)
+body           --background-modifier-success-rgb: var(--color-green-rgb)
+body           --background-modifier-success: var(--color-green)
+body           --background-modifier-message: rgba(0, 0, 0, 0.9)
+body           /* Inputs */
+  --background-modifier-form-field: var(--color-base-00)
+body           --background-modifier-form-field-hover: var(--background-modifier-form-field)
+body           /* Text */
+  --text-normal: var(--color-base-100)
+body           --text-muted: var(--color-base-70)
+body           --text-faint: var(--color-base-50)
+body           --text-accent: var(--color-accent)
+body           --text-accent-hover: var(--color-accent-2)
+body           --interactive-normal: var(--color-base-00)
+body           --interactive-hover: var(--color-base-10)
+body           --interactive-accent-hsl: var(--color-accent-hsl)
+body           --interactive-accent: var(--color-accent-1)
+body           --interactive-accent-hover: var(--color-accent-2)
+.theme-light   --color-base-00: #ffffff
+.theme-light   --color-base-05: #fcfcfc
+.theme-light   --color-base-10: #fafafa
+.theme-light   --color-base-20: #f6f6f6
+.theme-light   --color-base-25: #e3e3e3
+.theme-light   --color-base-30: #e0e0e0
+.theme-light   --color-base-35: #d4d4d4
+.theme-light   --color-base-40: #bdbdbd
+.theme-light   --color-base-50: #ababab
+.theme-light   --color-base-60: #707070
+.theme-light   --color-base-70: #5c5c5c
+.theme-light   --color-base-100: #222222
+.theme-light   --color-accent-hsl: var(--accent-h), var(--accent-s), var(--accent-l)
+.theme-light   --color-accent: hsl(var(--accent-h), var(--accent-s), var(--accent-l))
+.theme-light   --color-accent-1: hsl(calc(var(--accent-h) - 1), calc(var(--accent-s) * 1.01), calc(var(--accent-l) * 1.075))
+.theme-light   --color-accent-2: hsl(calc(var(--accent-h) - 3), calc(var(--accent-s) * 1.02), calc(var(--accent-l) * 1.15))
+.theme-light   --background-secondary-alt: var(--color-base-05)
+.theme-light   --background-modifier-box-shadow: rgba(0, 0, 0, 0.1)
+.theme-light   --background-modifier-cover: rgba(220, 220, 220, 0.4)
+.theme-dark    --color-base-00: #1e1e1e
+.theme-dark    --color-base-05: #212121
+.theme-dark    --color-base-10: #242424
+.theme-dark    --color-base-20: #262626
+.theme-dark    --color-base-25: #2a2a2a
+.theme-dark    --color-base-30: #363636
+.theme-dark    --color-base-35: #3f3f3f
+.theme-dark    --color-base-40: #555555
+.theme-dark    --color-base-50: #666666
+.theme-dark    --color-base-60: #999999
+.theme-dark    --color-base-70: #b3b3b3
+.theme-dark    --color-base-100: #dadada
+.theme-dark    --color-accent-hsl: var(--accent-h), var(--accent-s), var(--accent-l)
+.theme-dark    --color-accent: hsl(var(--accent-h), var(--accent-s), var(--accent-l))
+.theme-dark    --color-accent-1: hsl(calc(var(--accent-h) - 3), calc(var(--accent-s) * 1.02), calc(var(--accent-l) * 1.15))
+.theme-dark    --color-accent-2: hsl(calc(var(--accent-h) - 5), calc(var(--accent-s) * 1.05), calc(var(--accent-l) * 1.29))
+.theme-dark    --background-modifier-form-field: var(--color-base-25)
+.theme-dark    --background-secondary-alt: var(--color-base-30)
+.theme-dark    --interactive-normal: var(--color-base-30)
+.theme-dark    --interactive-hover: var(--color-base-35)
+.theme-dark    --text-accent: var(--color-accent-1)
+.theme-dark    --interactive-accent: var(--color-accent)
+.theme-dark    --interactive-accent-hover: var(--color-accent-1)
+.theme-dark    --background-modifier-box-shadow: rgba(0, 0, 0, 0.3)
+.theme-dark    --background-modifier-cover: rgba(10, 10, 10, 0.4)
+body           --font-text-override: '??'
+body           --font-text-theme: '??'
+body           --font-text: var(--font-text-override), var(--font-text-theme), var(--font-default)
+body           --font-text-size: 16px

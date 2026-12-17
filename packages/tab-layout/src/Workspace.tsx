@@ -1,0 +1,410 @@
+import {
+  Fragment,
+  useEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type DragEvent,
+  type MouseEvent as RMouseEvent,
+  type PointerEvent as RPointerEvent,
+  type ReactNode,
+} from "react";
+import { ChevronDown, Copy, Link, Pin, PinOff, Plus, SquareSplitHorizontal, SquareSplitVertical, Unlink, X } from "lucide-react";
+import { cx, isModEvent, openMenu, type MenuItem } from "@just-demo/ui";
+import { LayoutModel, type DockZone, type LayoutNode, type Split, type Tab, type TabGroup, type ViewState } from "./model";
+
+export const TAB_MIME = "application/x-just-demo-tab";
+
+export interface ViewContext {
+  tab: Tab;
+  group: TabGroup;
+  /** This tab is the visible one in its group. */
+  visible: boolean;
+  /** This tab is the visible one in the active group (has focus). */
+  focused: boolean;
+}
+
+export interface WorkspaceProps {
+  model: LayoutModel;
+  renderView: (ctx: ViewContext) => ReactNode;
+  getTitle: (view: ViewState) => string;
+  /** Icon shown in the tab header; Obsidian hides it for markdown notes. */
+  getIcon?: (view: ViewState) => ReactNode | null;
+  /** Extra tab context-menu items (e.g. "Reveal file in navigation"). */
+  tabMenuItems?: (tab: Tab, group: TabGroup) => MenuItem[];
+  acceptExternalDrag?: (types: readonly string[]) => boolean;
+  onExternalDrop?: (dt: DataTransfer, target: { groupId: string; zone: DockZone; index?: number }) => void;
+}
+
+interface DropPreview {
+  rect: { left: number; top: number; width: number; height: number };
+  groupId: string;
+  zone: DockZone;
+  index?: number;
+}
+
+export function Workspace(props: WorkspaceProps) {
+  const state = useSyncExternalStore(props.model.subscribe, props.model.getState);
+  const [drop, setDrop] = useState<DropPreview | null>(null);
+  const draggingTab = useRef<string | null>(null);
+  const rootRef = useRef<HTMLDivElement>(null);
+
+  const isOurDrag = (e: DragEvent) =>
+    e.dataTransfer.types.includes(TAB_MIME) || (!!props.acceptExternalDrag && props.acceptExternalDrag(e.dataTransfer.types));
+
+  const onDragOverGroup = (e: DragEvent, group: TabGroup, area: "header" | "content") => {
+    if (!isOurDrag(e)) return;
+    // Files dragged over editor text are left to the editor (it inserts a link), like Obsidian.
+    // Holding Alt drops the file into the tab itself (opens it there), anywhere in the tab.
+    const overEditor = !e.dataTransfer.types.includes(TAB_MIME) && area === "content" && !!(e.target as HTMLElement).closest(".cm-editor");
+    if (overEditor && !e.altKey) {
+      setDrop(null);
+      return;
+    }
+    e.preventDefault();
+    e.stopPropagation();
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes(TAB_MIME) ? "move" : "copy";
+    const groupEl = (e.currentTarget as HTMLElement).closest(".workspace-tabs") as HTMLElement;
+    if (area === "header") {
+      const headers = Array.from(groupEl.querySelectorAll<HTMLElement>(".workspace-tab-header"));
+      let index = headers.length;
+      for (let i = 0; i < headers.length; i++) {
+        const r = headers[i].getBoundingClientRect();
+        if (e.clientX < r.left + r.width / 2) {
+          index = i;
+          break;
+        }
+      }
+      const ref = headers[Math.min(index, headers.length - 1)]?.getBoundingClientRect();
+      const bar = groupEl.querySelector(".workspace-tab-header-container")!.getBoundingClientRect();
+      const x = ref ? (index >= headers.length ? ref.right : ref.left) : bar.left + 12;
+      setDrop({ groupId: group.id, zone: "center", index, rect: { left: x - 2, top: bar.top + 6, width: 4, height: bar.height - 10 } });
+      return;
+    }
+    const content = groupEl.querySelector(".workspace-tab-container")!.getBoundingClientRect();
+    const x = (e.clientX - content.left) / content.width;
+    const y = (e.clientY - content.top) / content.height;
+    const edges: Array<[DockZone, number]> = [
+      ["left", x],
+      ["right", 1 - x],
+      ["top", y],
+      ["bottom", 1 - y],
+    ];
+    edges.sort((a, b) => a[1] - b[1]);
+    let zone: DockZone = overEditor ? "center" : edges[0][1] < 0.25 ? edges[0][0] : "center";
+    // A group's only tab cannot be split off from itself — show it as a center drop instead.
+    if (draggingTab.current && zone !== "center" && group.tabs.length === 1 && group.tabs[0].id === draggingTab.current) zone = "center";
+    const r = { left: content.left, top: content.top, width: content.width, height: content.height };
+    if (zone === "left") r.width /= 2;
+    if (zone === "right") {
+      r.left += r.width / 2;
+      r.width /= 2;
+    }
+    if (zone === "top") r.height /= 2;
+    if (zone === "bottom") {
+      r.top += r.height / 2;
+      r.height /= 2;
+    }
+    setDrop({ groupId: group.id, zone, rect: r });
+  };
+
+  const onDropGroup = (e: DragEvent) => {
+    if (!isOurDrag(e) || !drop) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const tabId = e.dataTransfer.getData(TAB_MIME) || draggingTab.current;
+    if (tabId) {
+      if (drop.index !== undefined) props.model.moveTab(tabId, drop.groupId, drop.index);
+      else props.model.dockTab(tabId, drop.groupId, drop.zone);
+    } else props.onExternalDrop?.(e.dataTransfer, { groupId: drop.groupId, zone: drop.zone, index: drop.index });
+    setDrop(null);
+    draggingTab.current = null;
+  };
+
+  useEffect(() => {
+    const clear = () => {
+      setDrop(null);
+      draggingTab.current = null;
+    };
+    window.addEventListener("dragend", clear);
+    window.addEventListener("drop", clear);
+    return () => {
+      window.removeEventListener("dragend", clear);
+      window.removeEventListener("drop", clear);
+    };
+  }, []);
+
+  const renderNode = (node: LayoutNode): ReactNode =>
+    node.kind === "tabs" ? (
+      <TabGroupView
+        key={node.id}
+        group={node}
+        active={state.activeGroupId === node.id}
+        props={props}
+        onDragOverGroup={onDragOverGroup}
+        onDropGroup={onDropGroup}
+        draggingTab={draggingTab}
+      />
+    ) : (
+      <SplitView key={node.id} split={node} model={props.model} renderChild={renderNode} />
+    );
+
+  return (
+    <div
+      ref={rootRef}
+      className="workspace-split mod-root"
+      onDragLeave={(e) => {
+        if (!rootRef.current?.contains(e.relatedTarget as Node)) setDrop(null);
+      }}
+    >
+      {renderNode(state.root)}
+      <div
+        className={cx("workspace-drop-overlay", drop && "is-visible", drop?.index !== undefined && "mod-insert")}
+        style={drop ? { transform: `translate(${drop.rect.left}px, ${drop.rect.top}px)`, width: drop.rect.width, height: drop.rect.height } : undefined}
+      />
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function SplitView({ split, model, renderChild }: { split: Split; model: LayoutModel; renderChild: (n: LayoutNode) => ReactNode }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const onPointerDown = (e: RPointerEvent<HTMLDivElement>, index: number) => {
+    e.preventDefault();
+    const el = ref.current;
+    if (!el) return;
+    const handle = e.currentTarget;
+    handle.setPointerCapture(e.pointerId);
+    const rect = el.getBoundingClientRect();
+    const total = split.direction === "row" ? rect.width : rect.height;
+    let last = split.direction === "row" ? e.clientX : e.clientY;
+    document.body.classList.add(split.direction === "row" ? "is-resizing-col" : "is-resizing-row");
+    handle.classList.add("is-active");
+    const move = (ev: PointerEvent) => {
+      const cur = split.direction === "row" ? ev.clientX : ev.clientY;
+      model.resize(split.id, index, (cur - last) / total);
+      last = cur;
+    };
+    const up = () => {
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", up);
+      handle.classList.remove("is-active");
+      document.body.classList.remove("is-resizing-col", "is-resizing-row");
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", up);
+  };
+  return (
+    <div ref={ref} className={cx("workspace-split", split.direction === "row" ? "mod-vertical" : "mod-horizontal")}>
+      {split.children.map((child, i) => (
+        <Fragment key={child.id}>
+          <div className="workspace-split-child" style={{ flex: `${split.sizes[i]} 1 0` }}>
+            {renderChild(child)}
+          </div>
+          {i < split.children.length - 1 && (
+            <div
+              className="workspace-leaf-resize-handle"
+              onPointerDown={(e) => onPointerDown(e, i)}
+              onDoubleClick={() => model.equalize(split.id)}
+              role="separator"
+              aria-orientation={split.direction === "row" ? "vertical" : "horizontal"}
+            />
+          )}
+        </Fragment>
+      ))}
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+
+function TabGroupView(p: {
+  group: TabGroup;
+  active: boolean;
+  props: WorkspaceProps;
+  onDragOverGroup: (e: DragEvent, g: TabGroup, area: "header" | "content") => void;
+  onDropGroup: (e: DragEvent) => void;
+  draggingTab: React.MutableRefObject<string | null>;
+}) {
+  const { group, active, props } = p;
+  const { model } = props;
+  const innerRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    innerRef.current?.querySelector(".workspace-tab-header.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [group.activeTabId, group.tabs.length]);
+
+  const tabMenu = (e: RMouseEvent, tab: Tab) => {
+    e.preventDefault();
+    const idx = group.tabs.indexOf(tab);
+    const items: MenuItem[] = [
+      { title: "Close", icon: <X />, onClick: () => model.closeTab(tab.id, { force: true }) },
+      { title: "Close others", disabled: group.tabs.length < 2, onClick: () => model.closeOthers(tab.id) },
+      { title: "Close tabs to the right", disabled: idx === group.tabs.length - 1, onClick: () => model.closeToRight(tab.id) },
+      { title: "Close all", onClick: () => model.closeAll(group.id) },
+      { separator: true },
+      tab.pinned
+        ? { title: "Unpin", icon: <PinOff />, onClick: () => model.togglePin(tab.id) }
+        : { title: "Pin", icon: <Pin />, onClick: () => model.togglePin(tab.id) },
+      { separator: true },
+      { title: "Split right", icon: <SquareSplitHorizontal />, onClick: () => model.splitTab(tab.id, "right") },
+      { title: "Split down", icon: <SquareSplitVertical />, onClick: () => model.splitTab(tab.id, "down") },
+      { title: "Open in new tab", icon: <Copy />, onClick: () => model.duplicateTab(tab.id) },
+      { separator: true },
+      tab.linkGroup
+        ? { title: "Unlink tab", icon: <Unlink />, onClick: () => model.unlinkTab(tab.id) }
+        : {
+            title: "Link with tab...",
+            icon: <Link />,
+            disabled: model.getGroups().length < 2,
+            onClick: () => {
+              // Obsidian asks you to pick the other tab; here the choices are the tabs in other groups.
+              const others = model.getGroups().filter((g) => g.id !== group.id).flatMap((g) => g.tabs);
+              openMenu(
+                { x: e.clientX + 8, y: e.clientY + 8 },
+                others.map((t) => ({ title: props.getTitle(t.view), icon: <Link />, onClick: () => model.linkTabs(tab.id, t.id) })),
+              );
+            },
+          },
+    ];
+    const extra = props.tabMenuItems?.(tab, group) ?? [];
+    if (extra.length) items.push({ separator: true }, ...extra);
+    openMenu({ x: e.clientX, y: e.clientY }, items);
+  };
+
+  const tabListMenu = (e: RMouseEvent) => {
+    const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
+    openMenu(
+      { x: r.right - 220, y: r.bottom + 4 },
+      group.tabs.map((t) => ({
+        title: props.getTitle(t.view),
+        checked: t.id === group.activeTabId,
+        icon: t.pinned ? <Pin /> : undefined,
+        onClick: () => model.activateTab(t.id),
+      })),
+    );
+  };
+
+  return (
+    <div
+      className={cx("workspace-tabs", active && "mod-active")}
+      onMouseDownCapture={() => model.activateGroup(group.id)}
+      onDragOver={(e) => p.onDragOverGroup(e, group, "content")}
+      onDrop={p.onDropGroup}
+    >
+      <div className="workspace-tab-header-container" onDragOver={(e) => p.onDragOverGroup(e, group, "header")} onDoubleClick={(e) => e.target === e.currentTarget && model.newTab(group.id)}>
+        <div
+          className="workspace-tab-header-container-inner"
+          ref={innerRef}
+          onWheel={(e) => {
+            if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
+          }}
+        >
+          {group.tabs.map((tab) => {
+            const isActive = tab.id === group.activeTabId;
+            const icon = props.getIcon?.(tab.view);
+            const title = props.getTitle(tab.view);
+            return (
+              <div
+                key={tab.id}
+                className={cx("workspace-tab-header", "tappable", isActive && "is-active", active && isActive && "mod-active", tab.pinned && "mod-pinned")}
+                data-type={tab.view.type}
+                draggable
+                aria-label={title}
+                title={tab.view.path ?? title}
+                onMouseDown={(e) => {
+                  if (e.button === 1) e.preventDefault();
+                  if (e.button === 0) model.activateTab(tab.id);
+                }}
+                onAuxClick={(e) => {
+                  if (e.button === 1) {
+                    e.preventDefault();
+                    model.closeTab(tab.id);
+                  }
+                }}
+                onContextMenu={(e) => tabMenu(e, tab)}
+                onDragStart={(e) => {
+                  p.draggingTab.current = tab.id;
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData(TAB_MIME, tab.id);
+                  document.body.classList.add("is-grabbing");
+                }}
+                onDragEnd={() => {
+                  p.draggingTab.current = null;
+                  document.body.classList.remove("is-grabbing");
+                }}
+              >
+                <div className="workspace-tab-header-inner">
+                  {icon && <div className="workspace-tab-header-inner-icon">{icon}</div>}
+                  <div className="workspace-tab-header-inner-title">{title}</div>
+                  <div className="workspace-tab-header-status-container">
+                    {tab.linkGroup && (
+                      <div className="workspace-tab-header-status-icon mod-linked" aria-label="Linked tab" title="Linked tab">
+                        <Link />
+                      </div>
+                    )}
+                    {tab.pinned && (
+                      <div
+                        className="workspace-tab-header-status-icon mod-pinned"
+                        aria-label="Unpin"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          model.togglePin(tab.id);
+                        }}
+                      >
+                        <Pin />
+                      </div>
+                    )}
+                  </div>
+                  {!tab.pinned && (
+                    <div
+                      className="workspace-tab-header-inner-close-button"
+                      aria-label="Close"
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        model.closeTab(tab.id);
+                      }}
+                    >
+                      <X />
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+        <div className="workspace-tab-header-new-tab">
+          <button className="clickable-icon" aria-label="New tab" title="New tab" onClick={() => model.newTab(group.id)}>
+            <Plus />
+          </button>
+        </div>
+        <div className="workspace-tab-header-spacer" />
+        <div className="workspace-tab-header-tab-list">
+          <button className="clickable-icon" aria-label="Show tab list" title="Show tab list" onClick={tabListMenu}>
+            <ChevronDown />
+          </button>
+        </div>
+      </div>
+      <div className="workspace-tab-container">
+        {group.tabs.map((tab) => {
+          const visible = tab.id === group.activeTabId;
+          return (
+            <div
+              key={tab.id}
+              className={cx("workspace-leaf", active && visible && "mod-active")}
+              style={visible ? undefined : { display: "none" }}
+              onMouseDownCapture={(e) => {
+                if (!isModEvent(e as unknown as MouseEvent)) model.activateTab(tab.id);
+              }}
+            >
+              {props.renderView({ tab, group, visible, focused: active && visible })}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}

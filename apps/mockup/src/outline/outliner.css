@@ -1,0 +1,153 @@
+/**
+ * Outliner styles — taken from the Gaeddong Outliner plugin (VibePatchNote, apps/outliner-obsidian/src/styles.css).
+ *
+ * Tailwind is imported without layers, like in the plugin. Every selector in this file is scoped to
+ * `.vibe-outliner` at build time (vite.config.ts), so Tailwind's reset never touches the rest of the app.
+ * The canvas-mirror rules of the plugin are left out (Canvas is out of scope for this mockup).
+ */
+
+@import "tailwindcss/theme.css";
+@import "tailwindcss/preflight.css";
+@import "tailwindcss/utilities.css";
+@import "@vibe/outliner/styles.css";
+
+/* 편집 화면(@vibe/outliner/editor)과 이 플러그인의 Tailwind 클래스를 찾는다. */
+@source "../../../../packages/outliner/src/editor";
+@source "./";
+
+/* 글꼴과 줄 간격은 옵시디언 테마를 따른다. (Tailwind 초기화 규칙이 정한 값을 되돌린다) */
+:root {
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
+  color: var(--text-normal);
+}
+
+/*
+ * 옵시디언은 버튼과 입력 칸에 높이·안쪽 여백·그림자를 기본으로 준다.
+ * 우리 화면의 버튼과 입력 칸은 Tailwind 클래스로만 꾸미므로 그 기본값을 걷어낸다.
+ */
+button,
+input {
+  height: auto;
+  box-shadow: none;
+  background-color: transparent;
+  color: inherit;
+  font-size: inherit;
+  line-height: inherit;
+  border-radius: 0;
+}
+
+/*
+ * 마크다운 문서 내 코드블록/임베드 내부의 옵시디언 기본 마진/패딩/행간 침투 방어
+ * 옵시디언의 .markdown-rendered p/div/input 스타일이 아웃라인 트리를 벌어지게 하는 현상 차단
+ */
+.vibe-outliner {
+  text-align: left !important;
+}
+
+.vibe-outliner p {
+  margin: 0 !important;
+  margin-block: 0 !important;
+  padding: 0 !important;
+  line-height: inherit !important;
+  text-align: left !important;
+}
+
+.vibe-outliner input {
+  height: auto !important;
+  margin: 0 !important;
+  margin-block: 0 !important;
+  padding-block: 0 !important;
+  box-shadow: none !important;
+  background-color: transparent !important;
+  border-radius: 0 !important;
+  text-align: left !important;
+}
+
+.vibe-outliner [data-row-text] {
+  margin: 0 !important;
+  margin-block: 0 !important;
+  padding-block: 0 !important;
+  text-align: left !important;
+}
+
+/*
+ * 마크다운 렌더링 샌드박스: 옵시디언 테마의 블록 레벨 요소(p, ol, ul, li, blockquote, h1~h6 등) 침투 차단
+ * 아웃라인 불릿 텍스트 내부에서는 모든 자식 엘리먼트가 단일 인라인 흐름과 일정한 행간을 유지해야 함
+ */
+.vibe-outliner [data-row-text] *,
+.vibe-outliner [data-node-id] * {
+  margin: 0 !important;
+  margin-block: 0 !important;
+  margin-inline: 0 !important;
+  padding-block: 0 !important;
+  list-style: none !important;
+}
+
+.vibe-outliner [data-row-text] p,
+.vibe-outliner [data-row-text] ol,
+.vibe-outliner [data-row-text] ul,
+.vibe-outliner [data-row-text] li,
+.vibe-outliner [data-row-text] blockquote,
+.vibe-outliner [data-row-text] h1,
+.vibe-outliner [data-row-text] h2,
+.vibe-outliner [data-row-text] h3,
+.vibe-outliner [data-row-text] h4,
+.vibe-outliner [data-row-text] h5,
+.vibe-outliner [data-row-text] h6 {
+  display: inline !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  font-size: inherit !important;
+  font-weight: inherit !important;
+  line-height: inherit !important;
+}
+
+/* 태그(a.tag) 및 내부 링크(a.internal-link)의 baseline 수평 정렬 보정 */
+.vibe-outliner [data-row-text] a.tag,
+.vibe-outliner [data-row-text] a.internal-link {
+  display: inline-flex !important;
+  align-items: center !important;
+  vertical-align: baseline !important;
+  line-height: 1.2 !important;
+}
+
+/* 위키링크(.internal-link) 칩 배지 스타일 */
+.vibe-outliner a.internal-link {
+  color: var(--link-color, var(--text-accent, #7057ff)) !important;
+  background-color: color-mix(in srgb, var(--text-accent, #7057ff) 14%, transparent) !important;
+  border: 1px solid color-mix(in srgb, var(--text-accent, #7057ff) 28%, transparent) !important;
+  padding: 0.05em 0.4em !important;
+  margin: 0 0.15em !important;
+  border-radius: 4px !important;
+  text-decoration: none !important;
+  font-weight: 500 !important;
+  transition: all 0.15s ease-in-out !important;
+  cursor: pointer !important;
+}
+
+.vibe-outliner a.internal-link:hover {
+  background-color: color-mix(in srgb, var(--text-accent, #7057ff) 24%, transparent) !important;
+  border-color: var(--text-accent, #7057ff) !important;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--text-accent, #7057ff) 20%, transparent) !important;
+}
+
+/* 태그(a.tag) 칩 배지 스타일 강화 */
+.vibe-outliner a.tag {
+  color: var(--tag-color, var(--text-accent, #7057ff)) !important;
+  background-color: var(--tag-background, color-mix(in srgb, var(--text-accent, #7057ff) 12%, transparent)) !important;
+  border: 1px solid color-mix(in srgb, var(--text-accent, #7057ff) 20%, transparent) !important;
+  border-radius: var(--tag-radius, 4px) !important;
+  padding: 0.05em 0.4em !important;
+  margin: 0 0.15em !important;
+  text-decoration: none !important;
+  cursor: pointer !important;
+  font-weight: 500 !important;
+  transition: all 0.15s ease-in-out !important;
+}
+
+.vibe-outliner a.tag:hover {
+  background-color: color-mix(in srgb, var(--text-accent, #7057ff) 22%, transparent) !important;
+  border-color: var(--text-accent, #7057ff) !important;
+}

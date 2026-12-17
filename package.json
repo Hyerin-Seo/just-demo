@@ -1,0 +1,21 @@
+{
+  "name": "just-demo",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "pnpm --filter @just-demo/mockup dev",
+    "build": "pnpm --filter @just-demo/mockup build",
+    "test": "vitest run && pnpm --filter @vibe/outliner test",
+    "test:watch": "vitest",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.0.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2",
+    "@types/node": "^24.13.3"
+  }
+}

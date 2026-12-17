@@ -1,0 +1,1438 @@
+/* Markdown view — mirrors Obsidian 1.15 editor & reading view styling */
+.markdown-view {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  background: var(--background-primary);
+}
+.markdown-source-view,
+.markdown-reading-view {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.view-scroller {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: var(--file-margins-y) var(--file-margins-x) 0;
+  outline: none;
+}
+.view-sizer {
+  margin: 0 auto;
+  padding-bottom: 40vh;
+  width: 100%;
+}
+.is-readable-line-width .view-sizer {
+  max-width: var(--file-line-width);
+}
+.inline-title {
+  font-size: var(--inline-title-size);
+  font-weight: var(--inline-title-weight);
+  line-height: var(--h1-line-height);
+  color: var(--text-normal);
+  margin-block-end: var(--inline-title-margin-bottom);
+  white-space: pre-wrap;
+  outline: none;
+  word-break: break-word;
+  caret-color: var(--caret-color);
+  /* align with text, past the fold gutter */
+  padding-inline-start: 0;
+}
+.inline-title:empty::before {
+  content: "Untitled";
+  color: var(--text-faint);
+}
+
+/* ---------- CodeMirror ---------- */
+.markdown-source-view .cm-editor {
+  background: transparent;
+  color: var(--text-normal);
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
+}
+.markdown-source-view .cm-editor.cm-focused {
+  outline: none;
+}
+.markdown-source-view .cm-scroller {
+  overflow: visible !important;
+  font-family: inherit;
+  line-height: inherit;
+}
+.markdown-source-view .cm-content {
+  padding: 0;
+  caret-color: var(--caret-color);
+  min-height: 200px;
+}
+.markdown-source-view .cm-line {
+  padding: 0;
+}
+.markdown-source-view .cm-cursor {
+  border-left: 1.5px solid var(--caret-color);
+}
+.markdown-source-view .cm-selectionBackground,
+.markdown-source-view .cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+  background: var(--text-selection) !important;
+}
+.markdown-source-view .cm-selectionMatch {
+  background: hsla(var(--interactive-accent-hsl), 0.12);
+}
+.markdown-source-view .cm-scroller {
+  position: relative;
+}
+/* The fold gutter lives in the left margin (Obsidian's --file-folding-offset), not over the text. */
+.markdown-source-view .cm-gutters {
+  position: absolute !important;
+  left: calc(-1 * var(--file-folding-offset));
+  top: 0;
+  width: var(--file-folding-offset);
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+}
+.markdown-source-view .cm-foldGutter .cm-gutterElement {
+  display: block;
+  cursor: default;
+}
+.cm-fold-indicator {
+  height: calc(var(--line-height-normal) * 1em);
+  align-items: center;
+  justify-content: center;
+}
+.cm-fold-h1,
+.cm-fold-h2,
+.cm-fold-h3,
+.cm-fold-h4,
+.cm-fold-h5,
+.cm-fold-h6 {
+  padding-top: calc(var(--p-spacing) * 0.8);
+}
+.cm-fold-h1 .cm-fold-indicator {
+  height: calc(var(--h1-size) * var(--h1-line-height));
+}
+.cm-fold-h2 .cm-fold-indicator {
+  height: calc(var(--h2-size) * var(--h2-line-height));
+}
+.cm-fold-h3 .cm-fold-indicator {
+  height: calc(var(--h3-size) * var(--h3-line-height));
+}
+.cm-fold-h4 .cm-fold-indicator {
+  height: calc(var(--h4-size) * var(--h4-line-height));
+}
+.cm-fold-h5 .cm-fold-indicator {
+  height: calc(var(--h5-size) * var(--h5-line-height));
+}
+.cm-fold-indicator {
+  display: flex;
+  opacity: 0;
+  color: var(--text-faint);
+  transition: opacity 120ms;
+}
+.cm-fold-indicator.is-collapsed {
+  opacity: 1;
+  transform: rotate(-90deg);
+  color: var(--text-accent);
+}
+.cm-editor:hover .cm-fold-indicator,
+.cm-gutterElement:hover .cm-fold-indicator {
+  opacity: 1;
+}
+.cm-foldPlaceholder {
+  background: transparent;
+  border: 0;
+  color: var(--text-faint);
+  padding: 0 4px;
+  margin-inline-start: 6px;
+  cursor: pointer;
+}
+
+/* headings */
+.cm-header {
+  color: var(--text-normal);
+}
+.HyperMD-header {
+  padding-top: calc(var(--p-spacing) * 0.8) !important;
+}
+.HyperMD-header-1 {
+  font-size: var(--h1-size);
+  font-weight: var(--h1-weight);
+  line-height: var(--h1-line-height);
+}
+.HyperMD-header-2 {
+  font-size: var(--h2-size);
+  font-weight: var(--h2-weight);
+  line-height: var(--h2-line-height);
+}
+.HyperMD-header-3 {
+  font-size: var(--h3-size);
+  font-weight: var(--h3-weight);
+  line-height: var(--h3-line-height);
+}
+.HyperMD-header-4 {
+  font-size: var(--h4-size);
+  font-weight: var(--h4-weight);
+}
+.HyperMD-header-5 {
+  font-size: var(--h5-size);
+  font-weight: var(--h5-weight);
+}
+.HyperMD-header-6 {
+  font-size: var(--h6-size);
+  font-weight: var(--h6-weight);
+}
+.cm-formatting,
+.cm-formatting-link,
+.cm-formatting-quote,
+.cm-header .cm-formatting {
+  color: var(--text-faint);
+}
+.cm-strong {
+  font-weight: var(--bold-weight);
+}
+.cm-em {
+  font-style: italic;
+}
+.cm-strikethrough {
+  text-decoration: line-through;
+}
+.cm-highlight,
+.cm-highlight-text {
+  background-color: var(--text-highlight-bg);
+  color: var(--text-normal);
+}
+.cm-comment {
+  color: var(--code-comment);
+}
+.cm-inline-code,
+.cm-inline-code-text {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+  background-color: var(--code-background);
+  border-radius: var(--code-radius);
+  padding: 0.1em 0.25em;
+  color: var(--code-normal);
+}
+.cm-hmd-internal-link,
+.cm-link {
+  color: var(--link-color);
+  text-decoration: none;
+  cursor: text;
+}
+.cm-hmd-internal-link.is-live,
+.cm-link.is-live,
+.cm-url.is-live {
+  text-decoration: var(--link-decoration);
+  text-decoration-thickness: auto;
+  cursor: pointer;
+}
+.cm-hmd-internal-link.is-live:hover,
+.cm-link.is-live:hover {
+  color: var(--link-color-hover);
+}
+.cm-hmd-internal-link.is-unresolved {
+  opacity: var(--link-unresolved-opacity);
+  text-decoration-color: var(--link-unresolved-decoration-color);
+}
+.cm-url {
+  color: var(--link-external-color);
+}
+.is-source-mode .cm-url,
+.cm-url:not(.is-live) {
+  color: var(--text-muted);
+}
+.external-link.is-live::after {
+  content: "↗";
+  font-size: 0.7em;
+  margin-inline-start: 2px;
+  color: var(--text-faint);
+}
+.cm-hashtag {
+  background-color: var(--tag-background);
+  color: var(--tag-color);
+  border-radius: var(--tag-radius);
+  padding: 0.1em var(--tag-padding-x);
+  font-size: var(--tag-size);
+  cursor: pointer;
+}
+.cm-hashtag-text {
+  color: var(--tag-color);
+}
+
+/* lists & tasks */
+.list-bullet {
+  display: inline-block;
+  color: transparent;
+  position: relative;
+  width: 0.9em;
+  margin-inline-end: 0.1em;
+}
+.list-bullet::after {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 0.15em;
+  width: var(--list-bullet-size);
+  height: var(--list-bullet-size);
+  margin-top: calc(var(--list-bullet-size) / -2);
+  border-radius: 50%;
+  background-color: var(--list-marker-color);
+}
+.cm-formatting-list-ol,
+.cm-list .cm-formatting {
+  color: var(--list-marker-color);
+}
+.task-list-label {
+  display: inline-flex;
+  vertical-align: middle;
+  margin-inline-end: 0.4em;
+}
+.task-list-item-checkbox {
+  appearance: none;
+  width: var(--checkbox-size);
+  height: var(--checkbox-size);
+  border: 1px solid var(--checkbox-border-color);
+  border-radius: var(--checkbox-radius);
+  margin: 0 0.15em 0 0;
+  position: relative;
+  cursor: pointer;
+  vertical-align: middle;
+  top: -0.08em;
+  flex-shrink: 0;
+}
+.task-list-item-checkbox:hover {
+  border-color: var(--checkbox-border-color-hover);
+}
+.task-list-item-checkbox:checked {
+  background-color: var(--checkbox-color);
+  border-color: var(--checkbox-color);
+}
+.task-list-item-checkbox:checked::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--checkbox-marker-color);
+  -webkit-mask: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='4' stroke-linecap='round' stroke-linejoin='round'><polyline points='20 6 9 17 4 12'/></svg>") center / 80% no-repeat;
+}
+.HyperMD-task-line.is-checked {
+  color: var(--checklist-done-color);
+  text-decoration: var(--checklist-done-decoration);
+}
+
+/* quotes & callouts */
+.HyperMD-quote {
+  border-inline-start: var(--blockquote-border-thickness) solid var(--blockquote-border-color);
+  padding-inline-start: 1em !important;
+}
+.cm-callout-line {
+  --callout-color: 8, 109, 221;
+  border-inline-start: 0;
+  background: rgba(var(--callout-color), 0.1);
+  padding: 0 12px 0 24px !important;
+}
+.cm-callout-title-line {
+  padding-top: 12px !important;
+  border-radius: var(--radius-s) var(--radius-s) 0 0;
+  color: rgb(var(--callout-color));
+  font-weight: var(--font-semibold);
+}
+.cm-callout-last {
+  padding-bottom: 12px !important;
+  border-radius: 0 0 var(--radius-s) var(--radius-s);
+}
+.cm-callout-title-line.cm-callout-last {
+  border-radius: var(--radius-s);
+}
+.callout-icon-inline {
+  margin-inline-end: 4px;
+}
+[data-callout="warning"],
+[data-callout="caution"],
+[data-callout="attention"] {
+  --callout-color: 236, 117, 0;
+}
+[data-callout="tip"],
+[data-callout="hint"],
+[data-callout="important"] {
+  --callout-color: 0, 191, 188;
+}
+[data-callout="success"],
+[data-callout="check"],
+[data-callout="done"] {
+  --callout-color: 8, 185, 78;
+}
+[data-callout="danger"],
+[data-callout="error"],
+[data-callout="failure"],
+[data-callout="fail"],
+[data-callout="bug"] {
+  --callout-color: 233, 49, 71;
+}
+[data-callout="question"],
+[data-callout="help"],
+[data-callout="faq"] {
+  --callout-color: 236, 117, 0;
+}
+[data-callout="example"] {
+  --callout-color: 120, 82, 238;
+}
+[data-callout="quote"],
+[data-callout="cite"] {
+  --callout-color: 158, 158, 158;
+}
+[data-callout="abstract"],
+[data-callout="summary"],
+[data-callout="tldr"],
+[data-callout="todo"] {
+  --callout-color: 0, 191, 188;
+}
+
+/* code blocks */
+.HyperMD-codeblock {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+  background-color: var(--code-background);
+  padding: 0 var(--size-4-4) !important;
+  color: var(--code-normal);
+}
+.HyperMD-codeblock-begin {
+  border-radius: var(--code-radius) var(--code-radius) 0 0;
+  padding-top: var(--size-4-2) !important;
+}
+.HyperMD-codeblock-end {
+  border-radius: 0 0 var(--code-radius) var(--code-radius);
+  padding-bottom: var(--size-4-2) !important;
+}
+.code-block-flair {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  color: var(--text-faint);
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-smaller);
+  height: 0.6em;
+  overflow: visible;
+}
+.code-block-copy {
+  background: transparent;
+  border: 0;
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+  opacity: 0;
+}
+.HyperMD-codeblock-begin:hover .code-block-copy,
+.cm-line:hover .code-block-copy {
+  opacity: 1;
+}
+.code-block-copy:hover {
+  background: var(--background-modifier-hover);
+}
+.HyperMD-codeblock .cm-keyword,
+.markdown-rendered pre .cm-keyword {
+  color: var(--code-keyword);
+}
+.HyperMD-codeblock .cm-string {
+  color: var(--code-string);
+}
+.HyperMD-codeblock .cm-value {
+  color: var(--code-value);
+}
+.HyperMD-codeblock .cm-function {
+  color: var(--code-function);
+}
+.HyperMD-codeblock .cm-property {
+  color: var(--code-property);
+}
+.HyperMD-codeblock .cm-operator {
+  color: var(--code-operator);
+}
+.HyperMD-codeblock .cm-tag {
+  color: var(--code-tag);
+}
+.HyperMD-codeblock .cm-punctuation {
+  color: var(--code-punctuation);
+}
+.HyperMD-codeblock .cm-comment {
+  color: var(--code-comment);
+}
+
+/* horizontal rule */
+.cm-hr-widget {
+  display: inline-block;
+  width: 100%;
+  vertical-align: middle;
+}
+.cm-hr-widget hr {
+  border: 0;
+  border-top: var(--hr-thickness) solid var(--hr-color);
+  margin: 0.6em 0;
+}
+
+/* front matter (source) */
+.cm-frontmatter-line {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+  color: var(--text-muted);
+}
+
+/* properties */
+.markdown-rendered .metadata-container {
+  margin-bottom: var(--size-4-4);
+}
+/* CodeMirror does not measure widget margins: use padding inside the block. */
+.cm-properties-widget {
+  padding-bottom: var(--size-4-4);
+}
+.metadata-container {
+  padding: var(--size-4-2) 0;
+  border-bottom: 1px solid var(--background-modifier-border);
+  font-family: var(--font-interface);
+}
+.metadata-properties-heading {
+  font-size: var(--font-ui-medium);
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+  margin-bottom: var(--size-4-2);
+}
+.metadata-property {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--size-4-2);
+  padding: 3px 0;
+  border-radius: 6px;
+  font-size: var(--font-ui-small);
+}
+.metadata-property:hover {
+  box-shadow: 0 0 0 1px var(--background-modifier-border-hover);
+}
+.metadata-property-key {
+  width: 9em;
+  flex: 0 1 9em;
+  min-width: 4em;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--text-muted);
+  padding: 2px 6px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.metadata-property-icon {
+  width: 16px;
+  text-align: center;
+  color: var(--text-faint);
+}
+.metadata-property-value {
+  flex: 1 1 8em;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding: 2px 6px;
+  color: var(--text-normal);
+  min-width: 0;
+}
+.metadata-chip {
+  background: var(--background-modifier-hover);
+  border-radius: var(--radius-s);
+  padding: 0 6px;
+}
+.metadata-empty {
+  color: var(--text-faint);
+}
+
+/* embeds & images */
+.internal-embed {
+  display: block;
+  margin: 4px 0;
+}
+/* Missing file: Obsidian shows a card that creates the note when clicked. */
+.internal-embed.file-embed.is-unresolved {
+  font-style: normal;
+}
+.markdown-embed {
+  position: relative;
+  border-inline-start: 2px solid var(--interactive-accent);
+  padding: 4px 0 4px var(--size-4-4);
+  cursor: pointer;
+}
+.markdown-embed-title {
+  display: block;
+  font-size: var(--h4-size);
+  font-weight: var(--font-semibold);
+  margin-bottom: 4px;
+}
+.markdown-embed-content {
+  display: block;
+  max-height: 320px;
+  overflow: auto;
+}
+.markdown-embed-content > :first-child {
+  margin-top: 0;
+}
+.markdown-embed-link {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  color: var(--text-faint);
+  cursor: pointer;
+  padding: 0 4px;
+  border-radius: var(--radius-s);
+}
+.markdown-embed-link:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.image-embed img,
+.cm-image-widget,
+.markdown-rendered img {
+  max-width: 100%;
+  border-radius: var(--radius-s);
+  vertical-align: middle;
+}
+
+/* tables (widget + reading) */
+.cm-table-widget {
+  overflow-x: auto;
+  cursor: text;
+}
+.markdown-rendered table {
+  border-collapse: collapse;
+  margin: 0.5em 0;
+  font-size: var(--font-text-size);
+}
+.markdown-rendered th,
+.markdown-rendered td {
+  border: 1px solid var(--table-border-color);
+  padding: 4px 8px;
+  vertical-align: top;
+  min-width: 6ch;
+  text-align: start;
+}
+.markdown-rendered th {
+  font-weight: var(--bold-weight);
+}
+.HyperMD-table-row {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+}
+
+/* ---------- reading view ---------- */
+.markdown-rendered {
+  font-family: var(--font-text);
+  font-size: var(--font-text-size);
+  line-height: var(--line-height-normal);
+  color: var(--text-normal);
+  overflow-wrap: break-word;
+}
+.markdown-rendered p {
+  margin: var(--p-spacing) 0;
+}
+.markdown-rendered h1,
+.markdown-rendered h2,
+.markdown-rendered h3,
+.markdown-rendered h4,
+.markdown-rendered h5,
+.markdown-rendered h6 {
+  margin: calc(var(--p-spacing) * 1.5) 0 calc(var(--p-spacing) * 0.5);
+}
+.markdown-rendered h1 {
+  font-size: var(--h1-size);
+  font-weight: var(--h1-weight);
+  line-height: var(--h1-line-height);
+}
+.markdown-rendered h2 {
+  font-size: var(--h2-size);
+  font-weight: var(--h2-weight);
+  line-height: var(--h2-line-height);
+}
+.markdown-rendered h3 {
+  font-size: var(--h3-size);
+  font-weight: var(--h3-weight);
+}
+.markdown-rendered h4 {
+  font-size: var(--h4-size);
+  font-weight: var(--h4-weight);
+}
+.markdown-rendered h5 {
+  font-size: var(--h5-size);
+}
+.markdown-rendered h6 {
+  font-size: var(--h6-size);
+}
+.markdown-rendered strong {
+  font-weight: var(--bold-weight);
+}
+.markdown-rendered a.internal-link,
+.markdown-rendered a.external-link {
+  color: var(--link-color);
+  text-decoration: var(--link-decoration);
+  cursor: pointer;
+}
+.markdown-rendered a.internal-link.is-unresolved {
+  opacity: var(--link-unresolved-opacity);
+  text-decoration-color: var(--link-unresolved-decoration-color);
+}
+.markdown-rendered a.external-link::after {
+  content: "↗";
+  font-size: 0.7em;
+  margin-inline-start: 2px;
+  color: var(--text-faint);
+}
+.markdown-rendered a.tag {
+  background-color: var(--tag-background);
+  color: var(--tag-color);
+  border-radius: var(--tag-radius);
+  padding: var(--tag-padding-y) var(--tag-padding-x);
+  font-size: var(--tag-size);
+  text-decoration: none;
+  line-height: 1;
+}
+.markdown-rendered mark {
+  background-color: var(--text-highlight-bg);
+  color: var(--text-normal);
+}
+.markdown-rendered code {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+  background-color: var(--code-background);
+  border-radius: var(--code-radius);
+  padding: 0.1em 0.25em;
+}
+.markdown-rendered pre {
+  position: relative;
+  background-color: var(--code-background);
+  border-radius: var(--code-radius);
+  padding: var(--size-4-3) var(--size-4-4);
+  overflow-x: auto;
+}
+.markdown-rendered pre code {
+  background: none;
+  padding: 0;
+}
+.copy-code-button {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  font-size: var(--font-ui-smaller);
+  background: var(--interactive-normal);
+  color: var(--text-muted);
+  border: 0;
+  border-radius: var(--radius-s);
+  padding: 2px 6px;
+  opacity: 0;
+}
+.markdown-rendered pre:hover .copy-code-button {
+  opacity: 1;
+}
+.markdown-rendered blockquote {
+  border-inline-start: var(--blockquote-border-thickness) solid var(--blockquote-border-color);
+  margin: 0;
+  padding: 0 0 0 1em;
+}
+.markdown-rendered hr {
+  border: 0;
+  border-top: var(--hr-thickness) solid var(--hr-color);
+  margin: 2em 0;
+}
+.markdown-rendered ul,
+.markdown-rendered ol {
+  padding-inline-start: var(--list-indent);
+}
+.markdown-rendered li {
+  margin: var(--list-spacing) 0;
+}
+.markdown-rendered ul > li::marker {
+  color: var(--list-marker-color);
+}
+.markdown-rendered li.task-list-item {
+  list-style: none;
+  margin-inline-start: -1.4em;
+}
+.markdown-rendered li.task-list-item.is-checked {
+  color: var(--checklist-done-color);
+  text-decoration: var(--checklist-done-decoration);
+}
+.markdown-rendered .task-list-item-checkbox {
+  margin-inline-end: 0.5em;
+}
+/* Default callout colour at zero specificity, so [data-callout="…"] colours always win. */
+:where(.callout) {
+  --callout-color: 8, 109, 221;
+}
+.callout {
+  background: rgba(var(--callout-color), 0.1);
+  border-radius: var(--radius-s);
+  padding: 12px 12px 12px 24px;
+  margin: 1em 0;
+}
+.callout-title {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  color: rgb(var(--callout-color));
+  font-weight: var(--font-semibold);
+}
+.callout-content > :last-child {
+  margin-bottom: 0;
+}
+.callout-content > p:first-child {
+  margin-top: 0.4em;
+}
+
+/* ---------- search panel (Obsidian "document search") ---------- */
+.cm-panels.cm-panels-top {
+  border-bottom: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+}
+.cm-panel.cm-search {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px 12px;
+  font-family: var(--font-interface);
+  font-size: var(--font-ui-small);
+  background: var(--background-secondary);
+}
+.cm-panel.cm-search input.cm-textfield {
+  height: 28px;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  background: var(--background-modifier-form-field);
+  color: var(--text-normal);
+  padding: 0 8px;
+  font-size: var(--font-ui-small);
+}
+.cm-panel.cm-search button {
+  height: 26px;
+  background: var(--interactive-normal);
+  color: var(--text-normal);
+  border: 0;
+  box-shadow: 0 0 0 1px var(--background-modifier-border);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-smaller);
+  background-image: none;
+  padding: 0 8px;
+}
+.cm-panel.cm-search label {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+}
+.cm-searchMatch {
+  background: rgba(255, 208, 0, 0.35);
+  border-radius: 2px;
+}
+.cm-searchMatch-selected {
+  background: rgba(255, 160, 0, 0.6);
+}
+
+/* ---------- autocomplete (Obsidian suggestion popover) ---------- */
+.cm-tooltip.cm-tooltip-autocomplete {
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-s);
+  padding: var(--size-2-3);
+  font-family: var(--font-interface);
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul {
+  max-height: 300px;
+  min-width: 260px;
+  /* CodeMirror's theme sets monospace with higher specificity. */
+  font-family: var(--font-interface) !important;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li {
+  padding: 6px 10px !important;
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+  color: var(--text-normal);
+  display: flex;
+  flex-direction: column;
+  line-height: 1.3;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li[aria-selected] {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.cm-tooltip.cm-tooltip-autocomplete .cm-completionDetail {
+  font-style: normal;
+  margin: 0 !important;
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.cm-completionMatchedText {
+  text-decoration: none;
+  color: var(--text-accent);
+  font-weight: var(--font-bold);
+}
+.cm-tooltip {
+  z-index: 30;
+}
+
+/* ---------- math (KaTeX) ---------- */
+.math-block,
+.cm-math-block {
+  display: block;
+  text-align: center;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 4px 0;
+  cursor: text;
+}
+.math-inline {
+  cursor: text;
+}
+.cm-math {
+  font-family: var(--font-monospace);
+  font-size: var(--code-size);
+  color: var(--text-muted);
+}
+.math-error {
+  color: var(--text-error);
+  font-family: var(--font-monospace);
+}
+
+/* ---------- mermaid ---------- */
+.mermaid-block {
+  display: flex;
+  justify-content: center;
+  overflow-x: auto;
+  margin: 0.5em 0;
+  cursor: text;
+}
+.mermaid-block.is-loading {
+  min-height: 60px;
+  background: var(--background-secondary);
+  border-radius: var(--radius-s);
+}
+.mermaid-block svg {
+  max-width: 100%;
+  height: auto;
+}
+.mermaid-error {
+  color: var(--text-error);
+  font-size: var(--font-ui-smaller);
+  white-space: pre-wrap;
+}
+
+/* ---------- footnotes ---------- */
+.cm-footref {
+  color: var(--text-accent);
+  font-size: 0.8em;
+  vertical-align: super;
+  line-height: 1;
+}
+.cm-footnote-label {
+  color: var(--text-accent);
+}
+.footnote-ref a {
+  color: var(--link-color);
+  text-decoration: none;
+  font-size: 0.8em;
+}
+.markdown-rendered .footnotes {
+  font-size: var(--font-smaller, 0.875em);
+  color: var(--text-muted);
+}
+.markdown-rendered .footnotes hr {
+  margin: 1.5em 0 0.5em;
+}
+
+/* ---------- foldable callouts (reading view) ---------- */
+.callout.is-collapsible > .callout-title {
+  cursor: pointer;
+}
+.callout-fold {
+  display: inline-flex;
+  margin-inline-start: 4px;
+  transition: transform 100ms ease-in-out;
+}
+.callout.is-collapsed .callout-fold {
+  transform: rotate(-90deg);
+}
+.callout.is-collapsed > .callout-content {
+  display: none;
+}
+
+/* ---------- page preview popover ---------- */
+.popover.hover-popover {
+  position: fixed;
+  z-index: 40;
+  width: 450px;
+  max-width: calc(100vw - 16px);
+  max-height: 400px;
+  display: flex;
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border-hover);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-l, 0 8px 24px rgba(0, 0, 0, 0.18));
+  overflow: hidden;
+}
+.hover-popover .markdown-embed {
+  border: 0;
+  padding: 0;
+  cursor: default;
+  display: flex;
+  width: 100%;
+}
+.hover-popover .markdown-embed-content {
+  max-height: 400px;
+  overflow-y: auto;
+  padding: 12px 24px;
+  width: 100%;
+}
+.hover-popover-title {
+  font-size: var(--font-ui-small);
+  color: var(--text-faint);
+  margin-bottom: 4px;
+}
+.hover-popover-image {
+  padding: 8px;
+}
+.hover-popover-image img {
+  max-width: 100%;
+  max-height: 380px;
+}
+
+/* ---------- embeds: files, media, canvas, PDF, search results (Obsidian app.css) ---------- */
+.cm-embed-block {
+  position: relative;
+}
+.cm-embed-block:hover {
+  box-shadow: 0 0 0 1px var(--background-modifier-border);
+  border-radius: var(--radius-s);
+}
+.edit-block-button {
+  position: absolute;
+  top: var(--size-2-2);
+  inset-inline-end: var(--size-2-2);
+  padding: var(--size-2-2) var(--size-2-3);
+  display: flex;
+  color: var(--text-muted);
+  background: var(--background-primary);
+  border-radius: var(--radius-s);
+  cursor: var(--cursor);
+  opacity: 0;
+  z-index: 3;
+}
+.cm-embed-block:hover > .edit-block-button {
+  opacity: 1;
+}
+.edit-block-button:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.cm-blockid {
+  color: var(--text-faint);
+}
+.file-embed {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--size-4-5) var(--size-4-4);
+  border-radius: var(--radius-m);
+  background: var(--background-primary-alt);
+  border: 1px solid var(--background-modifier-border);
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  cursor: pointer;
+}
+.file-embed:hover {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.file-embed-title {
+  display: flex;
+  align-items: center;
+  gap: var(--size-4-2);
+}
+.file-embed.mod-empty {
+  color: var(--text-faint);
+  font-style: italic;
+}
+.media-embed {
+  display: block;
+}
+.media-embed audio {
+  width: 100%;
+  max-width: 600px;
+}
+.media-embed video {
+  max-width: 100%;
+  border-radius: var(--radius-s);
+}
+.canvas-embed {
+  position: relative;
+  display: block;
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  background: var(--background-primary);
+  height: 300px;
+  padding: var(--size-4-4);
+  cursor: pointer;
+}
+.canvas-embed svg.canvas-minimap {
+  width: 100%;
+  height: 100%;
+}
+.canvas-minimap rect {
+  stroke: var(--background-modifier-border);
+  fill: var(--background-modifier-border);
+  fill-opacity: 0.65;
+}
+.canvas-minimap path {
+  stroke: var(--text-faint);
+  fill: none;
+}
+.canvas-embed-title {
+  position: absolute;
+  inset-inline-start: var(--size-4-3);
+  bottom: var(--size-4-2);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.internal-embed.pdf-embed {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  overflow: hidden;
+  height: 800px;
+}
+.internal-embed.custom-embed,
+.custom-embed,
+.internal-embed.pdf-embed {
+  display: block;
+  /* Wide content (an outline board, a zoomed PDF) scrolls inside; it must not widen the note. */
+  contain: inline-size;
+  max-width: 100%;
+}
+/* Embedded search results (```query) */
+.internal-query {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  margin: var(--size-4-2) 0;
+  padding: var(--size-4-2) var(--size-4-3);
+  font-size: var(--font-ui-small);
+}
+.internal-query-header {
+  display: flex;
+  justify-content: space-between;
+  padding-bottom: var(--size-4-2);
+  margin-bottom: var(--size-4-2);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.internal-query-header-title {
+  font-weight: var(--font-semibold);
+  color: var(--text-normal);
+}
+.internal-query-header-count {
+  color: var(--text-faint);
+}
+.internal-query .search-result-file-title {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 0;
+}
+.internal-query .search-result-file-match {
+  color: var(--text-muted);
+  padding: 2px 0 2px var(--size-4-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.internal-query .search-result-file-matched-text {
+  background: var(--text-highlight-bg);
+  color: var(--text-normal);
+}
+
+/* ---------- PDF viewer ---------- */
+.pdf-viewer-container {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  background: var(--background-secondary);
+  outline: none;
+  font-family: var(--font-interface);
+}
+.pdf-toolbar {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--size-4-2);
+  padding: var(--size-2-2) var(--size-4-2);
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+}
+.pdf-toolbar-left,
+.pdf-toolbar-right {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.pdf-toolbar-spacer {
+  width: var(--size-4-2);
+}
+.pdf-toolbar .clickable-icon.is-active {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.pdf-page-input {
+  width: 44px;
+  height: 24px;
+  text-align: center;
+  font-size: var(--font-ui-small);
+  padding: 0 4px;
+  -moz-appearance: textfield;
+}
+.pdf-page-input::-webkit-inner-spin-button,
+.pdf-page-input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+}
+.pdf-page-numbers {
+  color: var(--text-muted);
+  font-size: var(--font-ui-small);
+  margin-inline-end: var(--size-4-2);
+  white-space: nowrap;
+}
+.pdf-findbar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding: var(--size-2-2) var(--size-4-2);
+  background: var(--background-primary);
+  border-bottom: 1px solid var(--background-modifier-border);
+}
+.pdf-findbar[hidden] {
+  display: none;
+}
+.pdf-find-input {
+  flex: 1;
+  max-width: 260px;
+  height: 24px;
+  font-size: var(--font-ui-small);
+}
+.pdf-findbar .clickable-icon[data-act="match-case"] {
+  font-size: var(--font-ui-smaller);
+  font-weight: var(--font-semibold);
+}
+.pdf-findbar .clickable-icon.is-active {
+  color: var(--text-accent);
+  background: var(--background-modifier-hover);
+}
+.pdf-find-count {
+  color: var(--text-muted);
+  font-size: var(--font-ui-smaller);
+  margin-inline: var(--size-4-2) auto;
+}
+.pdf-body {
+  flex: 1;
+  display: flex;
+  min-height: 0;
+}
+.pdf-sidebar-container {
+  width: 180px;
+  flex-shrink: 0;
+  overflow-y: auto;
+  border-inline-end: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  padding: var(--size-4-2);
+}
+.pdf-sidebar-container[hidden] {
+  display: none;
+}
+.pdf-thumbnails {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--size-4-3);
+}
+.pdf-thumbnail {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  border-radius: var(--radius-s);
+  cursor: pointer;
+}
+.pdf-thumbnail canvas {
+  box-shadow: 0 0 0 1px var(--background-modifier-border);
+  background: white;
+}
+.pdf-thumbnail:hover {
+  background: var(--background-modifier-hover);
+}
+.pdf-thumbnail.is-active canvas {
+  box-shadow: 0 0 0 2px var(--interactive-accent);
+}
+.pdf-thumbnail-label {
+  font-size: var(--font-ui-smaller);
+  color: var(--text-muted);
+}
+.pdf-outline-item {
+  padding: 3px var(--size-4-2);
+  border-radius: var(--radius-s);
+  font-size: var(--font-ui-small);
+  color: var(--text-muted);
+  cursor: pointer;
+}
+.pdf-outline-item:hover,
+.pdf-outline-item.is-active {
+  color: var(--text-normal);
+  background: var(--background-modifier-hover);
+}
+.pdf-outline-empty {
+  color: var(--text-faint);
+  font-size: var(--font-ui-small);
+  padding: var(--size-4-2);
+}
+.pdf-viewer-scroller {
+  flex: 1;
+  overflow: auto;
+  position: relative;
+}
+.pdf-viewer {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--size-4-3);
+  padding: var(--size-4-3) var(--size-4-4);
+  width: max-content;
+  min-width: 100%;
+}
+.pdf-viewer.mod-spread {
+  display: grid;
+  grid-template-columns: repeat(2, max-content);
+  justify-content: center;
+}
+.pdf-viewer .page {
+  position: relative;
+  background: white;
+  box-shadow: 0 0 0 1px var(--background-modifier-border), var(--shadow-s);
+  flex-shrink: 0;
+}
+.pdf-viewer .page canvas {
+  display: block;
+}
+.mod-adapt-theme .pdf-viewer .page canvas {
+  filter: invert(1) hue-rotate(180deg);
+}
+.pdf-error {
+  padding: var(--size-4-4);
+  color: var(--text-error);
+  font-size: var(--font-ui-small);
+}
+.pdf-container {
+  height: 100%;
+}
+/* Text layer: pdf.js's own rules (pdf_viewer.css), so selection lines up with the canvas. */
+.pdf-viewer .textLayer {
+  position: absolute;
+  text-align: initial;
+  inset: 0;
+  overflow: clip;
+  line-height: 1;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-size-adjust: none;
+  forced-color-adjust: none;
+  transform-origin: 0 0;
+  z-index: 0;
+  --min-font-size: 1;
+  --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size));
+  --min-font-size-inv: calc(1 / var(--min-font-size));
+}
+.pdf-viewer .textLayer :is(span, br) {
+  color: transparent;
+  position: absolute;
+  white-space: pre;
+  cursor: text;
+  transform-origin: 0% 0%;
+  user-select: text;
+}
+.pdf-viewer .textLayer > :not(.markedContent),
+.pdf-viewer .textLayer .markedContent span:not(.markedContent) {
+  z-index: 1;
+  --font-height: 0;
+  font-size: calc(var(--text-scale-factor) * var(--font-height));
+  --scale-x: 1;
+  --rotate: 0deg;
+  transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv));
+}
+.pdf-viewer .textLayer .markedContent {
+  display: contents;
+}
+.pdf-viewer .textLayer ::selection {
+  background: color-mix(in srgb, var(--interactive-accent), transparent 65%);
+  color: transparent;
+}
+.pdf-viewer .textLayer br::selection {
+  background: transparent;
+}
+.pdf-viewer .textLayer .endOfContent {
+  display: block;
+  position: absolute;
+  inset: 100% 0 0;
+  z-index: 0;
+  cursor: default;
+  user-select: none;
+}
+.pdf-viewer .textLayer.selecting .endOfContent {
+  top: 0;
+}
+.pdf-viewer .textLayer .highlight {
+  margin: -1px;
+  padding: 1px;
+  background-color: rgb(180 0 170 / 0.25);
+  border-radius: 4px;
+}
+.pdf-viewer .textLayer .highlight.appended {
+  position: initial;
+}
+.pdf-viewer .textLayer .highlight.selected {
+  background-color: rgb(0 100 0 / 0.25);
+}
+.hover-popover.mod-pdf {
+  width: 520px;
+  height: 480px;
+  padding: 0;
+  overflow: hidden;
+}
+
+/* Outliner suggestions for [[ inside a bullet */
+.suggestion-container {
+  position: fixed;
+  z-index: var(--layer-popover, 60);
+  width: 300px;
+  max-height: 300px;
+  overflow-y: auto;
+  padding: var(--size-2-3);
+  background: var(--background-primary);
+  border: 1px solid var(--background-modifier-border);
+  border-radius: var(--radius-m);
+  box-shadow: var(--shadow-l);
+}
+.suggestion-container .nav-file-tag {
+  margin-inline-start: var(--size-2-3);
+  font-size: var(--font-ui-smaller);
+  color: var(--text-faint);
+  text-transform: uppercase;
+}
+/* Paragraph that holds a block embed (see render.ts) */
+.markdown-rendered .el-p {
+  margin-block: var(--p-spacing, 1em);
+}
+
+/* Text from a "Copy link to selection" link, highlighted when the link is opened. */
+.pdf-viewer .textLayer .mod-link-selection {
+  background-color: var(--text-highlight-bg, rgba(255, 208, 0, 0.4));
+  border-radius: 2px;
+}

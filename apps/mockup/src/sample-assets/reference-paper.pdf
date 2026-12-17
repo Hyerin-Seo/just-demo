@@ -1,0 +1,126 @@
+%PDF-1.4
+%‚„œ”
+1 0 obj
+<< /Type /Catalog /Pages 2 0 R /Outlines 4 0 R /PageMode /UseOutlines >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [5 0 R 8 0 R 11 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>
+endobj
+4 0 obj
+<< /Type /Outlines /First 7 0 R /Last 13 0 R /Count 3 >>
+endobj
+5 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 6 0 R >>
+endobj
+6 0 obj
+<< /Length 414 >>
+stream
+BT
+/F1 20 Tf
+72 720 Td
+(Reference Paper: Local-first Document Assistants) Tj
+/F1 12 Tf
+0 -34 Td
+() Tj
+0 -18 Td
+(This sample PDF ships with the demo vault. Select text on) Tj
+0 -18 Td
+(any page, right-click, and choose Copy as quote or) Tj
+0 -18 Td
+(Copy link to selection, just like in Obsidian.) Tj
+0 -18 Td
+() Tj
+0 -18 Td
+(Use Ctrl+F to search inside the document.) Tj
+0 -18 Td
+ET
+BT /F1 9 Tf 290 40 Td (1) Tj ET
+endstream
+endobj
+7 0 obj
+<< /Title (1. Introduction) /Parent 4 0 R /Dest [5 0 R /XYZ 0 792 0] /Next 10 0 R >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 9 0 R >>
+endobj
+9 0 obj
+<< /Length 352 >>
+stream
+BT
+/F1 20 Tf
+72 720 Td
+(2. Method) Tj
+/F1 12 Tf
+0 -34 Td
+() Tj
+0 -18 Td
+(Notes can embed this page with a #page=2 link.) Tj
+0 -18 Td
+(The viewer lazily renders pages and keeps a text layer) Tj
+0 -18 Td
+(so selection and search work on real text.) Tj
+0 -18 Td
+() Tj
+0 -18 Td
+(Keyword for search: assistant) Tj
+0 -18 Td
+ET
+BT /F1 9 Tf 290 40 Td (2) Tj ET
+endstream
+endobj
+10 0 obj
+<< /Title (2. Method) /Parent 4 0 R /Dest [8 0 R /XYZ 0 792 0] /Prev 7 0 R /Next 13 0 R >>
+endobj
+11 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 12 0 R >>
+endobj
+12 0 obj
+<< /Length 327 >>
+stream
+BT
+/F1 20 Tf
+72 720 Td
+(3. Results) Tj
+/F1 12 Tf
+0 -34 Td
+() Tj
+0 -18 Td
+(Thumbnails and the table of contents live in the sidebar.) Tj
+0 -18 Td
+(Right-click a thumbnail to copy a link to that page.) Tj
+0 -18 Td
+() Tj
+0 -18 Td
+(The assistant mockup focuses on interactions first.) Tj
+0 -18 Td
+ET
+BT /F1 9 Tf 290 40 Td (3) Tj ET
+endstream
+endobj
+13 0 obj
+<< /Title (3. Results) /Parent 4 0 R /Dest [11 0 R /XYZ 0 792 0] /Prev 10 0 R >>
+endobj
+xref
+0 14
+0000000000 65535 f 
+0000000015 00000 n 
+0000000103 00000 n 
+0000000173 00000 n 
+0000000270 00000 n 
+0000000342 00000 n 
+0000000468 00000 n 
+0000000933 00000 n 
+0000001033 00000 n 
+0000001159 00000 n 
+0000001562 00000 n 
+0000001669 00000 n 
+0000001797 00000 n 
+0000002176 00000 n 
+trailer
+<< /Size 14 /Root 1 0 R >>
+startxref
+2273
+%%EOF
