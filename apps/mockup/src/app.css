@@ -1,4 +1,13 @@
 /* App shell — Obsidian 1.15 window chrome */
+* {
+  scrollbar-width: none !important;
+  -ms-overflow-style: none !important;
+}
+*::-webkit-scrollbar {
+  display: none !important;
+  width: 0 !important;
+  height: 0 !important;
+}
 html,
 body,
 #root {
@@ -1801,4 +1810,540 @@ button.mod-warning {
 }
 .diff-nav-btn:hover {
   background: rgba(255, 255, 255, 0.14);
+}
+
+/* ---------- S1-3: Minimap, Overview Ruler & Version History ---------- */
+.markdown-editor-with-minimap,
+.diff-review-stage {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.markdown-editor-with-minimap > :first-child {
+  flex: 1;
+  min-width: 0;
+}
+
+.doc-minimap {
+  position: relative;
+  width: 96px;
+  flex-shrink: 0;
+  border-left: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  overflow-y: auto;
+  overflow-x: hidden;
+  user-select: none;
+  padding: 6px 0;
+}
+.doc-minimap-track {
+  position: relative;
+  width: 100%;
+  cursor: pointer;
+}
+.doc-minimap-viewport {
+  position: absolute;
+  left: 0;
+  right: 14px;
+  background: rgba(128, 128, 128, 0.16);
+  border-top: 1px solid rgba(128, 128, 128, 0.25);
+  border-bottom: 1px solid rgba(128, 128, 128, 0.25);
+  pointer-events: none;
+  z-index: 3;
+}
+.doc-minimap-hunk-band {
+  position: absolute;
+  left: 2px;
+  right: 16px;
+  border: none;
+  border-radius: 3px;
+  padding: 0;
+  cursor: pointer;
+  z-index: 2;
+  transition: filter 100ms ease, outline 100ms ease;
+}
+.doc-minimap-hunk-band.is-add {
+  background: rgba(34, 197, 94, 0.28);
+}
+.doc-minimap-hunk-band.is-del {
+  background: rgba(239, 68, 68, 0.3);
+}
+.doc-minimap-hunk-band.is-mixed {
+  background: linear-gradient(90deg, rgba(239, 68, 68, 0.32) 0%, rgba(34, 197, 94, 0.32) 100%);
+}
+.doc-minimap-hunk-band:hover {
+  filter: brightness(0.92);
+  outline: 1px solid rgba(37, 99, 235, 0.65);
+}
+.doc-minimap-hunk-band.is-active {
+  outline: 2px solid #2563eb;
+}
+.doc-minimap-lines {
+  position: relative;
+  z-index: 1;
+  padding: 0 18px 0 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  pointer-events: none;
+}
+.doc-minimap-line-row {
+  height: 2px;
+  display: flex;
+  align-items: center;
+}
+.doc-minimap-bar {
+  height: 2px;
+  border-radius: 1px;
+  background: var(--text-faint);
+  opacity: 0.45;
+}
+.doc-minimap-bar.is-heading {
+  height: 2.5px;
+  background: var(--text-muted);
+  opacity: 0.8;
+}
+.doc-minimap-bar.is-add {
+  background: #16a34a;
+  opacity: 0.9;
+}
+.doc-minimap-bar.is-del {
+  background: #dc2626;
+  opacity: 0.9;
+}
+
+.doc-overview-ruler {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 14px;
+  border-left: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  z-index: 4;
+}
+.doc-ruler-marker {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  display: flex;
+  align-items: stretch;
+  gap: 1px;
+  cursor: pointer;
+}
+.doc-ruler-marker:hover {
+  filter: brightness(0.88);
+}
+.doc-ruler-marker.is-active {
+  outline: 1.5px solid #2563eb;
+  border-radius: 2px;
+}
+.doc-ruler-del {
+  flex: 1;
+  border-radius: 1.5px;
+  background: #ef4444;
+}
+.doc-ruler-add {
+  flex: 1;
+  border-radius: 1.5px;
+  background: #22c55e;
+}
+
+.ide-history-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+.ide-history-btn.is-active {
+  color: var(--interactive-accent);
+  background: var(--background-modifier-hover);
+}
+.ide-history-count {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: hsla(var(--interactive-accent-hsl), 0.18);
+  color: var(--interactive-accent);
+}
+.ide-history-pane {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.ide-history-pane-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-muted);
+}
+.ide-history-back {
+  background: none;
+  border: none;
+  color: var(--interactive-accent);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.ide-history-empty {
+  padding: 20px 8px;
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+}
+.ide-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.ide-history-item {
+  border: 1px solid var(--background-modifier-border);
+  border-radius: 8px;
+  background: var(--background-secondary);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.ide-history-item-top,
+.ide-history-item-bottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.ide-history-file {
+  font-size: 12px;
+  font-weight: 600;
+}
+.ide-history-time {
+  font-size: 11px;
+  color: var(--text-faint);
+}
+.ide-history-title {
+  font-size: 12px;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+.ide-history-stats {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+}
+
+/* ---------- S1-C: VS Code Source Control Pane & Badges ---------- */
+.scm-ribbon-btn,
+.scm-tab-icon-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.scm-ribbon-badge,
+.scm-tab-badge {
+  position: absolute;
+  right: -5px;
+  bottom: -4px;
+  min-width: 15px;
+  height: 15px;
+  padding: 0 4px;
+  border-radius: 999px;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 15px;
+  text-align: center;
+  pointer-events: none;
+}
+
+.scm-pane {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  font-size: 12.5px;
+}
+.scm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+}
+.scm-header-title {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 600;
+}
+.scm-branch-pill {
+  font-size: 11px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+.scm-commit-box {
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  border-bottom: 1px solid var(--background-modifier-border);
+  flex-shrink: 0;
+}
+.scm-input-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.scm-message-input {
+  flex: 1;
+  min-width: 0;
+  padding: 5px 8px;
+  border-radius: 5px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-normal);
+  font-size: 12px;
+  outline: none;
+}
+.scm-message-input:focus {
+  border-color: var(--interactive-accent);
+}
+.scm-generate-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 7px;
+  border-radius: 5px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-secondary);
+  color: var(--text-normal);
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.scm-generate-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.scm-commit-btn {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  border: none;
+  background: #2563eb;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.scm-commit-btn:hover:not(:disabled) {
+  background: #1d4ed8;
+}
+.scm-commit-btn:disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.scm-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 4px 0 12px;
+}
+.scm-section {
+  border-bottom: 1px solid var(--background-modifier-border);
+  padding-bottom: 6px;
+}
+.scm-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 8px 4px;
+}
+.scm-section-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: none;
+  border: none;
+  padding: 0;
+  color: var(--text-normal);
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+  cursor: pointer;
+}
+.scm-count-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 0 6px;
+  border-radius: 999px;
+  background: var(--background-modifier-hover);
+  color: var(--text-muted);
+}
+.scm-empty {
+  padding: 6px 12px;
+  font-size: 11.5px;
+  color: var(--text-muted);
+  line-height: 1.5;
+}
+.scm-file-list {
+  display: flex;
+  flex-direction: column;
+}
+.scm-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 2px 8px 2px 14px;
+}
+.scm-file-row:hover {
+  background: var(--background-modifier-hover);
+}
+.scm-file-main {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
+  background: none;
+  border: none;
+  padding: 3px 0;
+  cursor: pointer;
+  text-align: left;
+}
+.scm-file-name {
+  font-size: 12.5px;
+  font-weight: 500;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scm-file-dir {
+  font-size: 11px;
+  color: var(--text-faint);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scm-file-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+.scm-status-letter {
+  width: 16px;
+  text-align: center;
+  font-size: 11px;
+  font-weight: 700;
+}
+.is-git-m {
+  color: #b45309;
+}
+.is-git-u {
+  color: #15803d;
+}
+.is-git-d {
+  color: #b91c1c;
+  text-decoration: line-through;
+}
+.theme-dark .is-git-m {
+  color: #e2c08d;
+}
+.theme-dark .is-git-u {
+  color: #73c991;
+}
+.theme-dark .is-git-d {
+  color: #c74e39;
+}
+
+.scm-commit-list {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 2px 6px;
+}
+.scm-commit-row {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  border: none;
+  border-radius: 5px;
+  background: transparent;
+  color: var(--text-normal);
+  font-size: 12px;
+  cursor: pointer;
+  text-align: left;
+}
+.scm-commit-row:hover {
+  background: var(--background-modifier-hover);
+}
+.scm-commit-dot {
+  color: #2563eb;
+  flex-shrink: 0;
+}
+.scm-commit-msg {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scm-commit-meta {
+  font-size: 10.5px;
+  color: var(--text-faint);
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+.scm-commit-files {
+  display: flex;
+  flex-direction: column;
+  padding: 2px 0 4px 22px;
+  gap: 2px;
+}
+.scm-commit-file-btn {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 2px 6px;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  cursor: pointer;
+  text-align: left;
+}
+.scm-commit-file-btn:hover {
+  background: var(--background-modifier-hover);
+  color: var(--text-normal);
+}
+.scm-commit-file-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }

@@ -309,6 +309,22 @@ export function clearChat() {
   diffStore.set({ messages: [], busy: false });
 }
 
+/** Restore a document to a previous snapshot's `before` state as a staged proposal (safe, never destructive). */
+export function restoreHistorySnapshot(entryId: string) {
+  const entry = diffStore.get().history.find((h) => h.id === entryId);
+  if (!entry) return;
+  const file = vault.getFileByPath(entry.path);
+  if (!file) return;
+  const currentText = vault.read(file);
+  if (currentText === entry.before) {
+    notice("이미 해당 시점과 동일한 내용입니다.");
+    return;
+  }
+  proposeChange(entry.path, entry.before, `이전 버전 복원 (${entry.title})`);
+  openDiffReview(entry.path);
+  notice(`이전 스냅샷 비교를 열었습니다. 확인 후 Accept all로 복원하세요.`);
+}
+
 function resolveTargetMarkdownPath(attached: AttachedContext[]): string | null {
   const explicitTarget = attached.find((c) => c.role === "target" && c.path.endsWith(".md"));
   if (explicitTarget && vault.getFileByPath(explicitTarget.path)) return explicitTarget.path;

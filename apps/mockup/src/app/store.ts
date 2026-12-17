@@ -69,7 +69,7 @@ export interface Settings {
   rightOpen: boolean;
   leftWidth: number;
   rightWidth: number;
-  leftTab: "files" | "search" | "tags";
+  leftTab: "files" | "scm" | "search" | "tags";
   rightTab: "outline" | "backlinks" | "outgoing";
   /** Settings → Editor → "Convert pasted HTML to Markdown". */
   autoConvertHtml: boolean;

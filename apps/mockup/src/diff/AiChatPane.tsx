@@ -10,6 +10,7 @@ import {
   FileDiff,
   FileText,
   Hand,
+  History,
   Loader2,
   Paperclip,
   Plus,
@@ -34,6 +35,7 @@ import {
   rejectAll,
   rejectFile,
   removeAttachedContext,
+  restoreHistorySnapshot,
   sendChatPrompt,
   setMessageFeedback,
   setModel,
@@ -199,6 +201,7 @@ export function AiChatPane() {
   const [pickerIndex, setPickerIndex] = useState(0);
   const [dropping, setDropping] = useState(false);
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const dragDepth = useRef(0);
   const listRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -327,6 +330,16 @@ export function AiChatPane() {
           </button>
           <button
             type="button"
+            className={cx("clickable-icon ide-history-btn", historyOpen && "is-active")}
+            title="버전 히스토리 스냅샷"
+            aria-label="버전 히스토리"
+            onClick={() => setHistoryOpen((v) => !v)}
+          >
+            <History className="svg-icon" />
+            {st.history.length > 0 && <span className="ide-history-count">{st.history.length}</span>}
+          </button>
+          <button
+            type="button"
             className="clickable-icon"
             title="새 대화"
             aria-label="새 대화"
@@ -337,6 +350,50 @@ export function AiChatPane() {
         </div>
       </div>
 
+      {historyOpen ? (
+        <div className="ide-history-pane">
+          <div className="ide-history-pane-head">
+            <span>버전 히스토리 (반영된 스냅샷)</span>
+            <button type="button" className="ide-history-back" onClick={() => setHistoryOpen(false)}>
+              채팅으로 돌아가기
+            </button>
+          </div>
+          {st.history.length === 0 ? (
+            <div className="ide-history-empty">
+              아직 원본에 반영된 스냅샷이 없습니다. AI 수정안을 <strong>Accept</strong>하면 여기에 자동 기록됩니다.
+            </div>
+          ) : (
+            <div className="ide-history-list">
+              {st.history.map((h) => (
+                <div key={h.id} className="ide-history-item">
+                  <div className="ide-history-item-top">
+                    <span className="ide-history-file">{vault.getFileByPath(h.path)?.name ?? h.path}</span>
+                    <span className="ide-history-time">{formatRelativeTime(h.timestamp)}</span>
+                  </div>
+                  <div className="ide-history-title">{h.title}</div>
+                  <div className="ide-history-item-bottom">
+                    <div className="ide-history-stats">
+                      <span className="diff-stat-add">+{h.added}</span>
+                      <span className="diff-stat-del">-{h.removed}</span>
+                    </div>
+                    <button
+                      type="button"
+                      className="ide-mini-review-btn"
+                      onClick={() => {
+                        restoreHistorySnapshot(h.id);
+                        setHistoryOpen(false);
+                      }}
+                    >
+                      이전과 비교/복원
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
       {/* Conversation Thread */}
       <div className="ide-ai-thread" ref={listRef}>
         {st.messages.length === 0 ? (
@@ -660,6 +717,8 @@ export function AiChatPane() {
           </div>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 }

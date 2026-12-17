@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Search, Command, Sun, Moon, PanelLeft, PanelRight, FilePlus2 } from "lucide-react";
+import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Search, Command, Sun, Moon, PanelLeft, PanelRight, FilePlus2, GitBranch } from "lucide-react";
 import { Workspace, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
@@ -12,6 +12,8 @@ import { createNewOutline } from "../outline/outline-commands";
 import { LeftSidebar, RightSidebar } from "./sidebars";
 import { VaultChooser, VaultProfile } from "./vault-switcher";
 import { SettingsModal } from "./settings-modal";
+import { diffStore, getModifiedPaths } from "../diff/diff-store";
+import { getStatusMap, getWorkingChanges, gitStore } from "../diff/git-store";
 
 function titleOf(view: ViewState): string {
   if (view.type === "empty" || !view.path) return "New tab";
@@ -81,8 +83,19 @@ function StatusBar() {
 
 export function App() {
   const s = useStore(settings);
+  const git = useStore(gitStore);
+  const diff = useStore(diffStore);
+  const statusMap = getStatusMap(git, getModifiedPaths(diff));
+  const scmCount = getWorkingChanges(git).length;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
+
+  const tabTitleOf = (view: ViewState): string => {
+    const base = titleOf(view);
+    if (!view.path) return base;
+    const st = statusMap.get(view.path);
+    return st ? `${base} ${st}` : base;
+  };
 
   useEffect(() => installHotkeys(), []);
   // Window title like Obsidian's "Note - Vault - Obsidian".
@@ -172,6 +185,15 @@ export function App() {
               <button className="clickable-icon side-dock-ribbon-action" aria-label="새 아웃라인" title="새 아웃라인" onClick={() => createNewOutline()}>
                 <ListTree />
               </button>
+              <button
+                className="clickable-icon side-dock-ribbon-action scm-ribbon-btn"
+                aria-label="Source Control"
+                title={`Source Control (${scmCount})`}
+                onClick={() => settings.set({ leftOpen: true, leftTab: "scm" })}
+              >
+                <GitBranch />
+                {scmCount > 0 && <span className="scm-ribbon-badge">{scmCount}</span>}
+              </button>
               <button className="clickable-icon side-dock-ribbon-action" aria-label="Open command palette" title="Open command palette" onClick={openCommandPalette}>
                 <Command />
               </button>
@@ -195,7 +217,7 @@ export function App() {
             <Workspace
               model={layout}
               renderView={(ctx) => <LeafView ctx={ctx} />}
-              getTitle={titleOf}
+              getTitle={tabTitleOf}
               getIcon={iconOf}
               tabMenuItems={(tab) => tabMenuItems(tab)}
               acceptExternalDrag={(types) => types.includes(DRAG_MIME)}

@@ -38,3 +38,4 @@ describe("diff-model", () => {
     expect(computeHunks(res.original, res.proposed)).toHaveLength(1);
   });
 });
+

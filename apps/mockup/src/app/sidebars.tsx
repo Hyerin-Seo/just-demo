@@ -1,12 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ChevronRight, FileText, Folder, Hash, Link2, ListTree, Search as SearchIcon, X, CornerDownLeft } from "lucide-react";
+import { ChevronRight, FileText, Folder, GitBranch, Hash, Link2, ListTree, Search as SearchIcon, X, CornerDownLeft } from "lucide-react";
 import { FileExplorer } from "@just-demo/file-explorer";
 import { dirname, parseLinks } from "@just-demo/vault";
 import { cx, notice, startFileDrag } from "@just-demo/ui";
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, importAttachments } from "@just-demo/editor";
 import { createNewOutline } from "../outline/outline-commands";
 import { AiChatPane } from "../diff/AiChatPane";
+import { SourceControlPane } from "../diff/SourceControlPane";
 import { diffStore, getModifiedPaths, toggleShowChangesOnly } from "../diff/diff-store";
+import { getStatusMap, getWorkingChanges, gitStore } from "../diff/git-store";
 import { activeEditor, explorer, layout, openFile, openSearch, settings, ui, useStore, vault, type Settings } from "./store";
 
 function useVaultVersion() {
@@ -50,7 +52,10 @@ function SidebarTabs<T extends string>({ tabs, active, onChange }: { tabs: SideT
 export function LeftSidebar() {
   const s = useStore(settings);
   const diff = useStore(diffStore);
-  const modifiedPaths = useMemo(() => getModifiedPaths(diff), [diff]);
+  const git = useStore(gitStore);
+  const aiModified = useMemo(() => getModifiedPaths(diff), [diff]);
+  const fileStatuses = useMemo(() => getStatusMap(git, aiModified), [git, aiModified]);
+  const scmCount = useMemo(() => getWorkingChanges(git).length, [git]);
   const activePath = useActivePath();
   useVaultVersion();
   return (
@@ -73,7 +78,7 @@ export function LeftSidebar() {
               isSupported={(ext) => SUPPORTED.has(ext)}
               onImportFiles={(files, folder, subfolders) => void importDropped(files, folder, subfolders)}
               folderMenuItems={(folder) => [{ title: "새 아웃라인", icon: <ListTree />, onClick: () => createNewOutline(folder) }]}
-              modifiedPaths={modifiedPaths}
+              fileStatuses={fileStatuses}
               showChangesOnly={diff.showChangesOnly}
               onToggleShowChangesOnly={toggleShowChangesOnly}
               onCreateNote={(path) => {
@@ -90,6 +95,17 @@ export function LeftSidebar() {
               }}
             />
           ),
+        },
+        {
+          id: "scm",
+          label: `Source Control${scmCount > 0 ? ` (${scmCount})` : ""}`,
+          icon: (
+            <span className="scm-tab-icon-wrap">
+              <GitBranch />
+              {scmCount > 0 && <span className="scm-tab-badge">{scmCount}</span>}
+            </span>
+          ),
+          render: () => <SourceControlPane />,
         },
         { id: "search", label: "Search", icon: <SearchIcon />, render: () => <SearchPane /> },
         { id: "tags", label: "Tags", icon: <Hash />, render: () => <TagsPane /> },

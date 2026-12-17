@@ -11,8 +11,10 @@ import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui"
 import { activeEditor, createNewNote, explorer, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useStore, vault } from "./store";
 import { formatHotkey, openQuickSwitcher } from "./commands";
 import { DiffReviewView } from "../diff/DiffReviewView";
-import { diffStats } from "../diff/diff-model";
+import { DocMinimap } from "../diff/DocMinimap";
+import { computeHunks, diffStats } from "../diff/diff-model";
 import { acceptFile, diffStore, openDiffReview, rejectFile } from "../diff/diff-store";
+import { getWorkingChanges, gitStore, openWorkingDiff } from "../diff/git-store";
 
 function useVaultVersion() {
   return useSyncExternalStore(
@@ -62,14 +64,29 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
   const s = useStore(settings);
   const req = useStore(tabRequests);
   const diff = useStore(diffStore);
+  const git = useStore(gitStore);
   const proposal = diff.proposals[path];
+  const workingTarget = git.workingDiffFor[path];
   const mode = (ctx.tab.view.mode as ViewMode) ?? s.defaultMode;
 
+  if (workingTarget) {
+    return <DiffReviewView path={path} workingTarget={workingTarget} />;
+  }
   if (proposal && diff.diffViewOpenFor[path]) {
     return <DiffReviewView path={path} />;
   }
 
   const stats = proposal ? diffStats(proposal.original, proposal.proposed) : null;
+  const fileObj = vault.getFileByPath(path);
+  const currentText = fileObj ? vault.read(fileObj) : "";
+  const workingChange = getWorkingChanges(git).find((c) => c.path === path) ?? null;
+
+  // Show AI proposal hunks if pending; otherwise show real live working-tree hunks!
+  const minimapHunks = proposal
+    ? computeHunks(proposal.original, proposal.proposed)
+    : workingChange
+      ? computeHunks(workingChange.baselineContent, workingChange.currentContent)
+      : [];
 
   return (
     <div className="markdown-leaf-wrap">
@@ -96,26 +113,36 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           </div>
         </div>
       )}
-      <MarkdownView
-        vault={vault}
-        path={path}
-        mode={mode}
-        focused={ctx.focused}
-        focusRequest={req.focus[ctx.tab.id]}
-        reveal={req.reveal[ctx.tab.id] ?? null}
-        showInlineTitle={s.showInlineTitle}
-        readableLineWidth={s.readableLineWidth}
-        openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
-        openTag={(tag) => openSearch(`#${tag}`)}
-        onStats={(stats) => ui.set({ stats })}
-        onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
-        onApi={(api) => (activeEditor.api = api)}
-        attachmentFolderPath={() => settings.get().attachmentFolderPath}
-        convertHtml={() => settings.get().autoConvertHtml}
-        customEmbedTypes={CUSTOM_EMBED_TYPES}
-        customCodeBlocks={CUSTOM_CODE_BLOCKS}
-        mountCustomEmbed={mountOutlineEmbed}
-      />
+      <div className="markdown-editor-with-minimap">
+        <MarkdownView
+          vault={vault}
+          path={path}
+          mode={mode}
+          focused={ctx.focused}
+          focusRequest={req.focus[ctx.tab.id]}
+          reveal={req.reveal[ctx.tab.id] ?? null}
+          showInlineTitle={s.showInlineTitle}
+          readableLineWidth={s.readableLineWidth}
+          openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
+          openTag={(tag) => openSearch(`#${tag}`)}
+          onStats={(stats) => ui.set({ stats })}
+          onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
+          onApi={(api) => (activeEditor.api = api)}
+          attachmentFolderPath={() => settings.get().attachmentFolderPath}
+          convertHtml={() => settings.get().autoConvertHtml}
+          customEmbedTypes={CUSTOM_EMBED_TYPES}
+          customCodeBlocks={CUSTOM_CODE_BLOCKS}
+          mountCustomEmbed={mountOutlineEmbed}
+        />
+        <DocMinimap
+          text={currentText}
+          hunks={minimapHunks}
+          onSelectHunk={() => {
+            if (proposal) openDiffReview(path);
+            else if (workingChange) openWorkingDiff(workingChange);
+          }}
+        />
+      </div>
     </div>
   );
 }

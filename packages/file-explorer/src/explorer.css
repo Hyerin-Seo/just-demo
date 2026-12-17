@@ -180,24 +180,45 @@ body.is-grabbing * {
   color: var(--text-faint);
 }
 
-/* VS Code-style staged change indicators */
-.nav-file-status.is-modified {
+/* VS Code-style working tree M / U / D indicators */
+.nav-file-status {
   margin-inline-start: auto;
   padding-inline-start: 6px;
   font-size: 11px;
   font-weight: 700;
-  color: #d97706;
   flex-shrink: 0;
 }
-.theme-dark .nav-file-status.is-modified {
+.nav-file-status.is-git-m,
+.nav-file-title-content.is-git-m {
+  color: #b45309;
+}
+.nav-file-status.is-git-u,
+.nav-file-title-content.is-git-u {
+  color: #15803d;
+}
+.nav-file-status.is-git-d,
+.nav-file-title-content.is-git-d {
+  color: #b91c1c;
+  text-decoration: line-through;
+}
+.theme-dark .nav-file-status.is-git-m,
+.theme-dark .nav-file-title-content.is-git-m {
   color: #e2c08d;
+}
+.theme-dark .nav-file-status.is-git-u,
+.theme-dark .nav-file-title-content.is-git-u {
+  color: #73c991;
+}
+.theme-dark .nav-file-status.is-git-d,
+.theme-dark .nav-file-title-content.is-git-d {
+  color: #c74e39;
 }
 .nav-folder-status-dot {
   margin-inline-start: auto;
   width: 6px;
   height: 6px;
   border-radius: 999px;
-  background: #d97706;
+  background: #b45309;
   flex-shrink: 0;
 }
 .theme-dark .nav-folder-status-dot {
