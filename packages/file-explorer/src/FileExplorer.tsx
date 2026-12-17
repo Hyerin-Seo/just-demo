@@ -15,6 +15,7 @@ import {
   SquareSplitHorizontal,
   Trash2,
   LocateFixed,
+  FileDiff,
 } from "lucide-react";
 import { basename, dirname, joinPath, type TFile, type Vault } from "@just-demo/vault";
 import { DRAG_MIME, cx, dragManager, isModEvent, isOsFileDrag, notice, openConfirm, openMenu, openSuggest, startFileDrag, type MenuItem } from "@just-demo/ui";
@@ -49,6 +50,11 @@ export interface FileExplorerProps {
   onImportFiles?: (files: File[], folderPath: string, subfolders: string[]) => void;
   /** Extra items for a folder's menu (plugins add "New …" entries here, e.g. "새 아웃라인"). */
   folderMenuItems?: (folderPath: string) => MenuItem[];
+  /** Paths with staged/pending AI changes (shows VS Code-style "M" badge). */
+  modifiedPaths?: ReadonlySet<string>;
+  /** Filter explorer to show only modified files and their parent folders. */
+  showChangesOnly?: boolean;
+  onToggleShowChangesOnly?: () => void;
 }
 
 function useVault(vault: Vault) {
@@ -66,6 +72,21 @@ export function FileExplorer(props: FileExplorerProps) {
   const dragSources = useRef<string[]>([]);
   const expandTimer = useRef<{ path: string; timer: ReturnType<typeof setTimeout> } | null>(null);
   const rows = model.rows();
+  const modifiedPaths = props.modifiedPaths;
+  const modifiedFolders = new Set<string>();
+  if (modifiedPaths && modifiedPaths.size > 0) {
+    for (const p of modifiedPaths) {
+      let dir = dirname(p);
+      while (dir) {
+        modifiedFolders.add(dir);
+        dir = dirname(dir);
+      }
+    }
+  }
+  const visibleRows =
+    props.showChangesOnly && modifiedPaths
+      ? rows.filter((r) => (r.kind === "file" ? modifiedPaths.has(r.path) : modifiedFolders.has(r.path)))
+      : rows;
 
   /* keep model in sync with vault renames/deletes */
   useEffect(
@@ -494,6 +515,12 @@ export function FileExplorer(props: FileExplorerProps) {
             <div className={cx("tree-item-inner", isFolder ? "nav-folder-title-content" : "nav-file-title-content")}>{row.name}</div>
           )}
           {!isFolder && ext !== "md" && ext && <div className="nav-file-tag">{ext}</div>}
+          {!isFolder && modifiedPaths?.has(row.path) && (
+            <div className="nav-file-status is-modified" title="수정안 대기 중 (Modified)">
+              M
+            </div>
+          )}
+          {isFolder && modifiedFolders.has(row.path) && <div className="nav-folder-status-dot" title="하위 파일에 수정안 있음" />}
         </div>
         {isFolder && row.expanded && <div className="tree-item-children nav-folder-children">{children}</div>}
       </div>
@@ -504,8 +531,8 @@ export function FileExplorer(props: FileExplorerProps) {
   const renderLevel = (start: number, depth: number): [React.ReactNode[], number] => {
     const nodes: React.ReactNode[] = [];
     let i = start;
-    while (i < rows.length && rows[i].depth === depth) {
-      const row = rows[i];
+    while (i < visibleRows.length && visibleRows[i].depth === depth) {
+      const row = visibleRows[i];
       i++;
       let kids: React.ReactNode[] = [];
       if (row.kind === "folder" && row.expanded) [kids, i] = renderLevel(i, depth + 1);
@@ -545,6 +572,16 @@ export function FileExplorer(props: FileExplorerProps) {
           >
             {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
           </button>
+          {props.onToggleShowChangesOnly && (
+            <button
+              className={cx("clickable-icon nav-action-button", props.showChangesOnly && "is-active")}
+              aria-label="변경된 파일만 보기"
+              title="변경된 파일만 보기 (Show changes only)"
+              onClick={props.onToggleShowChangesOnly}
+            >
+              <FileDiff />
+            </button>
+          )}
         </div>
       </div>
       <div
@@ -563,7 +600,9 @@ export function FileExplorer(props: FileExplorerProps) {
         onDrop={(e) => onDrop(e, "")}
       >
         <div className="tree-item nav-folder mod-root">{tree}</div>
-        {rows.length === 0 && <div className="pane-empty">No files</div>}
+        {visibleRows.length === 0 && (
+          <div className="pane-empty">{props.showChangesOnly ? "변경된 파일이 없습니다" : "No files"}</div>
+        )}
       </div>
     </div>
   );

@@ -10,6 +10,9 @@ import { dirname } from "@just-demo/vault";
 import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui";
 import { activeEditor, createNewNote, explorer, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useStore, vault } from "./store";
 import { formatHotkey, openQuickSwitcher } from "./commands";
+import { DiffReviewView } from "../diff/DiffReviewView";
+import { diffStats } from "../diff/diff-model";
+import { acceptFile, diffStore, openDiffReview, rejectFile } from "../diff/diff-store";
 
 function useVaultVersion() {
   return useSyncExternalStore(
@@ -58,28 +61,62 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
 function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
   const s = useStore(settings);
   const req = useStore(tabRequests);
+  const diff = useStore(diffStore);
+  const proposal = diff.proposals[path];
   const mode = (ctx.tab.view.mode as ViewMode) ?? s.defaultMode;
+
+  if (proposal && diff.diffViewOpenFor[path]) {
+    return <DiffReviewView path={path} />;
+  }
+
+  const stats = proposal ? diffStats(proposal.original, proposal.proposed) : null;
+
   return (
-    <MarkdownView
-      vault={vault}
-      path={path}
-      mode={mode}
-      focused={ctx.focused}
-      focusRequest={req.focus[ctx.tab.id]}
-      reveal={req.reveal[ctx.tab.id] ?? null}
-      showInlineTitle={s.showInlineTitle}
-      readableLineWidth={s.readableLineWidth}
-      openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
-      openTag={(tag) => openSearch(`#${tag}`)}
-      onStats={(stats) => ui.set({ stats })}
-      onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
-      onApi={(api) => (activeEditor.api = api)}
-      attachmentFolderPath={() => settings.get().attachmentFolderPath}
-      convertHtml={() => settings.get().autoConvertHtml}
-      customEmbedTypes={CUSTOM_EMBED_TYPES}
-      customCodeBlocks={CUSTOM_CODE_BLOCKS}
-      mountCustomEmbed={mountOutlineEmbed}
-    />
+    <div className="markdown-leaf-wrap">
+      {proposal && stats && (
+        <div className="md-pending-diff-banner">
+          <div className="md-pending-diff-info">
+            <span className="diff-review-badge">M</span>
+            <span>
+              AI 수정안 <strong>{stats.hunks}개 블록</strong> 대기 중
+            </span>
+            <span className="diff-stat-add">+{stats.added}</span>
+            <span className="diff-stat-del">-{stats.removed}</span>
+          </div>
+          <div className="md-pending-diff-actions">
+            <button type="button" className="ide-mini-review-btn" onClick={() => openDiffReview(path)}>
+              Review Diff
+            </button>
+            <button type="button" className="ide-btn-reject" onClick={() => rejectFile(path)}>
+              Reject all
+            </button>
+            <button type="button" className="ide-btn-accept" onClick={() => acceptFile(path)}>
+              Accept all
+            </button>
+          </div>
+        </div>
+      )}
+      <MarkdownView
+        vault={vault}
+        path={path}
+        mode={mode}
+        focused={ctx.focused}
+        focusRequest={req.focus[ctx.tab.id]}
+        reveal={req.reveal[ctx.tab.id] ?? null}
+        showInlineTitle={s.showInlineTitle}
+        readableLineWidth={s.readableLineWidth}
+        openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
+        openTag={(tag) => openSearch(`#${tag}`)}
+        onStats={(stats) => ui.set({ stats })}
+        onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
+        onApi={(api) => (activeEditor.api = api)}
+        attachmentFolderPath={() => settings.get().attachmentFolderPath}
+        convertHtml={() => settings.get().autoConvertHtml}
+        customEmbedTypes={CUSTOM_EMBED_TYPES}
+        customCodeBlocks={CUSTOM_CODE_BLOCKS}
+        mountCustomEmbed={mountOutlineEmbed}
+      />
+    </div>
   );
 }
 

@@ -91,7 +91,7 @@ export const settings = createStore<Settings>(
     leftOpen: true,
     rightOpen: true,
     leftWidth: 300,
-    rightWidth: 280,
+    rightWidth: 360,
     leftTab: "files",
     rightTab: "outline",
     autoConvertHtml: true,

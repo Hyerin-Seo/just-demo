@@ -5,6 +5,8 @@ import { dirname, parseLinks } from "@just-demo/vault";
 import { cx, notice, startFileDrag } from "@just-demo/ui";
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, importAttachments } from "@just-demo/editor";
 import { createNewOutline } from "../outline/outline-commands";
+import { AiChatPane } from "../diff/AiChatPane";
+import { diffStore, getModifiedPaths, toggleShowChangesOnly } from "../diff/diff-store";
 import { activeEditor, explorer, layout, openFile, openSearch, settings, ui, useStore, vault, type Settings } from "./store";
 
 function useVaultVersion() {
@@ -47,6 +49,8 @@ function SidebarTabs<T extends string>({ tabs, active, onChange }: { tabs: SideT
 
 export function LeftSidebar() {
   const s = useStore(settings);
+  const diff = useStore(diffStore);
+  const modifiedPaths = useMemo(() => getModifiedPaths(diff), [diff]);
   const activePath = useActivePath();
   useVaultVersion();
   return (
@@ -69,6 +73,9 @@ export function LeftSidebar() {
               isSupported={(ext) => SUPPORTED.has(ext)}
               onImportFiles={(files, folder, subfolders) => void importDropped(files, folder, subfolders)}
               folderMenuItems={(folder) => [{ title: "새 아웃라인", icon: <ListTree />, onClick: () => createNewOutline(folder) }]}
+              modifiedPaths={modifiedPaths}
+              showChangesOnly={diff.showChangesOnly}
+              onToggleShowChangesOnly={toggleShowChangesOnly}
               onCreateNote={(path) => {
                 openFile(path, layout.getActiveTab()?.view.type === "empty" ? "current" : "tab", { focus: false });
                 setTimeout(() => {
@@ -95,18 +102,7 @@ export function LeftSidebar() {
 const SUPPORTED = new Set(["md", "pdf", "outline", ...IMAGE_EXTENSIONS, ...AUDIO_EXTENSIONS, ...VIDEO_EXTENSIONS]);
 
 export function RightSidebar() {
-  const s = useStore(settings);
-  return (
-    <SidebarTabs<Settings["rightTab"]>
-      active={s.rightTab}
-      onChange={(rightTab) => settings.set({ rightTab })}
-      tabs={[
-        { id: "outline", label: "Outline", icon: <ListTree />, render: () => <OutlinePane /> },
-        { id: "backlinks", label: "Backlinks", icon: <CornerDownLeft />, render: () => <BacklinksPane /> },
-        { id: "outgoing", label: "Outgoing links", icon: <Link2 />, render: () => <OutgoingPane /> },
-      ]}
-    />
-  );
+  return <AiChatPane />;
 }
 
 /* ------------------------------------------------------------------ */
