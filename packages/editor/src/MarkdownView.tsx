@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { Annotation, EditorSelection, EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { dirname, frontMatterRange, joinPath, parseHeadings, type TFile, type Vault } from "@just-demo/vault";
@@ -56,6 +56,8 @@ export interface MarkdownViewProps {
   /** Code block languages the host draws (e.g. ["vibe-outline"]). */
   customCodeBlocks?: string[];
   mountCustomEmbed?: (el: HTMLElement, info: CustomEmbedInfo, sourcePath: string) => (() => void) | void;
+  /** Optional footer rendered inside the scrollable document flow (e.g. References). */
+  footer?: ReactNode;
 }
 
 const fromVault = Annotation.define<boolean>();
@@ -475,6 +477,7 @@ export function MarkdownView(props: MarkdownViewProps) {
           <div className="view-sizer">
             {showTitle && <InlineTitle title={title} onCommit={commitTitle} onEnter={() => viewRef.current?.focus()} />}
             <div ref={parentRef} className="editor-host" />
+            {props.footer}
           </div>
         </div>
       </div>
@@ -497,6 +500,7 @@ export function MarkdownView(props: MarkdownViewProps) {
           <div className="view-sizer markdown-preview-view">
             {showTitle && <InlineTitle title={title} onCommit={commitTitle} onEnter={() => {}} />}
             <div className="markdown-rendered" dangerouslySetInnerHTML={{ __html: html }} />
+            {props.footer}
           </div>
         </div>
       )}

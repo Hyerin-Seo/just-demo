@@ -278,8 +278,9 @@ class BlockHandle {
     const b = this.block;
     if (!b) return;
     const r = rangeOf(this.view, b);
+    const text = this.view.state.sliceDoc(r.from, r.to);
     this.view.dispatch({ effects: setSelectedBlock.of(r) });
-    notice("AI 편집은 다음 단계에서 붙입니다. 지금은 블록만 고릅니다.");
+    window.dispatchEvent(new CustomEvent("jenni:block-action", { detail: { action: "ai-edit", text } }));
     window.setTimeout(() => this.view.dispatch({ effects: setSelectedBlock.of(null) }), 1200);
   }
 
@@ -481,7 +482,11 @@ class BlockHandle {
       checked: current === kind,
       onClick: run((l, fb) => (convertKindOf(fb) === kind ? null : convertBlock(l, fb, kind)), "input.convert"),
     });
-    const later = (name: string) => () => notice(`${name}: AI 기능은 다음 단계에서 붙입니다.`);
+    const br = rangeOf(this.view, b);
+    const blockText = this.view.state.sliceDoc(br.from, br.to);
+    const emitBlockAction = (action: string, label?: string) => () => {
+      window.dispatchEvent(new CustomEvent("jenni:block-action", { detail: { action, label, text: blockText } }));
+    };
     const canConvert = b.kind !== "hr" && b.kind !== "math";
     const highlighted = isBlockHighlighted(this.lines, b);
     const items: MenuItem[] = [
@@ -504,7 +509,7 @@ class BlockHandle {
           conv("인용 블록", "quote", <Quote />),
         ],
       },
-      { title: "인용", icon: <AtSign />, onClick: later("인용") },
+      { title: "인용", icon: <AtSign />, onClick: emitBlockAction("cite") },
       {
         title: "강조",
         icon: <Highlighter />,
@@ -515,12 +520,12 @@ class BlockHandle {
         ],
       },
       { separator: true },
-      { title: "AI 채팅", icon: <MessageCircle />, onClick: later("AI 채팅") },
-      { title: "AI 편집", icon: <WandSparkles />, onClick: later("AI 편집") },
+      { title: "AI 채팅", icon: <MessageCircle />, onClick: emitBlockAction("ai-chat") },
+      { title: "AI 편집", icon: <WandSparkles />, onClick: emitBlockAction("ai-edit") },
       {
         title: "검토",
         icon: <ShieldCheck />,
-        submenu: ["주장 신뢰도", "동료 심사", "출처 품질", "문체 톤", "교정"].map((t) => ({ title: t, onClick: later(`검토 · ${t}`) })),
+        submenu: ["주장 신뢰도", "동료 심사", "출처 품질", "문체 톤", "교정"].map((t) => ({ title: t, onClick: emitBlockAction("review", t) })),
       },
       { separator: true },
       { title: "복제", icon: <Copy />, onClick: run(duplicateBlock, "input.duplicate") },

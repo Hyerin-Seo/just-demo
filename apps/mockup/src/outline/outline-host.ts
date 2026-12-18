@@ -2,7 +2,7 @@
  * What the outliner asks of its host — the mockup's version of the plugin's obsidianHost.ts and
  * obsidianFiles.ts (VibePatchNote apps/outliner-obsidian/src/host/).
  */
-import { isWebTarget } from "@vibe/outliner/core";
+import { isWebTarget, type OutlineNode } from "@vibe/outliner/core";
 import type { DroppedItem, OutlineFileHost, OutlineHost } from "@vibe/outliner/editor";
 import { renderMarkdown, embedFor, importAttachments, mountEmbeds, renderPdfCover, searchForEmbed } from "@just-demo/editor";
 import { dragManager, notice, openConfirm, openSuggest } from "@just-demo/ui";
@@ -10,16 +10,27 @@ import { dirname, type TFile } from "@just-demo/vault";
 import { layout, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
 import { buildNodeLink, createSiblingFile } from "./outline-document";
 import { attachWikilinkSuggest } from "./outline-suggest";
+import {
+  detachMirrorInTree,
+  getMirrorCount,
+  insertNodesIntoTree,
+  promptExternalOutlineDrop,
+  showMirrorLocations,
+  subscribeMirrors,
+} from "./mirror-registry";
 
 export interface MockupHostOptions {
   /** The outline file being edited (a tab can change files, so it is asked each time). */
   getFile: () => TFile | null;
   getPortalRoot: () => HTMLElement;
+  /** Optional tree accessor/writer for cross-outline drops & Detach Mirror. */
+  getRoots?: () => OutlineNode[];
+  onCommitRoots?: (roots: OutlineNode[]) => void;
 }
 
 const DOC_EXTENSIONS = ["md", "outline", "canvas", "base"];
 
-export function createMockupHost({ getFile, getPortalRoot }: MockupHostOptions): OutlineHost {
+export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoots }: MockupHostOptions): OutlineHost {
   const sourcePath = () => getFile()?.path ?? "";
   return {
     confirm: async (message) => (await openConfirm({ title: "확인", message, confirmText: "확인", warning: true })).ok,
@@ -57,6 +68,38 @@ export function createMockupHost({ getFile, getPortalRoot }: MockupHostOptions):
       targetEl.dataset.hoverSource = sourcePath();
     },
     attachSuggest: (inputEl, onSelect) => attachWikilinkSuggest(inputEl, onSelect),
+    getSourcePath: () => sourcePath(),
+    mirrorCount: (nodeId) => getMirrorCount(nodeId),
+    subscribeMirrors: (listener) => subscribeMirrors(listener),
+    showMirrors: (nodeId) => showMirrorLocations(nodeId),
+    nodeMenuItems: (nodeId) => {
+      if (!getRoots || !onCommitRoots || getMirrorCount(nodeId) <= 1) return [];
+      return [
+        {
+          label: "미러 분리 (Detach Mirror)",
+          run: () => {
+            const res = detachMirrorInTree(getRoots(), nodeId);
+            if (res.detached) {
+              onCommitRoots(res.next);
+              notice("미러가 분리되어 독립된 불릿이 되었습니다.");
+            }
+          },
+        },
+      ];
+    },
+    onExternalOutlineDrop:
+      getRoots && onCommitRoots
+        ? (payload, targetId, position, meta) => {
+            promptExternalOutlineDrop({
+              nodes: payload.nodes,
+              meta,
+              onInsert: (prepared) => {
+                const next = insertNodesIntoTree(getRoots(), prepared, targetId, position);
+                onCommitRoots(next);
+              },
+            });
+          }
+        : undefined,
     files: createMockupFiles(getFile),
   };
 }

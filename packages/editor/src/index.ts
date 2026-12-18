@@ -15,3 +15,11 @@ export { PdfViewer, dataUrlToBytes, renderPdfCover, type PdfViewerOptions } from
 export { htmlToMarkdown } from "./html-to-markdown";
 export * from "./blocks";
 export { blockHandles, slashCompletion } from "./block-handle";
+export {
+  ghostSuggestExtension,
+  ghostSuggestionField,
+  setGhostSuggestion,
+  acceptGhostSuggestion,
+  dismissGhostSuggestion,
+  type GhostSuggestionData,
+} from "./ghost-suggest";

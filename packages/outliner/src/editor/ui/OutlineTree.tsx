@@ -7,13 +7,14 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import { type NodeId, flattenTree } from '../../core';
-import { useEditorStore, useEditorWindow, useOutlineRoots } from '../session/context';
+import { useEditorStore, useEditorWindow, useOutlineHost, useOutlineRoots } from '../session/context';
 import { OutlineRow, type OutlineRowHandlers } from './OutlineRow';
 import { OutlineContextMenu } from './OutlineContextMenu';
 import { OutlineMoveDialog } from './OutlineMoveDialog';
 import { OutlineSelectionBar } from './OutlineSelectionBar';
 import { useContextMenu } from '../model/useContextMenu';
-import { useDragAndDrop } from '../model/useDragAndDrop';
+import { useDragAndDrop, getActiveOutlineDrag, clearActiveOutlineDrag } from '../model/useDragAndDrop';
+import { OUTLINE_DRAG_MIME, type ExternalOutlineDragPayload } from '../session/host';
 import { useRowSelection } from '../model/useRowSelection';
 import { getCaretCharacterOffsetWithin } from '../model/useKeyOrchestrator';
 import { useFileAttach } from '../attachments/useFileAttach';
@@ -26,6 +27,7 @@ export const OutlineTree: React.FC = () => {
   const addBulletAtEnd = useEditorStore((s) => s.addBulletAtEnd);
   const clearSelection = useEditorStore((s) => s.clearSelection);
   const store = useEditorStore((s) => s);
+  const host = useOutlineHost();
   const win = useEditorWindow();
 
   const { canAttach, isDraggingFile, dropOnTree } = useFileAttach();
@@ -116,8 +118,13 @@ export const OutlineTree: React.FC = () => {
       : [menuItem.id]
     : [];
 
-  // 트리 빈 영역에 파일을 끌어다 놓으면 맨 아래 새 불릿으로 생성/첨부한다.
+  // 트리 빈 영역에 파일이나 다른 아웃라인의 불릿을 끌어다 놓으면 맨 아래에 추가한다.
   const handleContainerDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!dragIds && host.onExternalOutlineDrop && (getActiveOutlineDrag() || e.dataTransfer.types.includes(OUTLINE_DRAG_MIME))) {
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      return;
+    }
     if (canAttach && isDraggingFile(e)) {
       e.preventDefault();
       e.dataTransfer.dropEffect = 'copy';
@@ -125,6 +132,28 @@ export const OutlineTree: React.FC = () => {
   };
 
   const handleContainerDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!dragIds && host.onExternalOutlineDrop) {
+      let payload = getActiveOutlineDrag();
+      if (!payload) {
+        try {
+          const raw = e.dataTransfer.getData(OUTLINE_DRAG_MIME);
+          if (raw) payload = JSON.parse(raw) as ExternalOutlineDragPayload;
+        } catch {
+          payload = null;
+        }
+      }
+      if (payload && payload.nodes.length > 0) {
+        e.preventDefault();
+        e.stopPropagation();
+        host.onExternalOutlineDrop(payload, null, 'after', {
+          altKey: e.altKey,
+          clientX: e.clientX,
+          clientY: e.clientY,
+        });
+        clearActiveOutlineDrag();
+        return;
+      }
+    }
     if (canAttach && isDraggingFile(e)) {
       e.preventDefault();
       void dropOnTree(e);

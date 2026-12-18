@@ -2,6 +2,8 @@ import { Vault } from "@just-demo/vault";
 
 import referencePdf from "./sample-assets/reference-paper.pdf?inline";
 import chimeWav from "./sample-assets/chime.wav?inline";
+import { DEMO_ARTICLE_CONTENT, DEMO_ARTICLE_PATH } from "./jenni/useInlineGhost";
+import { OBSIDIAN_DOCS_FILES } from "./jenni/obsidian-docs-sample";
 
 const DAY = 86_400_000;
 const BASE = Date.UTC(2026, 11, 1, 9, 0, 0);
@@ -53,6 +55,8 @@ const outline = JSON.stringify(
 );
 
 const files: Array<[string, string, number?]> = [
+  ...OBSIDIAN_DOCS_FILES.map(([p, c], i): [string, string, number] => [p, c, BASE + (16 + i) * DAY]),
+  [DEMO_ARTICLE_PATH, DEMO_ARTICLE_CONTENT, BASE + 15 * DAY],
   [
     "Welcome.md",
     `---

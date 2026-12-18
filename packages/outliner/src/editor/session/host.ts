@@ -7,7 +7,14 @@
  */
 
 import type React from 'react';
-import type { FileDisplay, NodeId } from '../../core';
+import type { DropPosition, FileDisplay, NodeId, OutlineNode } from '../../core';
+
+export const OUTLINE_DRAG_MIME = 'application/x-vibe-outline-nodes';
+
+export interface ExternalOutlineDragPayload {
+  sourcePath: string;
+  nodes: OutlineNode[];
+}
 
 /**
  * 드래그 앤 드롭으로 들어온 항목 (텍스트 위키링크 또는 파일 블록)
@@ -88,6 +95,15 @@ export interface OutlineHost {
    * `focusId` 는 줌인해 있던 불릿 (캔버스에서 그 카드로 간다). 맨 위면 null.
    */
   openCanvasView?: (focusId: NodeId | null) => void;
+  /** (선택) 다른 아웃라인 탭이나 스캐폴드에서 불릿을 끌어다 놓았을 때 호스트가 처리한다. */
+  onExternalOutlineDrop?: (
+    payload: ExternalOutlineDragPayload,
+    targetId: NodeId | null,
+    position: DropPosition,
+    meta: { altKey: boolean; clientX: number; clientY: number }
+  ) => void;
+  /** (선택) 현재 아웃라인의 소스 경로(드래그 출처 식별용). */
+  getSourcePath?: () => string;
   /** (선택) 불릿에 파일을 붙이고 여는 능력. 없으면 붙어 있는 파일은 이름만 보인다. */
   files?: OutlineFileHost;
 }

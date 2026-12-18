@@ -1,0 +1,211 @@
+import { useEffect } from "react";
+import { EditorSelection } from "@codemirror/state";
+import {
+  ghostSuggestionField,
+  setGhostSuggestion,
+  type GhostSuggestionData,
+} from "@just-demo/editor";
+import { notice } from "@just-demo/ui";
+import { activeEditor } from "../app/store";
+import { jenniUi, openCitationPopover, toggleSaveCitation } from "./store";
+
+export const DEMO_ARTICLE_PATH = "시대별 서양 미술 작품을 통한 서양 문화와 역사의 분석.md";
+
+export const DEMO_ARTICLE_CONTENT = `## 서론
+
+(배재한, 2015) 본 연구는 시대별로 제작된 서양 미술 작품을 문화사 분석의 핵심 자료로 설정하여, 미술 양식의 변화가 서양 사회의 형성과 변동을 어떻게 반영하는지 살펴보고자 한다.
+
+그 이외 문헌 참고 자료 모음.zip 형식으로 정리된 문헌 참고 사료는 본문의 논지를 뒷받침하는 보조 자료로만 활용하며, 본문에서 직접 인용하는 자료는 학술 논문과 연구 보고서로 한정하였다.
+
+## 문헌 검토
+
+
+
+## 연구 방법론
+
+
+
+## 결과
+
+
+
+## 논의
+
+
+
+## 결론
+
+`;
+
+interface SectionSuggestion {
+  match: RegExp;
+  text: string;
+  citation?: string;
+  citationId?: string;
+}
+
+const SECTION_SUGGESTIONS: SectionSuggestion[] = [
+  {
+    match: /문헌\s*검토/,
+    text: "서양 미술사는 흔히 고대, 중세, 르네상스, 바로크, 로코코, 신고전주의, 낭만주의, 인상주의 등으로 시대를 구분하며, 각 시기의 양식적 특징은 당대의 종교관, 정치 질서, 사회적 가치 체계와 밀접하게 연결되어 있다",
+    citation: "(Liu & Chen, 2025, p 4).",
+    citationId: "liu-chen-2025",
+  },
+  {
+    match: /연구\s*방법론|방법론/,
+    text: "본 연구는 시대별 대표 미술 작품 24점을 시각 역사 사료(visual historical sources)로 선정하고, 도상학적 분석과 문헌 사료 대조를 병행하는 질적 비교 방법론을 채택한다",
+    citation: "(Haward, 2018).",
+    citationId: "haward-2018",
+  },
+  {
+    match: /결과/,
+    text: "분석 결과, 르네상스 이후 회화 양식의 전환은 단순한 기법의 진보가 아니라 도시 상공업 계층의 성장과 후원 제도의 재편을 직접적으로 반영하는 것으로 나타났다",
+    citation: "(Gaimster, 2012).",
+    citationId: "gaimster-2012",
+  },
+  {
+    match: /논의/,
+    text: "이러한 결과는 미술 작품을 사회적 현실의 수동적 거울이 아닌, 당대의 인식 체계와 이데올로기가 경합하는 능동적 장으로 해석해야 함을 시사한다",
+    citation: "(Gorin 외, 2025, p 3).",
+    citationId: "gorin-2025",
+  },
+  {
+    match: /결론/,
+    text: "종합하면, 서양 미술사의 양식 변천은 서양 사회의 문화적·제도적 변동을 읽어내는 핵심 지표이며, 향후 연구에서는 비서구권 시각 사료와의 비교 분석으로 확장할 필요가 있다",
+    citation: "(Cooper, 2025, p 4).",
+    citationId: "cooper-2025",
+  },
+  {
+    match: /서론/,
+    text: "특히 시각 자료를 1차 역사 사료로 읽는 접근은 문자 기록만으로는 포착하기 어려운 당대의 감수성과 일상 문화를 복원하는 데 유효하다",
+    citation: "(Stamos, 2024).",
+    citationId: "stamos-2024",
+  },
+];
+
+function findHeadingAbove(docText: string, lineNumber1Based: number): string {
+  const lines = docText.split("\n");
+  for (let i = lineNumber1Based - 2; i >= 0; i--) {
+    const m = /^#{1,6}\s+(.+)$/.exec(lines[i].trim());
+    if (m) return m[1].trim();
+  }
+  return "";
+}
+
+function buildSuggestionForCursor(docText: string, pos: number, lineNumber: number): GhostSuggestionData {
+  const heading = findHeadingAbove(docText, lineNumber);
+  for (const s of SECTION_SUGGESTIONS) {
+    if (s.match.test(heading)) {
+      return {
+        pos,
+        text: s.text,
+        citation: s.citation,
+        citationId: s.citationId,
+        authorLabel: "Jenni AI",
+      };
+    }
+  }
+  return {
+    pos,
+    text: "이 문단은 핵심 논지를 뒷받침하는 구체적 사례와 선행 연구를 연결하여 설득력을 높일 수 있습니다",
+    citation: "(Cooper, 2025, p 4).",
+    citationId: "cooper-2025",
+  };
+}
+
+/**
+ * Connects the active CodeMirror 6 editor to inline Jenni AI ghost autocomplete:
+ * - On the demo article, immediately places an inline gray ghost suggestion under `## 문헌 검토`.
+ * - When the user moves to an empty line under another heading or pauses at a line end (or presses Alt+\),
+ *   shows a contextual inline gray ghost suggestion that commits to real black text on Accept / Tab / →.
+ */
+export function useInlineGhost(path: string, focused: boolean) {
+  useEffect(() => {
+    if (!focused) return;
+
+    // Auto-show the iconic demo suggestion right under "## 문헌 검토" when opening the demo article.
+    const initTimer = window.setTimeout(() => {
+      const view = activeEditor.api?.getEditorView();
+      if (!view) return;
+      const docText = view.state.doc.toString();
+      if (path !== DEMO_ARTICLE_PATH) return;
+      const marker = "## 문헌 검토\n\n";
+      const idx = docText.indexOf(marker);
+      if (idx === -1) return;
+      const targetPos = idx + marker.length;
+      const line = view.state.doc.lineAt(targetPos);
+      // Only show if the line under "## 문헌 검토" is still empty (not yet accepted).
+      if (line.text.trim() !== "") return;
+      const suggestion = buildSuggestionForCursor(docText, line.from, line.number);
+      view.dispatch({
+        selection: EditorSelection.cursor(line.from),
+        effects: setGhostSuggestion.of(suggestion),
+      });
+    }, 120);
+
+    const onAccepted = (e: Event) => {
+      const detail = (e as CustomEvent<{ text: string; citationId?: string }>).detail;
+      if (detail?.citationId && !jenniUi.get().savedCitationIds.includes(detail.citationId)) {
+        toggleSaveCitation(detail.citationId);
+      }
+      notice("제안이 본문에 반영되었습니다");
+    };
+
+    const onOpenCitation = (e: Event) => {
+      const detail = (e as CustomEvent<{ id: string; rect?: { top: number; left: number } }>).detail;
+      if (detail?.id) openCitationPopover(detail.id, detail.rect);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey && (e.key === "\\" || e.code === "Backslash")) {
+        e.preventDefault();
+        triggerGhostAtCursor();
+      }
+    };
+
+    window.addEventListener("jenni:ghost-accepted", onAccepted);
+    window.addEventListener("jenni:open-citation", onOpenCitation);
+    window.addEventListener("keydown", onKeyDown);
+
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener("jenni:ghost-accepted", onAccepted);
+      window.removeEventListener("jenni:open-citation", onOpenCitation);
+      window.removeEventListener("keydown", onKeyDown);
+    };
+  }, [path, focused]);
+}
+
+/** Manually or automatically trigger an inline ghost suggestion at the current cursor. */
+export function triggerGhostAtCursor(customText?: string) {
+  const view = activeEditor.api?.getEditorView();
+  if (!view) return;
+  const sel = view.state.selection.main;
+  const pos = sel.head;
+  const line = view.state.doc.lineAt(pos);
+  const base = buildSuggestionForCursor(view.state.doc.toString(), pos, line.number);
+  const next: GhostSuggestionData = customText ? { ...base, text: customText } : base;
+  view.dispatch({ effects: setGhostSuggestion.of(next) });
+  view.focus();
+}
+
+/** Update the currently visible inline ghost suggestion (used by "제안 다듬기"). */
+export function refineActiveGhost(label: string) {
+  const view = activeEditor.api?.getEditorView();
+  if (!view) return;
+  const cur = view.state.field(ghostSuggestionField, false);
+  const pos = cur ? cur.pos : view.state.selection.main.head;
+  const refinedText =
+    label === "인용 없이 다시 쓰기"
+      ? "서양 미술사의 시대별 양식 전환은 당대의 종교적 세계관, 정치 질서, 사회적 가치 체계와 밀접하게 맞물려 전개되어 왔다."
+      : `[${label}] 서양 미술사의 시대별 양식 전환은 당대의 종교적 세계관, 정치적 권력 구조, 그리고 시민 사회의 미적 가치 체계와 긴밀하게 연결되어 있다`;
+  const next: GhostSuggestionData = {
+    pos,
+    text: refinedText,
+    citation: label === "인용 없이 다시 쓰기" ? undefined : cur?.citation ?? "(Liu & Chen, 2025, p 4).",
+    citationId: label === "인용 없이 다시 쓰기" ? undefined : cur?.citationId ?? "liu-chen-2025",
+    authorLabel: "Jenni AI",
+  };
+  view.dispatch({ effects: setGhostSuggestion.of(next) });
+  notice(`"${label}" 기준으로 인라인 제안을 다듬었습니다`);
+}

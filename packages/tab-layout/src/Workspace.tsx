@@ -119,6 +119,7 @@ export function Workspace(props: WorkspaceProps) {
     } else props.onExternalDrop?.(e.dataTransfer, { groupId: drop.groupId, zone: drop.zone, index: drop.index });
     setDrop(null);
     draggingTab.current = null;
+    document.body.classList.remove("is-grabbing");
   };
 
   useEffect(() => {

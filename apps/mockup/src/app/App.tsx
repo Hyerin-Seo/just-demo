@@ -1,17 +1,20 @@
-import { useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Search, Command, Sun, Moon, PanelLeft, PanelRight, FilePlus2 } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, FilePlus2, ShieldCheck, MessageSquare, Users } from "lucide-react";
 import { Workspace, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
 import { installHoverPreview } from "@just-demo/editor";
-import { createNewNote, currentVault, explorer, layout, openLinkText, openSearch, settings, ui, useStore, vault, viewFor } from "./store";
+import { createNewNote, currentVault, explorer, layout, openLinkText, settings, useStore, vault, viewFor } from "./store";
 import { commands, installHotkeys, openCommandPalette, openQuickSwitcher } from "./commands";
 import { CUSTOM_CODE_BLOCKS, CUSTOM_EMBED_TYPES, LeafView } from "./views";
 import { mountOutlineEmbed } from "../outline/outline-embed";
 import { createNewOutline } from "../outline/outline-commands";
-import { LeftSidebar, RightSidebar } from "./sidebars";
+import { LeftSidebar } from "./sidebars";
 import { VaultChooser, VaultProfile } from "./vault-switcher";
 import { SettingsModal } from "./settings-modal";
+import { RightAiPanel } from "../jenni/RightAiPanel";
+import { JenniModalHost } from "../jenni/Modals";
+import { jenniUi } from "../jenni/store";
 
 function titleOf(view: ViewState): string {
   if (view.type === "empty" || !view.path) return "New tab";
@@ -55,36 +58,28 @@ function SidebarResizer({ side }: { side: "left" | "right" }) {
   return <div className={cx("workspace-leaf-resize-handle sidebar-resize-handle", `mod-${side}`)} onPointerDown={onPointerDown} />;
 }
 
-function StatusBar() {
-  const { stats } = useStore(ui);
-  const st = useSyncExternalStore(layout.subscribe, layout.getState);
-  void st;
-  const tab = layout.getActiveTab();
-  const isMd = tab?.view.type === "markdown";
-  const mode = (tab?.view.mode as string) ?? settings.get().defaultMode;
-  const words = stats?.selection ? stats.selection.words : stats?.words ?? 0;
-  const chars = stats?.selection ? stats.selection.characters : stats?.characters ?? 0;
-  return (
-    <div className="status-bar">
-      {isMd && stats && (
-        <>
-          <div className="status-bar-item">{mode === "reading" ? "Reading" : mode === "source" ? "Source mode" : "Live Preview"}</div>
-          <div className="status-bar-item">
-            {stats.selection ? `${words} of ${stats.words} words` : `${words.toLocaleString()} words`}
-          </div>
-          <div className="status-bar-item">{`${chars.toLocaleString()} characters`}</div>
-        </>
-      )}
-    </div>
-  );
-}
-
 export function App() {
   const s = useStore(settings);
+  const j = useStore(jenniUi);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => installHotkeys(), []);
+  // Safety net: clear stuck drag cursor classes if a dragged tab/file unmounts before dragend fires.
+  useEffect(() => {
+    const clearGrab = () => document.body.classList.remove("is-grabbing");
+    clearGrab();
+    window.addEventListener("dragend", clearGrab, true);
+    window.addEventListener("drop", clearGrab, true);
+    window.addEventListener("pointerup", clearGrab, true);
+    window.addEventListener("blur", clearGrab);
+    return () => {
+      window.removeEventListener("dragend", clearGrab, true);
+      window.removeEventListener("drop", clearGrab, true);
+      window.removeEventListener("pointerup", clearGrab, true);
+      window.removeEventListener("blur", clearGrab);
+    };
+  }, []);
   // Window title like Obsidian's "Note - Vault - Obsidian".
   useEffect(() => {
     const update = () => {
@@ -163,9 +158,6 @@ export function App() {
               <button className="clickable-icon side-dock-ribbon-action" aria-label="Open quick switcher" title="Open quick switcher" onClick={openQuickSwitcher}>
                 <Files />
               </button>
-              <button className="clickable-icon side-dock-ribbon-action" aria-label="Search" title="Search" onClick={() => openSearch()}>
-                <Search />
-              </button>
               <button className="clickable-icon side-dock-ribbon-action" aria-label="Create new note" title="Create new note" onClick={() => createNewNote("current")}>
                 <FilePlus2 />
               </button>
@@ -174,6 +166,44 @@ export function App() {
               </button>
               <button className="clickable-icon side-dock-ribbon-action" aria-label="Open command palette" title="Open command palette" onClick={openCommandPalette}>
                 <Command />
+              </button>
+              <button
+                className={cx("clickable-icon side-dock-ribbon-action", s.rightOpen && j.rightPanelMode === "chat" && "is-active")}
+                aria-label="AI 채팅 열기/닫기"
+                title="AI 채팅 열기/닫기"
+                onClick={() => {
+                  if (s.rightOpen && j.rightPanelMode === "chat") {
+                    settings.set({ rightOpen: false });
+                  } else {
+                    settings.set({ rightOpen: true });
+                    jenniUi.set({ rightPanelMode: "chat" });
+                  }
+                }}
+              >
+                <MessageSquare />
+              </button>
+              <button
+                className={cx("clickable-icon side-dock-ribbon-action", s.rightOpen && j.rightPanelMode === "review" && "is-active")}
+                aria-label="검토"
+                title="검토"
+                onClick={() => {
+                  if (s.rightOpen && j.rightPanelMode === "review") {
+                    jenniUi.set({ rightPanelMode: "chat" });
+                  } else {
+                    settings.set({ rightOpen: true });
+                    jenniUi.set({ rightPanelMode: "review" });
+                  }
+                }}
+              >
+                <ShieldCheck />
+              </button>
+              <button
+                className="clickable-icon side-dock-ribbon-action"
+                aria-label="공유"
+                title="공유"
+                onClick={() => jenniUi.set({ shareModalOpen: true })}
+              >
+                <Users />
               </button>
             </div>
             <div className="side-dock-settings">
@@ -235,21 +265,16 @@ export function App() {
           </div>
 
           {s.rightOpen && (
-            <div className="workspace-split mod-horizontal mod-sidedock mod-right-split" style={{ width: s.rightWidth }}>
+            <div className="workspace-split mod-horizontal mod-sidedock mod-right-split jenni-right-split" style={{ width: s.rightWidth }}>
               <SidebarResizer side="right" />
-              <RightSidebar />
+              <RightAiPanel />
             </div>
           )}
-          <div className="workspace-ribbon side-dock-ribbon mod-right">
-            <button className="clickable-icon sidebar-toggle-button" aria-label={s.rightOpen ? "Collapse" : "Expand"} title={s.rightOpen ? "Collapse" : "Expand"} onClick={() => settings.set({ rightOpen: !s.rightOpen })}>
-              <PanelRight />
-            </button>
-          </div>
         </div>
       </div>
-      <StatusBar />
       <OverlayHost />
       <SuggestHost />
+      <JenniModalHost />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       <VaultChooser />
     </div>

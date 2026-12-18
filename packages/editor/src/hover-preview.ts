@@ -31,7 +31,7 @@ function candidateFrom(target: EventTarget | null): Candidate | null {
   const reading = t.closest<HTMLElement>(".markdown-reading-view a.internal-link[data-href], .hover-popover a.internal-link[data-href]");
   if (reading) return { el: reading, linktext: reading.dataset.href!, sourcePath: reading.closest<HTMLElement>("[data-source]")?.dataset.source ?? source, needsMod: false };
   const live = t.closest<HTMLElement>(".cm-editor [data-link]");
-  if (live) return { el: live, linktext: live.dataset.link!, sourcePath: source, needsMod: true };
+  if (live) return { el: live, linktext: live.dataset.link!, sourcePath: source, needsMod: false };
   const nav = t.closest<HTMLElement>(".nav-file-title[data-path]");
   if (nav) return { el: nav, linktext: nav.dataset.path!, sourcePath: "", needsMod: true };
   // Other views ask for a preview by marking the element (the outliner's hoverLink does this).
@@ -111,7 +111,7 @@ export function installHoverPreview(vault: Vault, opts: HoverPreviewOptions): ()
         search: (q) => searchForEmbed(vault, q),
         codeBlocks: opts.customCodeBlocks,
       }, { frontmatter: !section });
-      pop.innerHTML = `<div class="markdown-embed" data-source="${escapeHtml(file.path)}"><div class="markdown-embed-content"><div class="markdown-preview-view markdown-rendered"><div class="hover-popover-title">${escapeHtml(file.basename)}</div>${body}</div></div></div>`;
+      pop.innerHTML = `<div class="markdown-embed" data-source="${escapeHtml(file.path)}"><button type="button" class="hover-popover-open-btn" title="페이지 열기" aria-label="페이지 열기"><svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg></button><div class="markdown-embed-content"><div class="markdown-preview-view markdown-rendered"><div class="hover-popover-title">${escapeHtml(file.basename)}</div>${body}</div></div></div>`;
     } else return;
 
     pop.addEventListener("mouseenter", () => {
@@ -123,6 +123,13 @@ export function installHoverPreview(vault: Vault, opts: HoverPreviewOptions): ()
       scheduleHide();
     });
     pop.addEventListener("click", (e) => {
+      const openBtn = (e.target as HTMLElement).closest<HTMLElement>(".hover-popover-open-btn");
+      if (openBtn) {
+        e.preventDefault();
+        hide();
+        opts.openLink(cand.linktext, cand.sourcePath, { newTab: e.ctrlKey || e.metaKey });
+        return;
+      }
       const a = (e.target as HTMLElement).closest<HTMLElement>("a.internal-link[data-href]");
       if (!a) return;
       e.preventDefault();

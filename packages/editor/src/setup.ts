@@ -31,6 +31,7 @@ import { obsidianSyntax } from "./syntax";
 import { htmlToMarkdown } from "./html-to-markdown";
 import { dragManager } from "@just-demo/ui";
 import { blockHandles, slashCompletion, slashGlyph } from "./block-handle";
+import { ghostSuggestExtension } from "./ghost-suggest";
 
 /** Highlight classes named after Obsidian's CodeMirror classes so its CSS conventions apply. */
 export const obsidianHighlight = HighlightStyle.define([
@@ -82,7 +83,7 @@ export const modeCompartment = new Compartment();
 export const hostCompartment = new Compartment();
 
 export function modeExtension(mode: EditorMode): Extension {
-  return mode === "live" ? [livePreview(), blockHandles()] : sourceModeLinks();
+  return mode === "live" ? [livePreview(), blockHandles(), ghostSuggestExtension()] : sourceModeLinks();
 }
 
 const foldMarker = (open: boolean) => {
@@ -196,6 +197,15 @@ export function createEditorExtensions(opts: EditorOptions): Extension[] {
         }
         const dt = e.dataTransfer;
         if (!dt) return false;
+        // Outliner bullet dragged into a Markdown note → insert as nested `- ` list.
+        if (dt.types.includes("application/x-vibe-outline-nodes")) {
+          const plain = dt.getData("text/plain");
+          if (plain) {
+            e.preventDefault();
+            insertText(view, plain, pos);
+            return true;
+          }
+        }
         if (!e.shiftKey) {
           const converted = convertDataTransfer(view, dt);
           if (converted) {

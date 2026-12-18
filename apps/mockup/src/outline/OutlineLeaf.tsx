@@ -20,6 +20,7 @@ import {
 import type { TFile } from "@just-demo/vault";
 import { layout, vault } from "../app/store";
 import { createMockupHost } from "./outline-host";
+import { propagateMirrorUpdate } from "./mirror-registry";
 import {
   createOutlineDocumentStore,
   describeProblem,
@@ -93,6 +94,9 @@ function useOutlineSession(file: TFile, debounceMs: number): Session {
       outline.setState({
         project: { ...project, ...patch, updatedAt: Date.now() },
       });
+      if (patch.rootNodes) {
+        propagateMirrorUpdate(fileRef.current.path, patch.rootNodes);
+      }
       if (debounceMs <= 0) return flush();
       clearTimeout(timer);
       timer = window.setTimeout(flush, debounceMs);
@@ -105,6 +109,8 @@ function useOutlineSession(file: TFile, debounceMs: number): Session {
     const host = createMockupHost({
       getFile: () => fileRef.current,
       getPortalRoot,
+      getRoots: () => outline.getState().project?.rootNodes ?? [],
+      onCommitRoots: (rootNodes) => update({ rootNodes }),
     });
     (outline as unknown as { flush: () => void }).flush = () =>
       timer && (clearTimeout(timer), flush());

@@ -10,6 +10,14 @@ import { dirname } from "@just-demo/vault";
 import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui";
 import { activeEditor, createNewNote, explorer, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useStore, vault } from "./store";
 import { formatHotkey, openQuickSwitcher } from "./commands";
+import {
+  EditorReferencesSection,
+  EditorSelectionBar,
+  EditorWordCountBadge,
+} from "../jenni/EditorChrome";
+import { DocActionBar } from "../jenni/TopDocHeader";
+import { ScaffoldSidebar } from "../jenni/ScaffoldSidebar";
+import { useInlineGhost } from "../jenni/useInlineGhost";
 
 function useVaultVersion() {
   return useSyncExternalStore(
@@ -24,9 +32,10 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
   if (tab.view.type === "empty") return <EmptyView tabId={tab.id} />;
   const path = tab.view.path ?? "";
   const file = vault.getFileByPath(path);
+  const isMd = tab.view.type === "markdown";
   return (
     <div className="workspace-leaf-content" data-type={tab.view.type}>
-      <ViewHeader ctx={ctx} />
+      {isMd ? <DocActionBar ctx={ctx} /> : <ViewHeader ctx={ctx} />}
       <div className="view-content">
         {!file ? (
           <div className="empty-state">
@@ -59,27 +68,37 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
   const s = useStore(settings);
   const req = useStore(tabRequests);
   const mode = (ctx.tab.view.mode as ViewMode) ?? s.defaultMode;
+  const shellRef = useRef<HTMLDivElement>(null);
+  useInlineGhost(path, ctx.focused);
   return (
-    <MarkdownView
-      vault={vault}
-      path={path}
-      mode={mode}
-      focused={ctx.focused}
-      focusRequest={req.focus[ctx.tab.id]}
-      reveal={req.reveal[ctx.tab.id] ?? null}
-      showInlineTitle={s.showInlineTitle}
-      readableLineWidth={s.readableLineWidth}
-      openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
-      openTag={(tag) => openSearch(`#${tag}`)}
-      onStats={(stats) => ui.set({ stats })}
-      onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
-      onApi={(api) => (activeEditor.api = api)}
-      attachmentFolderPath={() => settings.get().attachmentFolderPath}
-      convertHtml={() => settings.get().autoConvertHtml}
-      customEmbedTypes={CUSTOM_EMBED_TYPES}
-      customCodeBlocks={CUSTOM_CODE_BLOCKS}
-      mountCustomEmbed={mountOutlineEmbed}
-    />
+    <div className="jenni-md-shell" ref={shellRef}>
+      <ScaffoldSidebar path={path} />
+      <div className="jenni-md-main">
+        <MarkdownView
+          vault={vault}
+          path={path}
+          mode={mode}
+          focused={ctx.focused}
+          focusRequest={req.focus[ctx.tab.id]}
+          reveal={req.reveal[ctx.tab.id] ?? null}
+          showInlineTitle={s.showInlineTitle}
+          readableLineWidth={s.readableLineWidth}
+          openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
+          openTag={(tag) => openSearch(`#${tag}`)}
+          onStats={(stats) => ui.set({ stats })}
+          onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
+          onApi={(api) => (activeEditor.api = api)}
+          attachmentFolderPath={() => settings.get().attachmentFolderPath}
+          convertHtml={() => settings.get().autoConvertHtml}
+          customEmbedTypes={CUSTOM_EMBED_TYPES}
+          customCodeBlocks={CUSTOM_CODE_BLOCKS}
+          mountCustomEmbed={mountOutlineEmbed}
+          footer={<EditorReferencesSection />}
+        />
+        <EditorWordCountBadge />
+      </div>
+      <EditorSelectionBar containerRef={shellRef} />
+    </div>
   );
 }
 

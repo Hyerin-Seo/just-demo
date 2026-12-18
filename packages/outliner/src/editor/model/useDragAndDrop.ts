@@ -2,17 +2,16 @@
  * @file useDragAndDrop.ts
  * @description 불릿을 잡고 끌어 순서·계층을 바꾸는 드래그 앤 드롭 계산 훅 (HTML5 Drag and Drop)
  *
- * 놓을 자리는 마우스 위치로 정한다.
- * - 행의 위쪽 30%            : 그 불릿 바로 위
- * - 그 아래, 글자 시작점 근처 : 그 불릿 바로 아래
- * - 그 아래, 오른쪽으로 한 칸 : 그 불릿의 하위 (들여쓰기)
- * - 펼쳐진 부모의 아래쪽      : 그 부모의 첫 번째 하위
- * Alt 를 누른 채 놓으면 옮기지 않고 복제한다.
+ * - 같은 아웃라인 내 드래그: 순서 이동 / 들여쓰기 (Alt: 복제)
+ * - 다른 아웃라인(.outline ↔ .outline, .outline → Scaffold)으로 드래그:
+ *   OUTLINE_DRAG_MIME 페이로드로 전달해 호스트가 미러 연결 또는 복제를 처리한다.
+ * - 마크다운(.md) 에디터로 드래그: text/plain 에 중첩 `- ` 하이픈 목록을 실어 바로 삽입된다.
  */
 
 import { type DragEvent, useCallback, useState } from 'react';
-import type { DropPosition, FlattenedNode, NodeId } from '../../core';
-import { useEditorApi, useEditorStore } from '../session/context';
+import { type DropPosition, type FlattenedNode, type NodeId, type OutlineNode, findNode } from '../../core';
+import { useEditorApi, useEditorStore, useOutlineHost } from '../session/context';
+import { OUTLINE_DRAG_MIME, type ExternalOutlineDragPayload } from '../session/host';
 
 export interface DropTarget {
   targetId: NodeId;
@@ -23,8 +22,45 @@ export interface DropTarget {
 const INDENT_TRIGGER_PX = 24;
 const BEFORE_ZONE_RATIO = 0.3;
 
+/** 브라우저가 dragover 중 dataTransfer.getData()를 막기 때문에 모듈 전역으로 활성 드래그를 공유한다. */
+let activeExternalDrag: ExternalOutlineDragPayload | null = null;
+
+export function getActiveOutlineDrag(): ExternalOutlineDragPayload | null {
+  return activeExternalDrag;
+}
+
+export function clearActiveOutlineDrag(): void {
+  activeExternalDrag = null;
+}
+
+/** 아웃라인 노드 트리를 중첩 `- ` 하이픈 마크다운 목록으로 변환한다. */
+export function outlineNodesToMarkdown(nodes: OutlineNode[], depth = 0): string {
+  const lines: string[] = [];
+  const indent = '  '.repeat(depth);
+  for (const n of nodes) {
+    if (n.nodeType === 'divider') {
+      lines.push(`${indent}---`);
+      continue;
+    }
+    const prefix = n.nodeType === 'todo' ? (n.isCompleted ? '- [x] ' : '- [ ] ') : '- ';
+    const text = n.text.trim();
+    if (text) lines.push(`${indent}${prefix}${text}`);
+    if (n.note?.trim()) {
+      for (const nl of n.note.trim().split('\n')) {
+        lines.push(`${indent}  ${nl}`);
+      }
+    }
+    if (n.children.length > 0) {
+      const childMd = outlineNodesToMarkdown(n.children, depth + 1);
+      if (childMd) lines.push(childMd);
+    }
+  }
+  return lines.join('\n');
+}
+
 export function useDragAndDrop() {
   const api = useEditorApi();
+  const host = useOutlineHost();
   const moveNodes = useEditorStore((s) => s.moveNodes);
   const duplicateNodesTo = useEditorStore((s) => s.duplicateNodesTo);
 
@@ -36,30 +72,58 @@ export function useDragAndDrop() {
     setDropTarget(null);
   }, []);
 
-  // 여러 개를 골라 둔 상태에서 그중 하나를 잡으면 묶음 전체를 끈다.
-  const startDrag = useCallback((e: DragEvent<HTMLElement>, item: FlattenedNode) => {
-    const { selectedNodeIds } = api.getState();
-    const ids = selectedNodeIds.includes(item.id) ? selectedNodeIds : [item.id];
+  const endDrag = useCallback(() => {
+    activeExternalDrag = null;
+    reset();
+  }, [reset]);
 
-    e.dataTransfer.effectAllowed = 'copyMove';
-    e.dataTransfer.setData('text/plain', item.node.text);
-    const row = e.currentTarget.closest('[data-row-id]');
-    if (row) e.dataTransfer.setDragImage(row, 40, 14);
-    setDragIds(ids);
-  }, [api]);
+  // 여러 개를 골라 둔 상태에서 그중 하나를 잡으면 묶음 전체를 끈다.
+  const startDrag = useCallback(
+    (e: DragEvent<HTMLElement>, item: FlattenedNode) => {
+      const state = api.getState();
+      const { selectedNodeIds } = state;
+      const ids = selectedNodeIds.includes(item.id) ? selectedNodeIds : [item.id];
+      const roots = state.getRoots();
+      const draggedNodes = ids
+        .map((id) => findNode(roots, id))
+        .filter((n): n is OutlineNode => Boolean(n));
+
+      const payload: ExternalOutlineDragPayload = {
+        sourcePath: host.getSourcePath?.() ?? '',
+        nodes: draggedNodes.length ? draggedNodes : [item.node],
+      };
+
+      activeExternalDrag = payload;
+      e.dataTransfer.effectAllowed = 'copyMove';
+      e.dataTransfer.setData(OUTLINE_DRAG_MIME, JSON.stringify(payload));
+      e.dataTransfer.setData('text/plain', outlineNodesToMarkdown(payload.nodes));
+
+      const row = e.currentTarget.closest('[data-row-id]');
+      if (row) e.dataTransfer.setDragImage(row, 40, 14);
+      setDragIds(ids);
+    },
+    [api, host]
+  );
 
   const dragOverRow = useCallback(
     (e: DragEvent<HTMLElement>, item: FlattenedNode) => {
-      if (!dragIds) return;
+      const isInternal = Boolean(dragIds);
+      const isExternal =
+        !isInternal &&
+        Boolean(host.onExternalOutlineDrop) &&
+        (Boolean(activeExternalDrag) || e.dataTransfer.types.includes(OUTLINE_DRAG_MIME));
 
-      // 끌고 있는 불릿 자신이나 그 하위 위에는 놓을 수 없다.
-      if (item.path.some((id) => dragIds.includes(id))) {
+      if (!isInternal && !isExternal) return;
+
+      // 같은 아웃라인 내에서 끌고 있는 불릿 자신이나 그 하위 위에는 놓을 수 없다.
+      if (isInternal && dragIds && item.path.some((id) => dragIds.includes(id))) {
         setDropTarget(null);
         return;
       }
 
       e.preventDefault();
-      e.dataTransfer.dropEffect = e.altKey ? 'copy' : 'move';
+      e.stopPropagation();
+      e.dataTransfer.dropEffect = isExternal ? 'copy' : e.altKey ? 'copy' : 'move';
 
       const rect = e.currentTarget.getBoundingClientRect();
       const ratio = (e.clientY - rect.top) / rect.height;
@@ -81,20 +145,46 @@ export function useDragAndDrop() {
           : { targetId: item.id, position }
       );
     },
-    [dragIds]
+    [dragIds, host]
   );
 
   const dropOnRow = useCallback(
     (e: DragEvent<HTMLElement>) => {
-      e.preventDefault();
       if (dragIds && dropTarget) {
+        e.preventDefault();
+        e.stopPropagation();
         if (e.altKey) duplicateNodesTo(dragIds, dropTarget.targetId, dropTarget.position);
         else moveNodes(dragIds, dropTarget.targetId, dropTarget.position);
+        activeExternalDrag = null;
+        reset();
+        return;
       }
-      reset();
+
+      if (!dragIds && host.onExternalOutlineDrop) {
+        let payload = activeExternalDrag;
+        if (!payload) {
+          try {
+            const raw = e.dataTransfer.getData(OUTLINE_DRAG_MIME);
+            if (raw) payload = JSON.parse(raw) as ExternalOutlineDragPayload;
+          } catch {
+            payload = null;
+          }
+        }
+        if (payload && payload.nodes.length > 0) {
+          e.preventDefault();
+          e.stopPropagation();
+          host.onExternalOutlineDrop(payload, dropTarget?.targetId ?? null, dropTarget?.position ?? 'after', {
+            altKey: e.altKey,
+            clientX: e.clientX,
+            clientY: e.clientY,
+          });
+          activeExternalDrag = null;
+          reset();
+        }
+      }
     },
-    [dragIds, dropTarget, duplicateNodesTo, moveNodes, reset]
+    [dragIds, dropTarget, duplicateNodesTo, host, moveNodes, reset]
   );
 
-  return { dragIds, dropTarget, startDrag, dragOverRow, dropOnRow, endDrag: reset };
+  return { dragIds, dropTarget, startDrag, dragOverRow, dropOnRow, endDrag };
 }

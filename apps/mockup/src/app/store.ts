@@ -5,6 +5,8 @@ import { LayoutModel, type LayoutState, type ViewState } from "@just-demo/tab-la
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, type DocStats, type MarkdownViewApi, type ViewMode } from "@just-demo/editor";
 import { notice } from "@just-demo/ui";
 import { buildSampleVault } from "../sample-vault";
+import { DEMO_ARTICLE_CONTENT, DEMO_ARTICLE_PATH } from "../jenni/useInlineGhost";
+import { OBSIDIAN_DOCS_FILES, OBSIDIAN_DOCS_HOME_PATH } from "../jenni/obsidian-docs-sample";
 import { outlineIndexText, retargetOutlineFiles } from "../outline/outline-document";
 import { DEMO_VAULT_ID, resolveCurrentVault, vaultKeyPrefix } from "./vaults";
 
@@ -70,7 +72,6 @@ export interface Settings {
   leftWidth: number;
   rightWidth: number;
   leftTab: "files" | "search" | "tags";
-  rightTab: "outline" | "backlinks" | "outgoing";
   /** Settings → Editor → "Convert pasted HTML to Markdown". */
   autoConvertHtml: boolean;
   /** Settings → Files and links → "Default location for new attachments" ("/", "./", "./sub" or a folder). */
@@ -91,9 +92,8 @@ export const settings = createStore<Settings>(
     leftOpen: true,
     rightOpen: true,
     leftWidth: 300,
-    rightWidth: 280,
+    rightWidth: 420,
     leftTab: "files",
-    rightTab: "outline",
     autoConvertHtml: true,
     attachmentFolderPath: "/",
     outlineFileDisplay: {},
@@ -146,7 +146,23 @@ explorer.subscribe(() => save("explorer", explorer.persisted()));
 
 export const layout = new LayoutModel(load<LayoutState>("layout"));
 layout.subscribe(() => save("layout", layout.serialize()));
-if (!load("layout") && vault.getFileByPath("Welcome.md")) layout.open(viewFor(vault.getFileByPath("Welcome.md")!), "current");
+// Ensure the Jenni writing demo note exists in the demo vault and opens by default on first visit.
+if (currentVault.id === DEMO_VAULT_ID && !vault.getFileByPath(DEMO_ARTICLE_PATH)) {
+  vault.create(DEMO_ARTICLE_PATH, DEMO_ARTICLE_CONTENT);
+  layout.open(viewFor(vault.getFileByPath(DEMO_ARTICLE_PATH)!), "tab");
+}
+// Ensure the Obsidian Developer Docs sample pages exist so Interactive Graph + Hover Preview work immediately.
+if (currentVault.id === DEMO_VAULT_ID && !vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH)) {
+  for (const [docPath, docContent] of OBSIDIAN_DOCS_FILES) {
+    if (!vault.getFileByPath(docPath)) vault.create(docPath, docContent);
+  }
+  const docsHome = vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH);
+  if (docsHome) layout.open(viewFor(docsHome), "tab");
+}
+if (!load("layout")) {
+  const demo = vault.getFileByPath(DEMO_ARTICLE_PATH) ?? vault.getFileByPath("Welcome.md");
+  if (demo) layout.open(viewFor(demo), "current");
+}
 
 function wireVault(v: Vault) {
   return v.subscribe((e) => {

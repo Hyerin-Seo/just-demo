@@ -16,12 +16,15 @@ export {
   type HistorySnapshot,
   createOutlineEditorStore,
 } from './session/editorStore';
-export type {
-  DroppedItem,
-  OutlineFileHost,
-  OutlineHost,
-  OutlineHostMenuItem,
+export {
+  OUTLINE_DRAG_MIME,
+  type DroppedItem,
+  type ExternalOutlineDragPayload,
+  type OutlineFileHost,
+  type OutlineHost,
+  type OutlineHostMenuItem,
 } from './session/host';
+export { outlineNodesToMarkdown } from './model/useDragAndDrop';
 export { OutlineEditorProvider } from './session/context';
 
 export { OutlineTree } from './ui/OutlineTree';

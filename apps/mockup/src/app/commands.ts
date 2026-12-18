@@ -263,9 +263,7 @@ export function commands(): Command[] {
       },
     },
     { id: "left", name: "Toggle left sidebar", run: () => settings.set({ leftOpen: !settings.get().leftOpen }) },
-    { id: "right", name: "Toggle right sidebar", run: () => settings.set({ rightOpen: !settings.get().rightOpen }) },
-    { id: "outline", name: "Outline: Show outline", run: () => settings.set({ rightOpen: true, rightTab: "outline" }) },
-    { id: "backlinks", name: "Backlinks: Show backlinks", run: () => settings.set({ rightOpen: true, rightTab: "backlinks" }) },
+    { id: "right", name: "Toggle AI chat panel", run: () => settings.set({ rightOpen: !settings.get().rightOpen }) },
     { id: "gaeddong-outliner:new-outline", name: "Gaeddong Outliner: 새 아웃라인 만들기", run: () => createNewOutline() },
     {
       id: "gaeddong-outliner:toggle-view-mode",
@@ -279,7 +277,6 @@ export function commands(): Command[] {
       when: () => layout.getActiveTab()?.view.type === "outline",
       run: () => exportOutline(layout.getActiveTab()!.view.path!),
     },
-    { id: "outgoing", name: "Outgoing links: Show outgoing links", run: () => settings.set({ rightOpen: true, rightTab: "outgoing" }) },
     { id: "tags", name: "Tags: Show tags", run: () => settings.set({ leftOpen: true, leftTab: "tags" }) },
     { id: "bold", name: "Toggle bold", hotkeys: ["Mod+B"], when: hasEditor, run: editorCmd(toggleBold) },
     { id: "italic", name: "Toggle italics", hotkeys: ["Mod+I"], when: hasEditor, run: editorCmd(toggleItalic) },
