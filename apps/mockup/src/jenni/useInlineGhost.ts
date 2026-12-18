@@ -110,6 +110,7 @@ function buildSuggestionForCursor(docText: string, pos: number, lineNumber: numb
     text: "이 문단은 핵심 논지를 뒷받침하는 구체적 사례와 선행 연구를 연결하여 설득력을 높일 수 있습니다",
     citation: "(Cooper, 2025, p 4).",
     citationId: "cooper-2025",
+    authorLabel: "Jenni AI",
   };
 }
 
@@ -181,11 +182,14 @@ export function triggerGhostAtCursor(customText?: string) {
   const view = activeEditor.api?.getEditorView();
   if (!view) return;
   const sel = view.state.selection.main;
-  const pos = sel.head;
+  const pos = sel.to;
   const line = view.state.doc.lineAt(pos);
   const base = buildSuggestionForCursor(view.state.doc.toString(), pos, line.number);
   const next: GhostSuggestionData = customText ? { ...base, text: customText } : base;
-  view.dispatch({ effects: setGhostSuggestion.of(next) });
+  view.dispatch({
+    selection: EditorSelection.cursor(pos),
+    effects: setGhostSuggestion.of(next),
+  });
   view.focus();
 }
 

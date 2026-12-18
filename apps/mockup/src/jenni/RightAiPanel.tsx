@@ -9,13 +9,16 @@ import {
   Copy,
   CornerDownRight,
   FileText,
+  Folder,
   Globe,
   History,
   Image as ImageIcon,
   Library,
+  ListTree,
   Loader2,
   Paperclip,
   Plus,
+  Quote,
   RotateCcw,
   ShieldCheck,
   Sparkles,
@@ -24,24 +27,43 @@ import {
   ThumbsUp,
   X,
 } from "lucide-react";
-import { cx, notice } from "@just-demo/ui";
+import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
+import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
 import { activeEditor, layout, settings, useStore, vault } from "../app/store";
 import { DUMMY_CHAT_HISTORY, DUMMY_CITATIONS } from "./dummy-data";
+import { CommentsPaneBody } from "./CommentOverlay";
 import {
+  addChatContextChip,
+  consumePendingInlineChips,
   jenniUi,
   openCitationPopover,
+  removeChatImageAttachment,
   restoreDemoChat,
   runDummyReview,
   sendDummyChatMessage,
   startNewChat,
 } from "./store";
-import type { ChatMessage } from "./types";
+import type { ChatMessage, ChatSegment, ContextChip } from "./types";
 
-function insertTextIntoActiveEditor(text: string) {
+function insertTextIntoActiveEditor(text: string, where: "cursor" | "end" = "end") {
   const view = activeEditor.api?.getEditorView();
   if (!view) {
     notice("열려 있는 마크다운 편집기가 없어 클립보드에 복사했습니다");
     void navigator.clipboard?.writeText(text);
+    return;
+  }
+  if (where === "cursor") {
+    const sel = view.state.selection.main;
+    const before = sel.from > 0 ? view.state.sliceDoc(sel.from - 1, sel.from) : "";
+    const prefix = before && before !== "\n" ? "\n" : "";
+    const insert = prefix + text;
+    view.dispatch({
+      changes: { from: sel.from, to: sel.to, insert },
+      selection: { anchor: sel.from + insert.length },
+      scrollIntoView: true,
+    });
+    view.focus();
+    notice("커서 위치에 삽입되었습니다");
     return;
   }
   const end = view.state.doc.length;
@@ -49,9 +71,43 @@ function insertTextIntoActiveEditor(text: string) {
   view.dispatch({
     changes: { from: end, to: end, insert: prefix + text },
     selection: { anchor: end + prefix.length + text.length },
+    scrollIntoView: true,
   });
   view.focus();
   notice("문서 끝에 추가되었습니다");
+}
+
+function sectionToMarkdown(sec: NonNullable<ChatMessage["sections"]>[number]): string {
+  const parts: string[] = [];
+  if (sec.heading) parts.push(`### ${sec.heading}`);
+  if (sec.bullets?.length) {
+    parts.push(
+      sec.bullets
+        .map((b) => {
+          const cit = b.citationId ? DUMMY_CITATIONS[b.citationId]?.inlineLabel : "";
+          return `- ${b.lead ? `**${b.lead}** ` : ""}${b.text}${cit ? ` ${cit}` : ""}`;
+        })
+        .join("\n"),
+    );
+  }
+  for (const p of sec.paragraphs ?? []) parts.push(p);
+  return parts.join("\n\n");
+}
+
+/** Extract clean Markdown from a DOM selection inside the AI chat (preserving `- ` for selected `<li>` items). */
+function selectionToMarkdown(sel: Selection): string {
+  if (!sel.rangeCount) return "";
+  const frag = sel.getRangeAt(0).cloneContents();
+  const lis = frag.querySelectorAll("li");
+  if (lis.length > 0) {
+    const lines: string[] = [];
+    for (const li of Array.from(lis)) {
+      const t = (li.textContent ?? "").replace(/\s+/g, " ").trim();
+      if (t) lines.push(`- ${t}`);
+    }
+    if (lines.length > 0) return lines.join("\n");
+  }
+  return sel.toString().trim();
 }
 
 function messageToPlainText(msg: ChatMessage): string {
@@ -71,9 +127,132 @@ function messageToPlainText(msg: ChatMessage): string {
 export function RightAiPanel() {
   const j = useStore(jenniUi);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [dragActive, setDragActive] = useState(false);
+  const dragDepth = useRef(0);
+
+  const canAcceptDrop = (dt: DataTransfer) =>
+    dt.types.includes(DRAG_MIME) ||
+    dt.types.includes(OUTLINE_DRAG_MIME) ||
+    dt.types.includes("text/plain") ||
+    Boolean(dragManager.draggable);
+
+  const onPanelDragEnter = (e: React.DragEvent) => {
+    if (!canAcceptDrop(e.dataTransfer)) return;
+    e.preventDefault();
+    dragDepth.current++;
+    setDragActive(true);
+  };
+
+  const onPanelDragOver = (e: React.DragEvent) => {
+    if (!canAcceptDrop(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+
+  const onPanelDragLeave = () => {
+    dragDepth.current = Math.max(0, dragDepth.current - 1);
+    if (dragDepth.current === 0) setDragActive(false);
+  };
+
+  const onPanelDrop = (e: React.DragEvent) => {
+    dragDepth.current = 0;
+    setDragActive(false);
+    const dt = e.dataTransfer;
+    if (!canAcceptDrop(dt)) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    // 1. Outliner bullet(s) from `.outline` or `Scaffold`
+    const outlineRaw = dt.getData(OUTLINE_DRAG_MIME);
+    if (outlineRaw) {
+      try {
+        const payload = JSON.parse(outlineRaw) as ExternalOutlineDragPayload;
+        if (payload.nodes?.length) {
+          const firstTitle = (payload.nodes[0].text || "빈 불릿").trim();
+          const shortFirst = firstTitle.length > 22 ? firstTitle.slice(0, 20) + "…" : firstTitle;
+          const count = payload.nodes.length;
+          addChatContextChip({
+            kind: "bullet",
+            label: count > 1 ? `${shortFirst} 외 ${count - 1}개` : shortFirst,
+            path: payload.sourcePath || undefined,
+            detail: outlineNodesToMarkdown(payload.nodes),
+          });
+          notice(
+            count > 1
+              ? `아웃라인 ${count}개 항목을 AI 채팅 컨텍스트에 추가했습니다`
+              : "불릿을 AI 채팅 컨텍스트에 추가했습니다",
+          );
+          return;
+        }
+      } catch {
+        /* fallback */
+      }
+    }
+
+    // 2. Vault files or folders dragged from File Explorer
+    const rawPaths = dt.getData(DRAG_MIME);
+    let paths: string[] = [];
+    if (rawPaths) {
+      try {
+        paths = JSON.parse(rawPaths) as string[];
+      } catch {
+        paths = [];
+      }
+    } else if (dragManager.draggable) {
+      const d = dragManager.draggable;
+      if (d.type === "file") paths = [d.path];
+      else if (d.type === "files") paths = d.paths;
+    }
+
+    if (paths.length > 0) {
+      let added = 0;
+      for (const p of paths) {
+        const abs = vault.getAbstractFileByPath(p);
+        if (!abs) continue;
+        const isFolder = "children" in abs;
+        addChatContextChip({
+          kind: isFolder ? "folder" : p.endsWith(".pdf") ? "pdf" : "vault-file",
+          label: isFolder ? `${abs.name}/` : abs.name,
+          path: p,
+          detail: p,
+        });
+        added++;
+      }
+      if (added > 0) {
+        notice(`${added}개 항목을 AI 채팅 컨텍스트에 추가했습니다`);
+        return;
+      }
+    }
+
+    // 3. Plain selected text dragged from editor or chat
+    const plain = dt.getData("text/plain")?.trim();
+    if (plain) {
+      addChatContextChip({
+        kind: "quote",
+        label: plain.length > 28 ? `"${plain.slice(0, 26)}…"` : `"${plain}"`,
+        detail: plain,
+      });
+      notice("선택한 텍스트를 AI 채팅에 인용 첨부했습니다");
+    }
+  };
 
   return (
-    <aside className="jenni-right-panel" aria-label="AI 어시스턴트 패널">
+    <aside
+      className={cx("jenni-right-panel", dragActive && "is-drop-active")}
+      aria-label="AI 어시스턴트 패널"
+      onDragEnter={onPanelDragEnter}
+      onDragOver={onPanelDragOver}
+      onDragLeave={onPanelDragLeave}
+      onDrop={onPanelDrop}
+    >
+      {dragActive && (
+        <div className="jenni-drop-overlay" aria-hidden="true">
+          <div className="jenni-drop-overlay-pill">
+            <Plus size={15} />
+            <span>여기에 놓아 AI 채팅 컨텍스트에 추가</span>
+          </div>
+        </div>
+      )}
       <div className="jenni-right-header">
         <div className="jenni-right-header-left">
           <button
@@ -85,11 +264,13 @@ export function RightAiPanel() {
           >
             <ChevronsRight size={16} />
           </button>
-          <span className="jenni-right-title">{j.rightPanelMode === "review" ? "검토" : "AI 채팅"}</span>
+          <span className="jenni-right-title">
+            {j.rightPanelMode === "review" ? "검토" : j.rightPanelMode === "comments" ? "Comments" : "AI 채팅"}
+          </span>
         </div>
 
         <div className="jenni-right-header-right">
-          {j.rightPanelMode === "review" ? (
+          {j.rightPanelMode === "review" || j.rightPanelMode === "comments" ? (
             <button
               type="button"
               className="jenni-panel-text-btn"
@@ -162,7 +343,13 @@ export function RightAiPanel() {
         </div>
       </div>
 
-      {j.rightPanelMode === "review" ? <ReviewPaneBody /> : <ChatPaneBody />}
+      {j.rightPanelMode === "review" ? (
+        <ReviewPaneBody />
+      ) : j.rightPanelMode === "comments" ? (
+        <CommentsPaneBody />
+      ) : (
+        <ChatPaneBody />
+      )}
     </aside>
   );
 }
@@ -170,6 +357,138 @@ export function RightAiPanel() {
 /* ------------------------------------------------------------------ */
 /* Chat Body + Composer                                                */
 /* ------------------------------------------------------------------ */
+
+/* ------------------------------------------------------------------ */
+/* Inline-chip helpers for contenteditable composer                    */
+/* ------------------------------------------------------------------ */
+
+function chipSvgMarkup(kind: ContextChip["kind"]): string {
+  if (kind === "folder") {
+    return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/></svg>`;
+  }
+  if (kind === "bullet") {
+    return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12h-8"/><path d="M21 6H8"/><path d="M21 18h-8"/><path d="M3 6v4c0 1.1.9 2 2 2h3"/><path d="M3 10v6c0 1.1.9 2 2 2h3"/></svg>`;
+  }
+  if (kind === "quote") {
+    return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/><path d="M5 3a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2 1 1 0 0 1 1 1v1a2 2 0 0 1-2 2 1 1 0 0 0-1 1v2a1 1 0 0 0 1 1 6 6 0 0 0 6-6V5a2 2 0 0 0-2-2z"/></svg>`;
+  }
+  return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`;
+}
+
+function createInlineChipElement(chip: ContextChip, onRemove: () => void): HTMLSpanElement {
+  const span = document.createElement("span");
+  span.className = `jenni-inline-chip mod-${chip.kind}`;
+  span.contentEditable = "false";
+  span.dataset.chipJson = JSON.stringify(chip);
+  span.title = chip.detail ?? chip.path ?? chip.label;
+
+  const icon = document.createElement("span");
+  icon.className = "jenni-inline-chip-icon";
+  icon.innerHTML = chipSvgMarkup(chip.kind);
+  span.appendChild(icon);
+
+  const label = document.createElement("span");
+  label.className = "jenni-inline-chip-label";
+  label.textContent = chip.label;
+  span.appendChild(label);
+
+  if (chip.lineRange) {
+    const line = document.createElement("span");
+    line.className = "jenni-inline-chip-line";
+    line.textContent = chip.lineRange;
+    span.appendChild(line);
+  }
+
+  const btn = document.createElement("button");
+  btn.type = "button";
+  btn.className = "jenni-inline-chip-x";
+  btn.setAttribute("aria-label", "컨텍스트 제거");
+  btn.innerHTML = `<svg viewBox="0 0 24 24" width="11" height="11" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>`;
+  btn.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  btn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    span.remove();
+    onRemove();
+  });
+  span.appendChild(btn);
+
+  return span;
+}
+
+function extractComposerPayload(root: HTMLElement): { plainText: string; segments: ChatSegment[] } {
+  const raw: ChatSegment[] = [];
+
+  const pushText = (t: string) => {
+    const cleaned = t.replace(/\u00A0/g, " ");
+    if (!cleaned) return;
+    const prev = raw[raw.length - 1];
+    if (prev && prev.type === "text") {
+      prev.text += cleaned;
+    } else {
+      raw.push({ type: "text", text: cleaned });
+    }
+  };
+
+  const walk = (node: Node) => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      pushText(node.textContent ?? "");
+      return;
+    }
+    if (node.nodeType !== Node.ELEMENT_NODE) return;
+    const el = node as HTMLElement;
+    if (el.classList.contains("jenni-inline-chip") && el.dataset.chipJson) {
+      try {
+        const chip = JSON.parse(el.dataset.chipJson) as ContextChip;
+        raw.push({ type: "chip", chip });
+      } catch {
+        /* ignore malformed chip */
+      }
+      return;
+    }
+    if (el.tagName === "BR") {
+      pushText("\n");
+      return;
+    }
+    const isBlock = el.tagName === "DIV" || el.tagName === "P";
+    if (isBlock && raw.length > 0) {
+      pushText("\n");
+    }
+    for (const child of Array.from(el.childNodes)) {
+      walk(child);
+    }
+  };
+
+  for (const child of Array.from(root.childNodes)) {
+    walk(child);
+  }
+
+  // Trim leading/trailing whitespace on boundary text segments
+  const first = raw[0];
+  if (first && first.type === "text") {
+    first.text = first.text.replace(/^\s+/, "");
+    if (!first.text) raw.shift();
+  }
+  const last = raw[raw.length - 1];
+  if (last && last.type === "text") {
+    last.text = last.text.replace(/\s+$/, "");
+    if (!last.text) raw.pop();
+  }
+
+  const plainText = raw
+    .map((s) =>
+      s.type === "text"
+        ? s.text
+        : `@${s.chip.label}${s.chip.lineRange ? ` ${s.chip.lineRange}` : ""}`,
+    )
+    .join("")
+    .trim();
+
+  return { plainText, segments: raw };
+}
 
 function ChatPaneBody() {
   const j = useStore(jenniUi);
@@ -179,12 +498,117 @@ function ChatPaneBody() {
   const activePath = layout.getActiveTab()?.view.path ?? null;
   const activeFile = activePath ? vault.getFileByPath(activePath) : null;
 
-  const [input, setInput] = useState("");
+  const [hasContent, setHasContent] = useState(false);
   const [mentionOpen, setMentionOpen] = useState(false);
+  const [mentionQuery, setMentionQuery] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
+  const [chatSelection, setChatSelection] = useState<{ text: string; top: number; left: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const composerRef = useRef<HTMLDivElement>(null);
+  const savedRangeRef = useRef<Range | null>(null);
 
-  const vaultFiles = useMemo(() => vault.getFiles().slice(0, 8), [layoutState]);
+  const vaultItems = useMemo(() => {
+    const folders = vault
+      .getAllFolders()
+      .filter((f) => f.path !== "")
+      .map((f) => ({ path: f.path, name: `${f.name}/`, ext: "FOLDER", isFolder: true }));
+    const files = vault.getFiles().map((f) => ({
+      path: f.path,
+      name: f.extension === "md" ? f.basename : f.name,
+      ext: f.extension.toUpperCase(),
+      isFolder: false,
+    }));
+    const all = [...folders, ...files];
+    const q = mentionQuery.trim().toLowerCase();
+    const filtered = q ? all.filter((it) => it.name.toLowerCase().includes(q) || it.path.toLowerCase().includes(q)) : all;
+    return filtered.slice(0, 14);
+  }, [layoutState, mentionQuery]);
+
+  const syncComposerState = () => {
+    const el = composerRef.current;
+    if (!el) return;
+    const hasChip = Boolean(el.querySelector(".jenni-inline-chip"));
+    const rawText = (el.textContent ?? "").replace(/\u00A0/g, " ").trim();
+    if (!hasChip && !rawText) {
+      // Clear stray <br> so :empty::before placeholder displays cleanly
+      if (el.innerHTML !== "") el.innerHTML = "";
+      setHasContent(false);
+    } else {
+      setHasContent(true);
+    }
+
+    const sel = window.getSelection();
+    if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+      savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+      if (sel.anchorNode?.nodeType === Node.TEXT_NODE) {
+        const before = (sel.anchorNode.textContent ?? "").slice(0, sel.anchorOffset);
+        const m = before.match(/(?:^|\s)@([^\s]*)$/);
+        if (m) {
+          setMentionOpen(true);
+          setMentionQuery(m[1] ?? "");
+          return;
+        }
+      }
+    }
+    setMentionOpen(false);
+    setMentionQuery("");
+  };
+
+  const insertChipAtCaret = (chip: ContextChip) => {
+    const el = composerRef.current;
+    if (!el) return;
+
+    const chipEl = createInlineChipElement(chip, () => {
+      syncComposerState();
+      composerRef.current?.focus();
+    });
+    const trailingSpace = document.createTextNode("\u00A0");
+
+    const sel = window.getSelection();
+    let range: Range | null = null;
+    if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+      range = sel.getRangeAt(0);
+    } else if (savedRangeRef.current && el.contains(savedRangeRef.current.startContainer)) {
+      range = savedRangeRef.current.cloneRange();
+    }
+
+    if (!range) {
+      range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+    }
+
+    range.deleteContents();
+    range.insertNode(trailingSpace);
+    range.insertNode(chipEl);
+
+    const after = document.createRange();
+    after.setStartAfter(trailingSpace);
+    after.collapse(true);
+    if (sel) {
+      sel.removeAllRanges();
+      sel.addRange(after);
+    }
+    savedRangeRef.current = after.cloneRange();
+
+    el.focus();
+    setHasContent(true);
+  };
+
+  // Drain any chips pushed from external sources (drag-drop, Ctrl+L, context menus, Quote)
+  useEffect(() => {
+    if (j.pendingInlineChips.length === 0) return;
+    const chips = consumePendingInlineChips();
+    for (const chip of chips) {
+      insertChipAtCaret(chip);
+    }
+  }, [j.pendingInlineChips]);
+
+  useEffect(() => {
+    if (j.chatFocusNonce > 0) {
+      composerRef.current?.focus();
+    }
+  }, [j.chatFocusNonce]);
 
   useEffect(() => {
     if (scrollRef.current) {
@@ -192,31 +616,94 @@ function ChatPaneBody() {
     }
   }, [j.messages.length]);
 
+  // ① Selection Popover inside AI chat responses
+  useEffect(() => {
+    const onMouseUp = () => {
+      setTimeout(() => {
+        const sel = window.getSelection();
+        const container = scrollRef.current;
+        if (!sel || sel.isCollapsed || !sel.rangeCount || !container) {
+          setChatSelection(null);
+          return;
+        }
+        const anchor = sel.anchorNode;
+        const el = anchor instanceof HTMLElement ? anchor : anchor?.parentElement;
+        if (!el || !container.contains(el) || !el.closest(".jenni-msg-assistant")) {
+          setChatSelection(null);
+          return;
+        }
+        const text = selectionToMarkdown(sel);
+        if (!text || text.length < 2) {
+          setChatSelection(null);
+          return;
+        }
+        const rect = sel.getRangeAt(0).getBoundingClientRect();
+        setChatSelection({
+          text,
+          top: Math.max(52, rect.top - 42),
+          left: Math.min(window.innerWidth - 280, Math.max(16, rect.left)),
+        });
+      }, 15);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setChatSelection(null);
+    };
+    const onMouseDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t?.closest(".jenni-chat-sel-bar")) return;
+      setChatSelection(null);
+    };
+    document.addEventListener("mouseup", onMouseUp);
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mouseup", onMouseUp);
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, []);
+
   const handleSend = () => {
-    if (!input.trim()) return;
-    sendDummyChatMessage(input);
-    setInput("");
+    const el = composerRef.current;
+    if (!el) return;
+    const { plainText, segments } = extractComposerPayload(el);
+    if (!plainText && segments.length === 0 && jenniUi.get().pendingImages.length === 0) return;
+    sendDummyChatMessage(plainText, segments);
+    el.innerHTML = "";
+    savedRangeRef.current = null;
+    setHasContent(false);
     setMentionOpen(false);
+    setMentionQuery("");
   };
 
-  const handleInputChange = (val: string) => {
-    setInput(val);
-    setMentionOpen(/(^|\s)@[^\s]*$/.test(val));
-  };
-
-  const insertMention = (name: string, path: string) => {
-    const next = input.replace(/@[^\s]*$/, `@${name} `);
-    setInput(next);
-    setMentionOpen(false);
-    const exists = j.contextChips.some((c) => c.path === path);
-    if (!exists) {
-      jenniUi.set({
-        contextChips: [
-          ...j.contextChips,
-          { id: `chip-${Date.now()}`, label: name, kind: path.endsWith(".pdf") ? "pdf" : "vault-file", path },
-        ],
-      });
+  const insertMention = (name: string, path: string, isFolder: boolean) => {
+    const el = composerRef.current;
+    if (el) {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount > 0 && el.contains(sel.anchorNode) && sel.anchorNode?.nodeType === Node.TEXT_NODE) {
+        const textNode = sel.anchorNode as Text;
+        const before = (textNode.textContent ?? "").slice(0, sel.anchorOffset);
+        const m = before.match(/@([^\s]*)$/);
+        if (m) {
+          const delRange = document.createRange();
+          delRange.setStart(textNode, sel.anchorOffset - m[0].length);
+          delRange.setEnd(textNode, sel.anchorOffset);
+          delRange.deleteContents();
+          sel.removeAllRanges();
+          sel.addRange(delRange);
+          savedRangeRef.current = delRange.cloneRange();
+        }
+      }
     }
+    setMentionOpen(false);
+    setMentionQuery("");
+    insertChipAtCaret({
+      id: `chip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      label: name,
+      kind: isFolder ? "folder" : path.endsWith(".pdf") ? "pdf" : "vault-file",
+      path,
+      detail: path,
+    });
   };
 
   return (
@@ -241,21 +728,86 @@ function ChatPaneBody() {
         )}
       </div>
 
+      {/* ① Floating Selection Bar for partial insert & Quote inside AI Chat */}
+      {chatSelection && (
+        <div
+          className="jenni-chat-sel-bar"
+          style={{ top: chatSelection.top, left: chatSelection.left }}
+          onMouseDown={(e) => e.preventDefault()}
+        >
+          <button
+            type="button"
+            className="jenni-chat-sel-primary"
+            onClick={() => {
+              insertTextIntoActiveEditor(chatSelection.text, "cursor");
+              window.getSelection()?.removeAllRanges();
+              setChatSelection(null);
+            }}
+          >
+            <Plus size={12} />
+            <span>커서에 삽입</span>
+          </button>
+          <button
+            type="button"
+            className="jenni-chat-sel-btn"
+            onClick={() => {
+              const t = chatSelection.text;
+              addChatContextChip({
+                kind: "quote",
+                label: t.length > 26 ? `"${t.slice(0, 24)}…"` : `"${t}"`,
+                detail: t,
+              });
+              window.getSelection()?.removeAllRanges();
+              setChatSelection(null);
+            }}
+          >
+            <Quote size={12} />
+            <span>인용 질문</span>
+          </button>
+          <button
+            type="button"
+            className="jenni-chat-sel-btn"
+            onClick={() => {
+              insertTextIntoActiveEditor(chatSelection.text, "end");
+              window.getSelection()?.removeAllRanges();
+              setChatSelection(null);
+            }}
+          >
+            문서 끝에
+          </button>
+          <button
+            type="button"
+            className="jenni-chat-sel-btn"
+            aria-label="선택 복사"
+            title="복사"
+            onClick={() => {
+              void navigator.clipboard?.writeText(chatSelection.text);
+              notice("선택한 내용이 복사되었습니다");
+              window.getSelection()?.removeAllRanges();
+              setChatSelection(null);
+            }}
+          >
+            <Copy size={12} />
+          </button>
+        </div>
+      )}
+
       {/* Bottom Composer — pixel-matched to Jenni AI */}
       <div className="jenni-composer-wrap">
         {mentionOpen && (
           <div className="jenni-mention-popover">
-            <div className="jenni-mention-head">볼트 자료 언급 (@)</div>
-            {vaultFiles.map((f) => (
+            <div className="jenni-mention-head">볼트 파일 · 폴더 언급 (@)</div>
+            {vaultItems.map((item) => (
               <button
-                key={f.path}
+                key={item.path}
                 type="button"
                 className="jenni-mention-item"
-                onClick={() => insertMention(f.extension === "md" ? f.basename : f.name, f.path)}
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => insertMention(item.name, item.path, item.isFolder)}
               >
-                <FileText size={13} />
-                <span className="jenni-mention-name">{f.extension === "md" ? f.basename : f.name}</span>
-                <span className="jenni-mention-ext">{f.extension.toUpperCase()}</span>
+                {item.isFolder ? <Folder size={13} /> : <FileText size={13} />}
+                <span className="jenni-mention-name">{item.name}</span>
+                <span className="jenni-mention-ext">{item.ext}</span>
               </button>
             ))}
           </div>
@@ -328,39 +880,61 @@ function ChatPaneBody() {
               </button>
             </span>
           )}
-
-          {j.contextChips.map((chip) => (
-            <span key={chip.id} className="jenni-chip-context" title={chip.path ?? chip.label}>
-              <FileText size={12} />
-              <span>{chip.label}</span>
-              <button
-                type="button"
-                aria-label="컨텍스트 제거"
-                onClick={() =>
-                  jenniUi.set({ contextChips: j.contextChips.filter((c) => c.id !== chip.id) })
-                }
-              >
-                <X size={11} />
-              </button>
-            </span>
-          ))}
         </div>
 
-        {/* Input box */}
+        {/* Cropped PDF / image thumbnail strip (Jenni AI style) */}
+        {j.pendingImages.length > 0 && (
+          <div className="jenni-composer-images">
+            {j.pendingImages.map((img) => (
+              <div key={img.id} className="jenni-composer-img-thumb" title={img.label}>
+                <img src={img.dataUrl} alt={img.label} />
+                <button
+                  type="button"
+                  className="jenni-composer-img-remove"
+                  aria-label={`${img.label} 제거`}
+                  onClick={() => removeChatImageAttachment(img.id)}
+                >
+                  <X size={10} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* Input box — Antigravity / Notion style inline-chip contenteditable */}
         <div className="jenni-composer-box">
-          <textarea
-            className="jenni-composer-input"
-            rows={2}
-            placeholder="AI에게 질문, @를 사용하여 특정 PDF 언급..."
-            value={input}
-            onChange={(e) => handleInputChange(e.target.value)}
+          <div
+            ref={composerRef}
+            className="jenni-composer-editable"
+            contentEditable
+            suppressContentEditableWarning
+            role="textbox"
+            aria-multiline="true"
+            aria-label="AI에게 질문"
+            data-placeholder="AI에게 질문, @로 파일·폴더 언급 또는 파일·불릿 끌어다 놓기..."
+            onInput={syncComposerState}
+            onKeyUp={syncComposerState}
+            onMouseUp={() => {
+              const el = composerRef.current;
+              const sel = window.getSelection();
+              if (el && sel && sel.rangeCount > 0 && el.contains(sel.anchorNode)) {
+                savedRangeRef.current = sel.getRangeAt(0).cloneRange();
+              }
+            }}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey) {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 handleSend();
               } else if (e.key === "Escape") {
                 setMentionOpen(false);
+                setMentionQuery("");
               }
+            }}
+            onPaste={(e) => {
+              e.preventDefault();
+              const plain = e.clipboardData.getData("text/plain");
+              document.execCommand("insertText", false, plain);
+              syncComposerState();
             }}
           />
           <div className="jenni-composer-footer">
@@ -392,7 +966,7 @@ function ChatPaneBody() {
             </div>
             <button
               type="button"
-              className={cx("jenni-send-btn", input.trim() && "is-ready")}
+              className={cx("jenni-send-btn", (hasContent || j.pendingImages.length > 0) && "is-ready")}
               aria-label="전송"
               title="전송"
               onClick={handleSend}
@@ -406,6 +980,13 @@ function ChatPaneBody() {
   );
 }
 
+function ChipIcon({ kind }: { kind: ContextChip["kind"] }) {
+  if (kind === "folder") return <Folder size={12} />;
+  if (kind === "bullet") return <ListTree size={12} />;
+  if (kind === "quote") return <Quote size={12} />;
+  return <FileText size={12} />;
+}
+
 function ChatMessageCard({ msg }: { msg: ChatMessage }) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [sourceTab, setSourceTab] = useState<"refs" | "sources">("sources");
@@ -415,7 +996,54 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
   if (msg.role === "user") {
     return (
       <div className="jenni-msg-user">
-        <div className="jenni-msg-user-bubble">{msg.plainText}</div>
+        <div className="jenni-msg-user-col">
+          {msg.images && msg.images.length > 0 && (
+            <div className="jenni-msg-images">
+              {msg.images.map((img) => (
+                <div key={img.id} className="jenni-msg-img-card" title={img.label}>
+                  <img src={img.dataUrl} alt={img.label} />
+                  <span className="jenni-msg-img-label">{img.label}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {msg.segments && msg.segments.length > 0 ? (
+            <div className="jenni-msg-user-bubble">
+              {msg.segments.map((seg, i) =>
+                seg.type === "text" ? (
+                  <span key={i}>{seg.text}</span>
+                ) : (
+                  <span
+                    key={seg.chip.id + "-" + i}
+                    className={cx("jenni-inline-chip", `mod-${seg.chip.kind}`, "is-readonly")}
+                    title={seg.chip.detail ?? seg.chip.path ?? seg.chip.label}
+                  >
+                    <span className="jenni-inline-chip-icon">
+                      <ChipIcon kind={seg.chip.kind} />
+                    </span>
+                    <span className="jenni-inline-chip-label">{seg.chip.label}</span>
+                    {seg.chip.lineRange && <span className="jenni-inline-chip-line">{seg.chip.lineRange}</span>}
+                  </span>
+                ),
+              )}
+            </div>
+          ) : (
+            <>
+              {msg.chips && msg.chips.length > 0 && (
+                <div className="jenni-msg-user-chips">
+                  {msg.chips.map((c) => (
+                    <span key={c.id} className="jenni-chip-context is-readonly" title={c.detail ?? c.path ?? c.label}>
+                      <ChipIcon kind={c.kind} />
+                      <span>{c.label}</span>
+                      {c.lineRange && <span className="jenni-chip-line">{c.lineRange}</span>}
+                    </span>
+                  ))}
+                </div>
+              )}
+              <div className="jenni-msg-user-bubble">{msg.plainText}</div>
+            </>
+          )}
+        </div>
       </div>
     );
   }
@@ -431,31 +1059,56 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
     <div className="jenni-msg-assistant">
       {msg.sections?.map((sec, idx) => (
         <div key={idx} className="jenni-msg-section">
-          {sec.heading && <h3 className="jenni-msg-heading">{sec.heading}</h3>}
+          {sec.heading && (
+            <div className="jenni-chat-block mod-heading">
+              <h3 className="jenni-msg-heading">{sec.heading}</h3>
+              <button
+                type="button"
+                className="jenni-block-insert-btn"
+                title="이 섹션 커서에 삽입 (Shift+클릭: 문서 끝에 추가)"
+                aria-label="이 섹션 삽입"
+                onClick={(e) => insertTextIntoActiveEditor(sectionToMarkdown(sec), e.shiftKey ? "end" : "cursor")}
+              >
+                <Plus size={12} />
+              </button>
+            </div>
+          )}
 
           {sec.bullets && (
             <ul className="jenni-msg-bullets">
               {sec.bullets.map((b, bi) => {
                 const cit = b.citationId ? DUMMY_CITATIONS[b.citationId] : null;
+                const bulletMd = `- ${b.lead ? `**${b.lead}** ` : ""}${b.text}${cit ? ` ${cit.inlineLabel}` : ""}`;
                 return (
-                  <li key={bi}>
-                    {b.lead && <strong>{b.lead} </strong>}
-                    <span>{b.text}</span>
-                    {cit && (
-                      <>
-                        {" "}
-                        <button
-                          type="button"
-                          className="jenni-inline-citation"
-                          onClick={(e) => {
-                            const r = e.currentTarget.getBoundingClientRect();
-                            openCitationPopover(cit, { top: r.bottom + 6, left: r.left });
-                          }}
-                        >
-                          {cit.inlineLabel}
-                        </button>
-                      </>
-                    )}
+                  <li key={bi} className="jenni-chat-block mod-bullet">
+                    <span className="jenni-chat-block-content">
+                      {b.lead && <strong>{b.lead} </strong>}
+                      <span>{b.text}</span>
+                      {cit && (
+                        <>
+                          {" "}
+                          <button
+                            type="button"
+                            className="jenni-inline-citation"
+                            onClick={(e) => {
+                              const r = e.currentTarget.getBoundingClientRect();
+                              openCitationPopover(cit, { top: r.bottom + 6, left: r.left });
+                            }}
+                          >
+                            {cit.inlineLabel}
+                          </button>
+                        </>
+                      )}
+                    </span>
+                    <button
+                      type="button"
+                      className="jenni-block-insert-btn"
+                      title="이 항목 커서에 삽입 (Shift+클릭: 문서 끝에 추가)"
+                      aria-label="이 항목 삽입"
+                      onClick={(e) => insertTextIntoActiveEditor(bulletMd, e.shiftKey ? "end" : "cursor")}
+                    >
+                      <Plus size={12} />
+                    </button>
                   </li>
                 );
               })}
@@ -463,9 +1116,18 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
           )}
 
           {sec.paragraphs?.map((p, pi) => (
-            <p key={pi} className="jenni-msg-para">
-              {p}
-            </p>
+            <div key={pi} className="jenni-chat-block mod-para">
+              <p className="jenni-msg-para">{p}</p>
+              <button
+                type="button"
+                className="jenni-block-insert-btn"
+                title="이 문단 커서에 삽입 (Shift+클릭: 문서 끝에 추가)"
+                aria-label="이 문단 삽입"
+                onClick={(e) => insertTextIntoActiveEditor(p, e.shiftKey ? "end" : "cursor")}
+              >
+                <Plus size={12} />
+              </button>
+            </div>
           ))}
         </div>
       ))}

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ChevronRight, Folder, Hash, ListTree, Search as SearchIcon, X } from "lucide-react";
+import { ChevronRight, Folder, Hash, ListTree, MessageSquare, Search as SearchIcon, X } from "lucide-react";
 import { FileExplorer } from "@just-demo/file-explorer";
 import { cx, notice, startFileDrag } from "@just-demo/ui";
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, importAttachments } from "@just-demo/editor";
 import { createNewOutline } from "../outline/outline-commands";
 import { explorer, layout, openFile, openSearch, settings, ui, useStore, vault, type Settings } from "./store";
+import { addChatContextChip } from "../jenni/store";
 
 function useVaultVersion() {
   return useSyncExternalStore(
@@ -67,7 +68,18 @@ export function LeftSidebar() {
               onOpen={(path, mode) => openFile(path, mode)}
               isSupported={(ext) => SUPPORTED.has(ext)}
               onImportFiles={(files, folder, subfolders) => void importDropped(files, folder, subfolders)}
-              folderMenuItems={(folder) => [{ title: "새 아웃라인", icon: <ListTree />, onClick: () => createNewOutline(folder) }]}
+              folderMenuItems={(folder) => [
+                { title: "새 아웃라인", icon: <ListTree />, onClick: () => createNewOutline(folder) },
+                {
+                  title: "AI 채팅 컨텍스트에 추가",
+                  icon: <MessageSquare />,
+                  onClick: () => {
+                    const name = folder.split("/").pop() || folder;
+                    addChatContextChip({ kind: "folder", label: `${name}/`, path: folder, detail: folder });
+                    notice(`"${name}/" 폴더를 AI 채팅에 추가했습니다`);
+                  },
+                },
+              ]}
               onCreateNote={(path) => {
                 openFile(path, layout.getActiveTab()?.view.type === "empty" ? "current" : "tab", { focus: false });
                 setTimeout(() => {

@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, FilePlus2, ShieldCheck, MessageSquare, Users } from "lucide-react";
+import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, FilePlus2, ShieldCheck, Bot, MessageCircle, Users, Globe } from "lucide-react";
 import { Workspace, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
 import { installHoverPreview } from "@just-demo/editor";
-import { createNewNote, currentVault, explorer, layout, openLinkText, settings, useStore, vault, viewFor } from "./store";
+import { createNewNote, currentVault, explorer, layout, openExternalUrl, openLinkText, settings, useStore, vault, viewFor } from "./store";
 import { commands, installHotkeys, openCommandPalette, openQuickSwitcher } from "./commands";
 import { CUSTOM_CODE_BLOCKS, CUSTOM_EMBED_TYPES, LeafView } from "./views";
 import { mountOutlineEmbed } from "../outline/outline-embed";
@@ -14,9 +14,12 @@ import { VaultChooser, VaultProfile } from "./vault-switcher";
 import { SettingsModal } from "./settings-modal";
 import { RightAiPanel } from "../jenni/RightAiPanel";
 import { JenniModalHost } from "../jenni/Modals";
+import { CommentPopoverHost } from "../jenni/CommentOverlay";
+import { commentsStore } from "../jenni/comments-store";
 import { jenniUi } from "../jenni/store";
 
 function titleOf(view: ViewState): string {
+  if (view.type === "webviewer") return String(view.title || view.url || "Web Viewer");
   if (view.type === "empty" || !view.path) return "New tab";
   const f = vault.getFileByPath(view.path);
   if (!f) return view.path.split("/").pop() ?? view.path;
@@ -24,6 +27,7 @@ function titleOf(view: ViewState): string {
 }
 
 function iconOf(view: ViewState) {
+  if (view.type === "webviewer") return <Globe />;
   // Obsidian hides the icon of markdown and empty tabs in the main area.
   if (view.type === "markdown" || view.type === "empty") return null;
   if (view.type === "image") return <ImageIcon />;
@@ -61,6 +65,8 @@ function SidebarResizer({ side }: { side: "left" | "right" }) {
 export function App() {
   const s = useStore(settings);
   const j = useStore(jenniUi);
+  const cmts = useStore(commentsStore);
+  const openCommentCount = cmts.threads.filter((t) => !t.resolved).length;
   const [settingsOpen, setSettingsOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
 
@@ -130,6 +136,25 @@ export function App() {
     [],
   );
 
+  // Intercept external http(s) links clicked inside the workspace and open them in an Obsidian-style Web Viewer split tab.
+  // Hold Shift to bypass and open in a real browser tab.
+  useEffect(() => {
+    const onExternalLinkClick = (e: MouseEvent) => {
+      if (e.defaultPrevented || e.button !== 0 || e.shiftKey) return;
+      const target = e.target as HTMLElement | null;
+      const anchor = target?.closest<HTMLAnchorElement>("a[href]");
+      if (!anchor) return;
+      const href = anchor.getAttribute("href") ?? "";
+      if (!/^https?:\/\//i.test(href)) return;
+      if (!anchor.closest(".workspace-split.mod-root, .jenni-right-panel, .jenni-popover")) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openExternalUrl(anchor.href, anchor.textContent?.trim(), e.ctrlKey || e.metaKey ? "tab" : "split");
+    };
+    document.addEventListener("click", onExternalLinkClick, true);
+    return () => document.removeEventListener("click", onExternalLinkClick, true);
+  }, []);
+
   const tabMenuItems = (tab: { view: ViewState }): MenuItem[] => {
     const p = tab.view.path;
     if (!p) return [];
@@ -180,7 +205,23 @@ export function App() {
                   }
                 }}
               >
-                <MessageSquare />
+                <Bot />
+              </button>
+              <button
+                className={cx("clickable-icon side-dock-ribbon-action gb-ribbon-comment-btn", s.rightOpen && j.rightPanelMode === "comments" && "is-active")}
+                aria-label="코멘트"
+                title="코멘트 (Comments)"
+                onClick={() => {
+                  if (s.rightOpen && j.rightPanelMode === "comments") {
+                    settings.set({ rightOpen: false });
+                  } else {
+                    settings.set({ rightOpen: true });
+                    jenniUi.set({ rightPanelMode: "comments" });
+                  }
+                }}
+              >
+                <MessageCircle />
+                {openCommentCount > 0 && <span className="gb-ribbon-badge">{openCommentCount}</span>}
               </button>
               <button
                 className={cx("clickable-icon side-dock-ribbon-action", s.rightOpen && j.rightPanelMode === "review" && "is-active")}
@@ -275,6 +316,7 @@ export function App() {
       <OverlayHost />
       <SuggestHost />
       <JenniModalHost />
+      <CommentPopoverHost />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       <VaultChooser />
     </div>

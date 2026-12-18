@@ -23,3 +23,14 @@ export {
   dismissGhostSuggestion,
   type GhostSuggestionData,
 } from "./ghost-suggest";
+export {
+  commentHighlightsExtension,
+  setCommentHighlights,
+  type CommentHighlightRange,
+} from "./comment-highlights";
+export {
+  sectionZoomExtension,
+  setSectionZoom,
+  type SectionZoomRange,
+} from "./section-zoom";
+export { citationLinksExtension, setLibraryHighlight } from "./citation-links";

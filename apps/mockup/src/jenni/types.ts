@@ -37,11 +37,27 @@ export interface ChatMessageSection {
   }>;
 }
 
+export type ChatSegment =
+  | { type: "text"; text: string }
+  | { type: "chip"; chip: ContextChip };
+
+export interface ChatImageAttachment {
+  id: string;
+  dataUrl: string;
+  label: string;
+  path?: string;
+  page?: number;
+  extractedText?: string;
+}
+
 export interface ChatMessage {
   id: string;
   role: "user" | "assistant";
   thinkingSeconds?: number;
   plainText?: string;
+  segments?: ChatSegment[];
+  chips?: ContextChip[];
+  images?: ChatImageAttachment[];
   sections?: ChatMessageSection[];
   sources?: ChatSourceBundle;
   followUps?: string[];
@@ -59,8 +75,12 @@ export interface ChatHistoryEntry {
 export interface ContextChip {
   id: string;
   label: string;
-  kind: "current-doc" | "vault-file" | "pdf";
+  kind: "current-doc" | "vault-file" | "pdf" | "folder" | "selection" | "bullet" | "quote";
   path?: string;
+  /** Line anchor like "#L35" or "#L12-18" for editor selections. */
+  lineRange?: string;
+  /** Full path or full quoted snippet shown on hover tooltip. */
+  detail?: string;
 }
 
 export interface ReviewCategory {

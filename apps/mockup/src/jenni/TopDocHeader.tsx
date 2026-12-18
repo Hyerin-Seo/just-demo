@@ -6,12 +6,10 @@ import {
   FilePlus2,
   FolderInput,
   Link,
-  ListFilter,
   MoreHorizontal,
   PanelLeft,
   Pencil,
   Search,
-  Sparkles,
   SquareSplitHorizontal,
   SquareSplitVertical,
   Trash2,
@@ -21,8 +19,6 @@ import type { ViewContext } from "@just-demo/tab-layout";
 import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui";
 import { explorer, layout, setTabMode, settings, useStore, vault } from "../app/store";
 import { formatHotkey } from "../app/commands";
-import { jenniUi } from "./store";
-import { triggerGhostAtCursor } from "./useInlineGhost";
 
 /**
  * Slim sub-header inside each Markdown leaf, sitting directly beneath the
@@ -32,7 +28,6 @@ import { triggerGhostAtCursor } from "./useInlineGhost";
  */
 export function DocActionBar({ ctx }: { ctx: ViewContext }) {
   const s = useStore(settings);
-  const j = useStore(jenniUi);
   const { tab } = ctx;
 
   const path = tab.view.path ?? "";
@@ -150,28 +145,6 @@ export function DocActionBar({ ctx }: { ctx: ViewContext }) {
           onClick={() => layout.goForward(tab.id)}
         >
           <ArrowRight size={15} />
-        </button>
-
-        <span className="jenni-subbar-sep" />
-
-        <button
-          type="button"
-          className={cx("jenni-subbar-pill", j.promptDrawerOpen && "is-active")}
-          title="스캐폴드 목차 열기/닫기"
-          onClick={() => jenniUi.set({ promptDrawerOpen: !j.promptDrawerOpen })}
-        >
-          <ListFilter size={14} />
-          <span>스캐폴드</span>
-        </button>
-
-        <button
-          type="button"
-          className="jenni-subbar-pill"
-          title="현재 커서 위치에서 AI 이어쓰기 제안 (Alt+\)"
-          onClick={() => triggerGhostAtCursor()}
-        >
-          <Sparkles size={13} />
-          <span>AI 이어쓰기</span>
         </button>
       </div>
 

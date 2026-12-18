@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { LayoutGrid, FileOutput, ArrowLeft, ArrowRight, BookOpen, EllipsisVertical, FilePlus2, FolderInput, Link, Pencil, PanelLeft, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye } from "lucide-react";
+import { LayoutGrid, FileOutput, ArrowLeft, ArrowRight, BookOpen, EllipsisVertical, FilePlus2, FolderInput, Link, ListFilter, Pencil, PanelLeft, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye } from "lucide-react";
 import { MarkdownView, PdfViewer, embedFor, type ViewMode } from "@just-demo/editor";
 import { OutlineLeaf, toggleOutlineViewMode } from "../outline/OutlineLeaf";
 import { OUTLINE_CODE_BLOCK, mountOutlineEmbed } from "../outline/outline-embed";
@@ -15,8 +15,11 @@ import {
   EditorSelectionBar,
   EditorWordCountBadge,
 } from "../jenni/EditorChrome";
+import { EditorCommentLayer } from "../jenni/CommentOverlay";
 import { DocActionBar } from "../jenni/TopDocHeader";
-import { ScaffoldSidebar } from "../jenni/ScaffoldSidebar";
+import { EditorZoomBreadcrumb, ScaffoldSidebar, sectionZoomStore } from "../jenni/ScaffoldSidebar";
+import { WebViewerLeaf } from "../jenni/WebViewerLeaf";
+import { PdfAiOverlay } from "../jenni/PdfAiOverlay";
 import { useInlineGhost } from "../jenni/useInlineGhost";
 
 function useVaultVersion() {
@@ -30,6 +33,13 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
   useVaultVersion();
   const { tab } = ctx;
   if (tab.view.type === "empty") return <EmptyView tabId={tab.id} />;
+  if (tab.view.type === "webviewer") {
+    return (
+      <div className="workspace-leaf-content" data-type="webviewer">
+        <WebViewerLeaf ctx={ctx} />
+      </div>
+    );
+  }
   const path = tab.view.path ?? "";
   const file = vault.getFileByPath(path);
   const isMd = tab.view.type === "markdown";
@@ -67,13 +77,32 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
 function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
   const s = useStore(settings);
   const req = useStore(tabRequests);
+  const zoom = useStore(sectionZoomStore);
+  const isSectionZoomed = zoom.active?.path === path;
   const mode = (ctx.tab.view.mode as ViewMode) ?? s.defaultMode;
   const shellRef = useRef<HTMLDivElement>(null);
   useInlineGhost(path, ctx.focused);
+  const scaffoldOpen = ctx.tab.view.scaffoldOpen !== false;
   return (
     <div className="jenni-md-shell" ref={shellRef}>
-      <ScaffoldSidebar path={path} />
-      <div className="jenni-md-main">
+      <ScaffoldSidebar
+        path={path}
+        open={scaffoldOpen}
+        onClose={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: false })}
+      />
+      <div className={cx("jenni-md-main", isSectionZoomed && "is-section-zoomed")}>
+        {!scaffoldOpen && (
+          <button
+            type="button"
+            className="gb-scaffold-float-btn"
+            title="스캐폴드 목차 열기"
+            onClick={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: true })}
+          >
+            <ListFilter size={14} />
+            <span>스캐폴드</span>
+          </button>
+        )}
+        <EditorZoomBreadcrumb path={path} />
         <MarkdownView
           vault={vault}
           path={path}
@@ -95,6 +124,7 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           mountCustomEmbed={mountOutlineEmbed}
           footer={<EditorReferencesSection />}
         />
+        <EditorCommentLayer path={path} shellRef={shellRef} />
         <EditorWordCountBadge />
       </div>
       <EditorSelectionBar containerRef={shellRef} />
@@ -136,7 +166,12 @@ function PdfLeaf({ path, page, selection, nonce }: { path: string; page: number;
     viewer.current?.goToPage(page);
   }, [page, selection, nonce]);
   if (!data.startsWith("data:")) return <UnsupportedView path={path} />;
-  return <div className="pdf-container" ref={ref} />;
+  return (
+    <div className="pdf-ai-shell">
+      <div className="pdf-container" ref={ref} />
+      <PdfAiOverlay hostRef={ref} path={path} title={file.basename} />
+    </div>
+  );
 }
 
 /** Audio and video files open in a player, like Obsidian's audio / video views. */

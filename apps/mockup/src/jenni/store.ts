@@ -1,4 +1,4 @@
-import { createStore } from "../app/store";
+import { createStore, settings } from "../app/store";
 import {
   DEFAULT_GHOST_SUGGESTION,
   DUMMY_CITATIONS,
@@ -7,7 +7,9 @@ import {
 } from "./dummy-data";
 import type {
   AiEditRequest,
+  ChatImageAttachment,
   ChatMessage,
+  ChatSegment,
   CitationItem,
   ContextChip,
   GhostSuggestion,
@@ -16,12 +18,15 @@ import type {
 } from "./types";
 
 export interface JenniUiState {
-  rightPanelMode: "chat" | "review";
+  rightPanelMode: "chat" | "review" | "comments";
   messages: ChatMessage[];
   webSearchEnabled: boolean;
   libraryEnabled: boolean;
   contextChips: ContextChip[];
+  pendingInlineChips: ContextChip[];
+  pendingImages: ChatImageAttachment[];
   includeCurrentDoc: boolean;
+  chatFocusNonce: number;
   reviews: ReviewCategory[];
   promptDrawerOpen: boolean;
   docPromptText: string;
@@ -45,7 +50,10 @@ export const jenniUi = createStore<JenniUiState>({
   webSearchEnabled: false,
   libraryEnabled: false,
   contextChips: [],
+  pendingInlineChips: [],
+  pendingImages: [],
   includeCurrentDoc: true,
+  chatFocusNonce: 0,
   reviews: INITIAL_REVIEW_CATEGORIES,
   promptDrawerOpen: false,
   docPromptText: "시대별 서양 미술 작품을 통해 서양 문화와 역사의 변동을 분석하고, 문헌 검토와 방법론 선례를 연결합니다.",
@@ -90,16 +98,69 @@ export function toggleSaveCitation(id: string) {
   jenniUi.set({ savedCitationIds: next });
 }
 
-export function sendDummyChatMessage(prompt: string) {
+export function addChatContextChip(chip: Omit<ContextChip, "id">) {
+  const cur = jenniUi.get();
+  const created: ContextChip = {
+    ...chip,
+    id: `chip-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  };
+  settings.set({ rightOpen: true });
+  jenniUi.set({
+    rightPanelMode: "chat",
+    pendingInlineChips: [...cur.pendingInlineChips, created],
+    chatFocusNonce: cur.chatFocusNonce + 1,
+  });
+}
+
+export function consumePendingInlineChips(): ContextChip[] {
+  const cur = jenniUi.get().pendingInlineChips;
+  if (cur.length === 0) return [];
+  jenniUi.set({ pendingInlineChips: [] });
+  return cur;
+}
+
+export function addChatImageAttachment(img: Omit<ChatImageAttachment, "id">) {
+  const cur = jenniUi.get();
+  const created: ChatImageAttachment = {
+    ...img,
+    id: `img-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  };
+  settings.set({ rightOpen: true });
+  jenniUi.set({
+    rightPanelMode: "chat",
+    pendingImages: [...cur.pendingImages, created],
+    chatFocusNonce: cur.chatFocusNonce + 1,
+  });
+}
+
+export function removeChatImageAttachment(id: string) {
+  const cur = jenniUi.get();
+  jenniUi.set({
+    pendingImages: cur.pendingImages.filter((item) => item.id !== id),
+  });
+}
+
+export function sendDummyChatMessage(prompt: string, segments?: ChatSegment[]) {
   const text = prompt.trim();
-  if (!text) return;
-  const cur = jenniUi.get().messages;
+  const state = jenniUi.get();
+  const inlineChips = (segments ?? [])
+    .filter((s): s is Extract<ChatSegment, { type: "chip" }> => s.type === "chip")
+    .map((s) => s.chip);
+  const attachedImages = state.pendingImages;
+  if (!text && inlineChips.length === 0 && attachedImages.length === 0) return;
+
+  const cur = state.messages;
   const userMsg: ChatMessage = {
     id: `msg-u-${Date.now()}`,
     role: "user",
-    plainText: text,
+    plainText: text || (attachedImages.length > 0 ? "선택한 PDF 영역을 설명해줘" : "첨부한 컨텍스트를 검토해줘"),
+    segments: segments && segments.length > 0 ? segments : undefined,
+    images: attachedImages.length > 0 ? attachedImages : undefined,
     createdAt: "방금 전",
   };
+  const chipNames = inlineChips.map((c) => `${c.label}${c.lineRange ? ` ${c.lineRange}` : ""}`).join(", ");
+  const imgLabels = attachedImages.map((img) => img.label).join(", ");
+  const imgSnippet = attachedImages.find((img) => img.extractedText)?.extractedText?.slice(0, 120);
   const replyMsg: ChatMessage = {
     id: `msg-a-${Date.now() + 1}`,
     role: "assistant",
@@ -107,9 +168,13 @@ export function sendDummyChatMessage(prompt: string) {
     createdAt: "방금 전",
     sections: [
       {
-        heading: "요청하신 내용 정리 (더미 응답)",
+        heading: attachedImages.length > 0 ? "선택한 PDF 영역 설명 (더미 응답)" : "요청하신 내용 정리 (더미 응답)",
         paragraphs: [
-          `"${text}" 요청을 바탕으로 현재 문서와 볼트 자료를 대조했습니다. 실제 AI 연결 시 이 영역에 스트리밍 응답과 출처 검증 결과가 실시간으로 표시됩니다.`,
+          attachedImages.length > 0
+            ? `첨부하신 PDF 캡처 [${imgLabels}]${imgSnippet ? ` ("${imgSnippet}…")` : ""} 영역의 핵심 내용을 분석했습니다. 실제 AI 연결 시 캡처 이미지와 해당 페이지 텍스트가 함께 멀티모달 컨텍스트로 전달됩니다.`
+            : chipNames
+              ? `문장 안에 첨부하신 [${chipNames}] 컨텍스트와 요청을 함께 분석했습니다. 실제 AI 연결 시 첨부된 파일·폴더·선택 문장·불릿이 그대로 컨텍스트로 전달됩니다.`
+              : `"${userMsg.plainText}" 요청을 바탕으로 현재 문서와 볼트 자료를 대조했습니다. 실제 AI 연결 시 이 영역에 스트리밍 응답과 출처 검증 결과가 실시간으로 표시됩니다.`,
         ],
         bullets: [
           {
@@ -119,7 +184,7 @@ export function sendDummyChatMessage(prompt: string) {
           },
           {
             lead: "후속 편집 제안",
-            text: "아래 '문서에 추가' 버튼을 누르면 현재 열려 있는 옵시디언 에디터에 바로 삽입됩니다.",
+            text: "원하는 불릿에 마우스를 올려 '+'를 누르거나, 드래그해서 커서 위치에 바로 삽입할 수 있습니다.",
             citationId: "baejh-2015",
           },
         ],
@@ -133,7 +198,7 @@ export function sendDummyChatMessage(prompt: string) {
     followUps: ["이 내용을 문헌 검토 문단으로 다듬어줘", "볼트 내 관련 자료 더 찾아줘"],
     feedback: null,
   };
-  jenniUi.set({ messages: [...cur, userMsg, replyMsg] });
+  jenniUi.set({ messages: [...cur, userMsg, replyMsg], pendingImages: [] });
 }
 
 export function startNewChat() {

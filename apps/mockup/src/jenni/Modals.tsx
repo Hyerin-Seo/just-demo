@@ -23,14 +23,15 @@ import {
   Zap,
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
-import { activeEditor, settings, useStore } from "../app/store";
+import { activeEditor, layout, settings, useStore, vault } from "../app/store";
 import { AI_EDIT_QUICK_ACTIONS, DUMMY_CITATIONS, REFINE_PRESETS } from "./dummy-data";
 import {
+  addChatContextChip,
   closeAiEdit,
   closeCitationPopover,
   jenniUi,
   openAiEdit,
-  sendDummyChatMessage,
+  openCitationPopover,
   toggleSaveCitation,
 } from "./store";
 import { refineActiveGhost } from "./useInlineGhost";
@@ -53,11 +54,15 @@ export function JenniModalHost() {
       } else if (detail.action === "cite") {
         jenniUi.set({ citationSearchOpen: true });
       } else if (detail.action === "ai-chat") {
-        settings.set({ rightOpen: true });
-        jenniUi.set({ rightPanelMode: "chat" });
-        if (detail.text?.trim()) {
-          sendDummyChatMessage(`이 블록을 검토해줘: "${detail.text.trim().slice(0, 80)}"`);
-        }
+        const path = layout.getActiveTab()?.view.path ?? "";
+        const file = path ? vault.getFileByPath(path) : null;
+        const snippet = detail.text?.trim() ?? "";
+        addChatContextChip({
+          kind: "selection",
+          label: file ? file.name : "선택 블록",
+          path: path || undefined,
+          detail: snippet || path,
+        });
       } else if (detail.action === "review") {
         settings.set({ rightOpen: true });
         jenniUi.set({ rightPanelMode: "review" });
@@ -68,11 +73,38 @@ export function JenniModalHost() {
       const detail = (e as CustomEvent<{ rect?: { top: number; left: number } }>).detail;
       setRefineAnchor(detail?.rect ?? { top: 260, left: 420 });
     };
+    const onEditorCitationClick = (e: Event) => {
+      const detail = (e as CustomEvent<{ label: string; rect: { top: number; left: number; bottom: number } }>).detail;
+      if (!detail?.label) return;
+      const norm = detail.label.toLowerCase();
+      const found = Object.values(DUMMY_CITATIONS).find(
+        (c) =>
+          c.inlineLabel.toLowerCase() === norm ||
+          norm.includes(c.authors.split(",")[0].trim().toLowerCase()),
+      );
+      const item =
+        found ??
+        ({
+          id: `custom-${detail.label}`,
+          inlineLabel: detail.label,
+          narrativeLabel: detail.label.replace(/[()]/g, ""),
+          title: `${detail.label.replace(/[()]/g, "")} 관련 참고문헌`,
+          authors: detail.label.replace(/[()]/g, "").split(",")[0]?.trim() ?? "저자 미상",
+          venue: "라이브러리 연결 자료",
+          year: Number(detail.label.match(/(19|20)\d{2}/)?.[0] ?? 2025),
+          type: "논문",
+          impactFactor: "IF 0.00",
+          abstract: "이 인용은 본문과 라이브러리에 연결된 근거 자료입니다.",
+        } as const);
+      openCitationPopover(item, { top: detail.rect.bottom + 8, left: detail.rect.left });
+    };
     window.addEventListener("jenni:block-action", onBlockAction);
     window.addEventListener("jenni:open-ghost-refine", onOpenRefine);
+    window.addEventListener("jenni:editor-citation-click", onEditorCitationClick);
     return () => {
       window.removeEventListener("jenni:block-action", onBlockAction);
       window.removeEventListener("jenni:open-ghost-refine", onOpenRefine);
+      window.removeEventListener("jenni:editor-citation-click", onEditorCitationClick);
     };
   }, []);
 

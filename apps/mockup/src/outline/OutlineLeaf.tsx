@@ -19,6 +19,7 @@ import {
 } from "@vibe/outliner/editor";
 import type { TFile } from "@just-demo/vault";
 import { layout, vault } from "../app/store";
+import { OutlineReferencesSection } from "../jenni/EditorChrome";
 import { createMockupHost } from "./outline-host";
 import { propagateMirrorUpdate } from "./mirror-registry";
 import {
@@ -217,6 +218,7 @@ export function OutlineLeaf({
             zoomPlaceholder="불릿 제목"
           />
           <OutlineBody />
+          <OutlineReferencesSection />
         </div>
       </OutlineEditorProvider>
     </div>

@@ -5,8 +5,9 @@
 
 import React, { useState } from 'react';
 import type { NodeId } from '../../core';
-import { CheckCircle2, Copy, MoveRight, Shapes, Trash2, X } from 'lucide-react';
+import { CheckCircle2, Copy, MessageSquarePlus, MoveRight, Shapes, Trash2, X } from 'lucide-react';
 import { TURN_INTO_OPTIONS, useNodeActions } from '../model/useNodeActions';
+import { useOutlineHost } from '../session/context';
 
 interface OutlineSelectionBarProps {
   selectedIds: NodeId[];
@@ -15,7 +16,7 @@ interface OutlineSelectionBarProps {
 }
 
 const buttonClass =
-  'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-(--text-normal) hover:bg-(--background-modifier-hover) hover:text-(--text-normal) transition-colors cursor-pointer';
+  'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-medium text-(--text-normal) hover:bg-(--background-modifier-hover) hover:text-(--text-normal) transition-colors cursor-pointer whitespace-nowrap';
 
 export const OutlineSelectionBar: React.FC<OutlineSelectionBarProps> = ({
   selectedIds,
@@ -23,17 +24,44 @@ export const OutlineSelectionBar: React.FC<OutlineSelectionBarProps> = ({
   onClear,
 }) => {
   const actions = useNodeActions();
+  const host = useOutlineHost();
   const [isTypeListOpen, setIsTypeListOpen] = useState(false);
+  const hostActions = host.selectionBarActions?.(selectedIds) ?? [];
 
   return (
     <div
       data-row-control
-      className="outline-menu-pop fixed bottom-14 left-1/2 -translate-x-1/2 z-[90] flex items-center gap-1 px-2 py-1.5 rounded-xl bg-(--background-secondary)/95 border border-(--background-modifier-border-hover) backdrop-blur-md shadow-2xl shadow-black/60 select-none"
+      className="outline-menu-pop fixed bottom-10 left-1/2 -translate-x-1/2 z-[140] flex items-center gap-1 px-2 py-1.5 rounded-xl bg-(--background-primary)/95 border border-(--background-modifier-border-hover) backdrop-blur-md shadow-xl select-none"
     >
       <span className="px-2 text-xs font-semibold text-(--text-accent) whitespace-nowrap">
         {selectedIds.length}개 선택
       </span>
       <div className="w-px h-4 bg-(--background-modifier-border-hover)" />
+
+      {hostActions.length > 0 && (
+        <>
+          {hostActions.map((act) => (
+            <button
+              key={act.id}
+              type="button"
+              title={act.title}
+              className={
+                act.primary
+                  ? 'flex items-center gap-1.5 px-2.5 py-1.5 rounded-md text-xs font-semibold bg-(--interactive-accent)/15 text-(--text-accent) hover:bg-(--interactive-accent)/25 transition-colors cursor-pointer whitespace-nowrap'
+                  : buttonClass
+              }
+              onClick={() => {
+                act.run(selectedIds);
+                onClear();
+              }}
+            >
+              {act.primary && <MessageSquarePlus className="w-3.5 h-3.5" />}
+              <span>{act.label}</span>
+            </button>
+          ))}
+          <div className="w-px h-4 bg-(--background-modifier-border-hover)" />
+        </>
+      )}
 
       <button
         type="button"

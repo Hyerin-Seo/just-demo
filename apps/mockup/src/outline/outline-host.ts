@@ -2,12 +2,14 @@
  * What the outliner asks of its host — the mockup's version of the plugin's obsidianHost.ts and
  * obsidianFiles.ts (VibePatchNote apps/outliner-obsidian/src/host/).
  */
-import { isWebTarget, type OutlineNode } from "@vibe/outliner/core";
-import type { DroppedItem, OutlineFileHost, OutlineHost } from "@vibe/outliner/editor";
+import { findNode, isWebTarget, type OutlineNode } from "@vibe/outliner/core";
+import { outlineNodesToMarkdown, type DroppedItem, type OutlineFileHost, type OutlineHost } from "@vibe/outliner/editor";
 import { renderMarkdown, embedFor, importAttachments, mountEmbeds, renderPdfCover, searchForEmbed } from "@just-demo/editor";
 import { dragManager, notice, openConfirm, openSuggest } from "@just-demo/ui";
 import { dirname, type TFile } from "@just-demo/vault";
-import { layout, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
+import { layout, openExternalUrl, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
+import { addChatContextChip } from "../jenni/store";
+import { openNewCommentPopover } from "../jenni/comments-store";
 import { buildNodeLink, createSiblingFile } from "./outline-document";
 import { attachWikilinkSuggest } from "./outline-suggest";
 import {
@@ -29,6 +31,45 @@ export interface MockupHostOptions {
 }
 
 const DOC_EXTENSIONS = ["md", "outline", "canvas", "base"];
+
+/** Collect top-most selected nodes in tree order, skipping descendants whose ancestor is also selected. */
+function collectTopSelectedNodes(roots: OutlineNode[], selectedIds: string[]): OutlineNode[] {
+  const idSet = new Set(selectedIds);
+  const out: OutlineNode[] = [];
+  const walk = (list: OutlineNode[]) => {
+    for (const n of list) {
+      if (idSet.has(n.id)) {
+        out.push(n);
+        continue;
+      }
+      if (n.children.length > 0) walk(n.children);
+    }
+  };
+  walk(roots);
+  return out;
+}
+
+function addOutlineNodesToAiChat(roots: OutlineNode[], ids: string[], srcPath: string) {
+  const picked = collectTopSelectedNodes(roots, ids);
+  if (picked.length === 0) return;
+  const firstTitle = (picked[0].text || "빈 불릿").trim();
+  const shortFirst = firstTitle.length > 22 ? firstTitle.slice(0, 20) + "…" : firstTitle;
+  const totalSelected = ids.length;
+  const label =
+    totalSelected > 1 ? `${shortFirst} 외 ${totalSelected - 1}개` : shortFirst;
+
+  addChatContextChip({
+    kind: "bullet",
+    label,
+    path: srcPath || undefined,
+    detail: outlineNodesToMarkdown(picked),
+  });
+  notice(
+    totalSelected > 1
+      ? `아웃라인 ${totalSelected}개 항목을 AI 채팅에 추가했습니다.`
+      : "불릿을 AI 채팅 컨텍스트에 추가했습니다.",
+  );
+}
 
 export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoots }: MockupHostOptions): OutlineHost {
   const sourcePath = () => getFile()?.path ?? "";
@@ -72,10 +113,41 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
     mirrorCount: (nodeId) => getMirrorCount(nodeId),
     subscribeMirrors: (listener) => subscribeMirrors(listener),
     showMirrors: (nodeId) => showMirrorLocations(nodeId),
-    nodeMenuItems: (nodeId) => {
-      if (!getRoots || !onCommitRoots || getMirrorCount(nodeId) <= 1) return [];
-      return [
-        {
+    nodeMenuItems: (nodeId, targetIds) => {
+      const items: Array<{ label: string; run: () => void }> = [];
+      if (getRoots) {
+        const node = findNode(getRoots(), nodeId);
+        if (node) {
+          const effectiveIds = targetIds && targetIds.length > 0 ? targetIds : [nodeId];
+          items.push({
+            label: "코멘트 남기기",
+            run: () => {
+              const rowEl = document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`);
+              const r = rowEl?.getBoundingClientRect();
+              openNewCommentPopover({
+                pagePath: sourcePath() || layout.getActiveTab()?.view.path || "",
+                targetKind: "node",
+                nodeId,
+                quote: (node.text || "빈 불릿").trim(),
+                rect: r
+                  ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom }
+                  : { top: 180, left: 420, right: 500, bottom: 204 },
+              });
+            },
+          });
+          items.push({
+            label:
+              effectiveIds.length > 1
+                ? `AI 채팅에 추가 (${effectiveIds.length}개)`
+                : "AI 채팅 컨텍스트에 추가",
+            run: () => {
+              addOutlineNodesToAiChat(getRoots(), effectiveIds, sourcePath());
+            },
+          });
+        }
+      }
+      if (getRoots && onCommitRoots && getMirrorCount(nodeId) > 1) {
+        items.push({
           label: "미러 분리 (Detach Mirror)",
           run: () => {
             const res = detachMirrorInTree(getRoots(), nodeId);
@@ -84,9 +156,23 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
               notice("미러가 분리되어 독립된 불릿이 되었습니다.");
             }
           },
-        },
-      ];
+        });
+      }
+      return items;
     },
+    selectionBarActions: getRoots
+      ? (selectedIds) => [
+          {
+            id: "add-to-ai-chat",
+            label: "AI 채팅에 추가",
+            title: "선택한 아웃라인 항목들을 AI 채팅 컨텍스트에 추가 (Ctrl+L)",
+            primary: true,
+            run: (ids) => {
+              addOutlineNodesToAiChat(getRoots(), ids.length ? ids : selectedIds, sourcePath());
+            },
+          },
+        ]
+      : undefined,
     onExternalOutlineDrop:
       getRoots && onCommitRoots
         ? (payload, targetId, position, meta) => {
@@ -130,7 +216,7 @@ function createMockupFiles(getFile: () => TFile | null): OutlineFileHost {
     },
     open: (target, options) => {
       if (isWebTarget(target)) {
-        window.open(target, "_blank", "noopener");
+        openExternalUrl(target);
         return;
       }
       const f = resolveFile(target);

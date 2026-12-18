@@ -23,11 +23,30 @@ import {
   getNextFocusId,
 } from '../../core';
 
-import { useEditorApi, useEditorStore, useEditorWindow } from '../session/context';
+import { useEditorApi, useEditorStore, useEditorWindow, useOutlineHost } from '../session/context';
 import { useOutlineClipboard } from './useOutlineClipboard';
 
 function rowIdOf(element: Element | null): NodeId | null {
   return element?.closest<HTMLElement>('[data-row-id]')?.dataset.rowId ?? null;
+}
+
+function nearestRowIdAtY(treeEl: HTMLElement | null, clientY: number): NodeId | null {
+  if (!treeEl) return null;
+  const rowEls = treeEl.querySelectorAll<HTMLElement>('[data-row-id]');
+  let bestId: NodeId | null = null;
+  let bestDist = Infinity;
+  for (const el of rowEls) {
+    const r = el.getBoundingClientRect();
+    if (clientY >= r.top && clientY <= r.bottom) {
+      return el.dataset.rowId ?? null;
+    }
+    const dist = clientY < r.top ? r.top - clientY : clientY - r.bottom;
+    if (dist < bestDist) {
+      bestDist = dist;
+      bestId = el.dataset.rowId ?? null;
+    }
+  }
+  return bestDist <= 36 ? bestId : null;
 }
 
 export function useRowSelection(flattenedNodes: FlattenedNode[]) {
@@ -37,6 +56,7 @@ export function useRowSelection(flattenedNodes: FlattenedNode[]) {
   const store = useEditorStore((s) => s);
   const { copyNodes, cutNodes, pasteFromDataTransfer, pasteFromClipboard } = useOutlineClipboard();
   const api = useEditorApi();
+  const host = useOutlineHost();
   const win = useEditorWindow();
 
   const anchorId = useRef<NodeId | null>(null);
@@ -64,17 +84,28 @@ export function useRowSelection(flattenedNodes: FlattenedNode[]) {
       // 불릿 점·화살표·손잡이·메뉴 같은 조작 요소는 선택을 건드리지 않는다.
       if (target.closest('[data-row-control]')) return;
 
-      const rowId = rowIdOf(target);
+      const treeEl = e.currentTarget;
+      const rowId = rowIdOf(target) ?? nearestRowIdAtY(treeEl, e.clientY);
       if (e.shiftKey && anchorId.current && rowId) {
         e.preventDefault();
         selectRange(anchorId.current, rowId);
         return;
       }
 
-      // 이미 선택이 있는 상태에서 Shift 없이 누르면 선택 해제 및 포커스 정상화
+      // Ctrl/Cmd + 클릭: 개별 불릿 다중 선택 토글
+      if ((e.ctrlKey || e.metaKey) && rowId) {
+        e.preventDefault();
+        const cur = api.getState().selectedNodeIds;
+        const next = cur.includes(rowId) ? cur.filter((id) => id !== rowId) : [...cur, rowId];
+        selectNodes(next);
+        anchorId.current = rowId;
+        return;
+      }
+
+      // 이미 선택이 있는 상태에서 Shift/Ctrl 없이 누르면 선택 해제 및 포커스 정상화
       if (hasSelection) {
         clearSelection();
-        if (rowId) {
+        if (rowId && !e.defaultPrevented) {
           store.setFocus(rowId, 0);
         }
       }
@@ -86,7 +117,8 @@ export function useRowSelection(flattenedNodes: FlattenedNode[]) {
       const previousUserSelect = win.document.body.style.userSelect;
 
       const handleMove = (ev: MouseEvent) => {
-        const current = rowIdOf(win.document.elementFromPoint(ev.clientX, ev.clientY));
+        const direct = rowIdOf(win.document.elementFromPoint(ev.clientX, ev.clientY));
+        const current = direct ?? nearestRowIdAtY(treeEl, ev.clientY);
         if (!current || !anchorId.current) return;
         // 같은 줄 안에서는 글자 선택으로 둔다.
         if (!isSelectingRows && current === anchorId.current) return;
@@ -110,7 +142,7 @@ export function useRowSelection(flattenedNodes: FlattenedNode[]) {
       win.addEventListener('mousemove', handleMove);
       win.addEventListener('mouseup', handleUp);
     },
-    [clearSelection, hasSelection, selectRange, store, win]
+    [api, clearSelection, hasSelection, selectNodes, selectRange, store, win]
   );
 
   // 고른 상태에서 전역 키보드 오케스트레이션
@@ -268,6 +300,18 @@ export function useRowSelection(flattenedNodes: FlattenedNode[]) {
         const allIds = rows.current.map((n) => n.id);
         selectNodes(allIds);
         return;
+      }
+
+      // 13. Ctrl+L: 호스트 기본 선택 액션(예: AI 채팅에 추가)
+      if (isModifier && e.key.toLowerCase() === 'l') {
+        const primaryAction = host.selectionBarActions?.(selectedIds).find((a) => a.primary);
+        if (primaryAction) {
+          e.preventDefault();
+          e.stopPropagation();
+          primaryAction.run(selectedIds);
+          clearSelection();
+          return;
+        }
       }
     };
 

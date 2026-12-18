@@ -16,6 +16,7 @@ import {
   ListOrdered,
   ListTodo,
   MessageCircle,
+  MessageSquarePlus,
   Quote,
   RefreshCw,
   ShieldCheck,
@@ -79,8 +80,8 @@ const selectedLines = EditorView.decorations.compute([selectedBlock, "doc"], (st
 const ICON = {
   plus: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="M12 5v14"/></svg>',
   grip: '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/></svg>',
-  sparkles:
-    '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9.937 15.5A2 2 0 0 0 8.5 14.063l-6.135-1.582a.5.5 0 0 1 0-.962L8.5 9.936A2 2 0 0 0 9.937 8.5l1.582-6.135a.5.5 0 0 1 .963 0L14.063 8.5A2 2 0 0 0 15.5 9.937l6.135 1.581a.5.5 0 0 1 0 .964L15.5 14.063a2 2 0 0 0-1.437 1.437l-1.582 6.135a.5.5 0 0 1-.963 0z"/><path d="M20 3v4"/><path d="M22 5h-4"/><path d="M4 17v2"/><path d="M5 18H3"/></svg>',
+  comment:
+    '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
 };
 
 function button(cls: string, icon: string, label: string) {
@@ -135,6 +136,7 @@ function scrollParent(el: HTMLElement): HTMLElement | null {
 
 class BlockHandle {
   dom: HTMLElement;
+  commentBtn: HTMLButtonElement;
   indicator: HTMLElement;
   area: HTMLElement;
   block: MdBlock | null = null;
@@ -162,9 +164,18 @@ class BlockHandle {
     this.dom.setAttribute("contenteditable", "false");
     const add = button("mod-add", ICON.plus, "클릭해 아래에 블록 추가");
     const grip = button("mod-drag", ICON.grip, "드래그해 옮기기 · 클릭해 블록 옵션");
-    const ai = button("mod-ai", ICON.sparkles, "AI 편집");
-    this.dom.append(add, grip, ai);
+    this.dom.append(add, grip);
     view.scrollDOM.appendChild(this.dom);
+
+    // GitBook-style right-margin "Comment on block" trigger
+    this.commentBtn = document.createElement("button");
+    this.commentBtn.type = "button";
+    this.commentBtn.className = "cm-block-comment-trigger";
+    this.commentBtn.setAttribute("contenteditable", "false");
+    this.commentBtn.setAttribute("aria-label", "Comment on block");
+    this.commentBtn.title = "Comment on block";
+    this.commentBtn.innerHTML = ICON.comment;
+    view.scrollDOM.appendChild(this.commentBtn);
 
     this.indicator = document.createElement("div");
     this.indicator.className = "cm-block-drop-indicator";
@@ -172,8 +183,8 @@ class BlockHandle {
 
     add.addEventListener("mousedown", (e) => e.preventDefault());
     add.addEventListener("click", () => this.addBelow());
-    ai.addEventListener("mousedown", (e) => e.preventDefault());
-    ai.addEventListener("click", () => this.aiEdit());
+    this.commentBtn.addEventListener("mousedown", (e) => e.preventDefault());
+    this.commentBtn.addEventListener("click", () => this.commentOnBlock());
     grip.addEventListener("mousedown", (e) => this.gripDown(e));
 
     this.area = (view.dom.closest(".view-scroller") as HTMLElement) ?? view.dom;
@@ -197,6 +208,7 @@ class BlockHandle {
     this.view.contentDOM.removeEventListener("keydown", this.onKey);
     this.endDrag(false);
     this.dom.remove();
+    this.commentBtn.remove();
     this.indicator.remove();
   }
 
@@ -210,6 +222,7 @@ class BlockHandle {
 
   hide() {
     this.dom.classList.remove("is-visible");
+    this.commentBtn.classList.remove("is-visible");
     this.block = null;
   }
 
@@ -226,7 +239,7 @@ class BlockHandle {
 
   onMove = (e: MouseEvent) => {
     if (this.drag || this.menuOpen) return;
-    if (this.dom.contains(e.target as Node)) return;
+    if (this.dom.contains(e.target as Node) || this.commentBtn.contains(e.target as Node)) return;
     const b = this.blockAtY(e.clientY);
     if (!b) return this.hide();
     if (this.block && this.block.from === b.from && this.block.to === b.to && this.dom.classList.contains("is-visible")) return;
@@ -251,13 +264,20 @@ class BlockHandle {
   place(b: MdBlock) {
     const box = this.firstLineBox(b);
     const host = this.view.scrollDOM.getBoundingClientRect();
-    const w = this.dom.offsetWidth || 72;
+    const content = this.view.contentDOM.getBoundingClientRect();
+    const w = this.dom.offsetWidth || 48;
     const h = this.dom.offsetHeight || 24;
     const gap = b.kind === "heading" ? 26 : 6; // headings keep room for their fold arrow
     const x = box.left - host.left - w - gap;
     const y = (box.top + box.bottom) / 2 - host.top - h / 2;
     this.dom.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     this.dom.classList.add("is-visible");
+
+    // Position GitBook-style "Comment on block" button on the right edge of the block
+    const cx = Math.min(host.width - 36, content.right - host.left + 8);
+    const cy = (box.top + box.bottom) / 2 - host.top - 13;
+    this.commentBtn.style.transform = `translate(${Math.round(cx)}px, ${Math.round(cy)}px)`;
+    this.commentBtn.classList.add("is-visible");
   }
 
   /* ----- + : a new block below, with the "/" menu open ----- */
@@ -273,15 +293,25 @@ class BlockHandle {
     this.hide();
   }
 
-  /* ----- ✨ ----- */
-  aiEdit() {
-    const b = this.block;
+  /* ----- 💬+ : GitBook-style block comment ----- */
+  commentOnBlock(b: MdBlock | null = this.block) {
     if (!b) return;
     const r = rangeOf(this.view, b);
-    const text = this.view.state.sliceDoc(r.from, r.to);
-    this.view.dispatch({ effects: setSelectedBlock.of(r) });
-    window.dispatchEvent(new CustomEvent("jenni:block-action", { detail: { action: "ai-edit", text } }));
-    window.setTimeout(() => this.view.dispatch({ effects: setSelectedBlock.of(null) }), 1200);
+    const text = this.view.state.sliceDoc(r.from, r.to).trim();
+    const rect = this.commentBtn.getBoundingClientRect();
+    window.dispatchEvent(
+      new CustomEvent("jenni:open-comment-composer", {
+        detail: {
+          targetKind: "block",
+          from: r.from,
+          to: r.to,
+          lineFrom: b.from + 1,
+          lineTo: b.to + 1,
+          quote: text,
+          rect: { top: rect.top, left: rect.left, right: rect.right, bottom: rect.bottom },
+        },
+      }),
+    );
   }
 
   /* ----- ⋮⋮ : click = menu, drag = move ----- */
@@ -520,6 +550,7 @@ class BlockHandle {
         ],
       },
       { separator: true },
+      { title: "코멘트 남기기", icon: <MessageSquarePlus />, onClick: () => this.commentOnBlock(b) },
       { title: "AI 채팅", icon: <MessageCircle />, onClick: emitBlockAction("ai-chat") },
       { title: "AI 편집", icon: <WandSparkles />, onClick: emitBlockAction("ai-edit") },
       {

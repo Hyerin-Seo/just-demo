@@ -249,7 +249,7 @@ export const OutlineContextMenu: React.FC<OutlineContextMenuProps> = ({
             label="내부 링크 복사"
             onSelect={run(() => void actions.copyNodeLink(item.id))}
           />
-          {host.nodeMenuItems?.(item.id).map((extra) => (
+          {host.nodeMenuItems?.(item.id, targetIds).map((extra) => (
             <MenuItem
               key={extra.label}
               icon={<PanelRight className="w-3.5 h-3.5 text-(--text-muted)" />}

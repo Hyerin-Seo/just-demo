@@ -31,7 +31,10 @@ import { obsidianSyntax } from "./syntax";
 import { htmlToMarkdown } from "./html-to-markdown";
 import { dragManager } from "@just-demo/ui";
 import { blockHandles, slashCompletion, slashGlyph } from "./block-handle";
+import { citationLinksExtension } from "./citation-links";
+import { commentHighlightsExtension } from "./comment-highlights";
 import { ghostSuggestExtension } from "./ghost-suggest";
+import { sectionZoomExtension } from "./section-zoom";
 
 /** Highlight classes named after Obsidian's CodeMirror classes so its CSS conventions apply. */
 export const obsidianHighlight = HighlightStyle.define([
@@ -83,7 +86,16 @@ export const modeCompartment = new Compartment();
 export const hostCompartment = new Compartment();
 
 export function modeExtension(mode: EditorMode): Extension {
-  return mode === "live" ? [livePreview(), blockHandles(), ghostSuggestExtension()] : sourceModeLinks();
+  return mode === "live"
+    ? [
+        livePreview(),
+        blockHandles(),
+        ghostSuggestExtension(),
+        commentHighlightsExtension(),
+        sectionZoomExtension(),
+        citationLinksExtension(),
+      ]
+    : sourceModeLinks();
 }
 
 const foldMarker = (open: boolean) => {

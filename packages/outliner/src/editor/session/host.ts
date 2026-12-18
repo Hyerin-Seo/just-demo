@@ -59,6 +59,15 @@ export interface OutlineHostMenuItem {
   run: () => void;
 }
 
+/** 호스트가 다중 선택 바(OutlineSelectionBar)에 더하는 항목 (예: "AI 채팅에 추가") */
+export interface OutlineHostSelectionAction {
+  id: string;
+  label: string;
+  title?: string;
+  primary?: boolean;
+  run: (selectedIds: NodeId[]) => void;
+}
+
 export interface OutlineHost {
   /** 되돌릴 수 없는 일을 하기 전에 사용자에게 확인을 받는다. */
   confirm: (message: string) => Promise<boolean>;
@@ -89,7 +98,9 @@ export interface OutlineHost {
   /** (선택) 이 불릿의 미러 목록을 보여준다. */
   showMirrors?: (nodeId: NodeId) => void;
   /** (선택) 불릿 하나의 메뉴에 호스트가 더하는 항목. 메뉴를 열 때마다 묻는다. */
-  nodeMenuItems?: (nodeId: NodeId) => OutlineHostMenuItem[];
+  nodeMenuItems?: (nodeId: NodeId, targetIds?: NodeId[]) => OutlineHostMenuItem[];
+  /** (선택) 여러 불릿을 선택했을 때 하단 선택 바에 호스트가 더하는 항목. */
+  selectionBarActions?: (selectedIds: NodeId[]) => OutlineHostSelectionAction[];
   /**
    * (선택) 아웃라인을 캔버스로 펼쳐 연다. 있으면 헤더에 "캔버스" 단추가 생긴다.
    * `focusId` 는 줌인해 있던 불릿 (캔버스에서 그 카드로 간다). 맨 위면 null.

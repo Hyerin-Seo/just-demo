@@ -226,6 +226,26 @@ function setRecent(list: string[]) {
 
 export type OpenHow = "current" | "tab" | "split" | "split-down";
 
+/** Open an external URL inside an Obsidian-style Web Viewer split tab. */
+export function openExternalUrl(url: string, label?: string, how: "split" | "tab" = "split"): string | null {
+  const trimmed = url.trim();
+  if (!trimmed) return null;
+  const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
+  let title = label?.trim() || "";
+  if (!title || title.length > 32) {
+    try {
+      title = new URL(normalized).hostname.replace(/^www\./, "");
+    } catch {
+      title = normalized;
+    }
+  }
+  const tabId = layout.open(
+    { type: "webviewer", url: normalized, title },
+    how === "split" ? "split-right" : "tab",
+  );
+  return tabId;
+}
+
 export function openFile(path: string, how: OpenHow = "current", opts: { focus?: boolean; line?: number; state?: Record<string, unknown> } = {}): string | null {
   const file = vault.getFileByPath(path);
   if (!file) return null;

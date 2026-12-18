@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { FileText, ListTree, Plus, Search, Sparkles, X } from "lucide-react";
-import type { OutlineNode } from "@vibe/outliner/core";
+import { ChevronRight, Plus, Search, X } from "lucide-react";
+import { getPath, type OutlineNode } from "@vibe/outliner/core";
+import { setSectionZoom } from "@just-demo/editor";
 import {
   OutlineBreadcrumb,
   OutlineEditorProvider,
@@ -8,7 +9,7 @@ import {
   createOutlineEditorStore,
 } from "@vibe/outliner/editor";
 import { cx, notice } from "@just-demo/ui";
-import { activeEditor, layout, openFile, settings, ui, useStore, vault } from "../app/store";
+import { activeEditor, createStore, layout, ui, useStore, vault } from "../app/store";
 import { createMockupHost } from "../outline/outline-host";
 import {
   getSavedScaffoldMirrorSeed,
@@ -17,10 +18,67 @@ import {
   saveScaffoldMirrorIds,
 } from "../outline/mirror-registry";
 import { jenniUi } from "./store";
-import { triggerGhostAtCursor } from "./useInlineGhost";
 import { markdownToScaffold, scaffoldToMarkdown } from "./scaffold-sync";
 import { InteractiveGraphWidget } from "./InteractiveGraph";
+import { DocLibraryTab } from "./DocLibraryTab";
 import "../outline/outliner.css";
+
+export interface SectionZoomCrumb {
+  id: string | null;
+  label: string;
+}
+
+export interface ActiveSectionZoom {
+  path: string;
+  crumbs: SectionZoomCrumb[];
+  zoomTo: (nodeId: string | null) => void;
+}
+
+export const sectionZoomStore = createStore<{ active: ActiveSectionZoom | null }>({
+  active: null,
+});
+
+/** Obsidian Zoom Plugin-style breadcrumb bar shown at the top of the Markdown editor when zoomed into a section. */
+export function EditorZoomBreadcrumb({ path }: { path: string }) {
+  const { active } = useStore(sectionZoomStore);
+  if (!active || active.path !== path || active.crumbs.length <= 1) return null;
+
+  return (
+    <div className="ob-zoom-breadcrumb" role="navigation" aria-label="섹션 줌 경로">
+      <div className="ob-zoom-breadcrumb-inner">
+        <div className="ob-zoom-crumbs">
+          {active.crumbs.map((c, idx) => {
+            const isLast = idx === active.crumbs.length - 1;
+            return (
+              <span key={`${c.id ?? "root"}-${idx}`} className="ob-zoom-crumb-wrap">
+                {idx > 0 && <ChevronRight size={13} className="ob-zoom-sep" />}
+                {isLast ? (
+                  <span className="ob-zoom-crumb is-current">{c.label}</span>
+                ) : (
+                  <button
+                    type="button"
+                    className="ob-zoom-crumb is-link"
+                    onClick={() => active.zoomTo(c.id)}
+                  >
+                    {c.label}
+                  </button>
+                )}
+              </span>
+            );
+          })}
+        </div>
+        <button
+          type="button"
+          className="ob-zoom-exit-btn"
+          title="전체 문서로 돌아가기"
+          onClick={() => active.zoomTo(null)}
+        >
+          전체 문서 보기
+        </button>
+      </div>
+    </div>
+  );
+}
 
 function serializeStructure(nodes: OutlineNode[]): string {
   return JSON.stringify(
@@ -74,9 +132,16 @@ function useScaffoldPortalRoot(): () => HTMLElement {
  *   • Double-click a bullet → enter inline edit mode
  *   • Drag / Tab / Shift+Tab → real-time two-way sync with Markdown sections & heading levels
  */
-export function ScaffoldSidebar({ path }: { path: string }) {
+export function ScaffoldSidebar({
+  path,
+  open = true,
+  onClose,
+}: {
+  path: string;
+  open?: boolean;
+  onClose?: () => void;
+}) {
   useVaultVersion();
-  const j = useStore(jenniUi);
   const { cursorLine } = useStore(ui);
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
@@ -209,6 +274,82 @@ export function ScaffoldSidebar({ path }: { path: string }) {
     return flatNodeIds[idx] ?? null;
   }, [headings, flatNodeIds, cursorLine]);
 
+  // Sync Scaffold zoom (activeRootId) with CodeMirror 6 section hoisting + Obsidian Zoom breadcrumb bar.
+  const activeRootId = useSyncExternalStore(
+    useCallback((fn: () => void) => editor.subscribe(fn), [editor]),
+    () => editor.getState().activeRootId,
+  );
+
+  useEffect(() => {
+    const view = activeEditor.api?.getEditorView();
+    if (!activeRootId) {
+      if (view) view.dispatch({ effects: setSectionZoom.of(null) });
+      if (sectionZoomStore.get().active?.path === path) {
+        sectionZoomStore.set({ active: null });
+      }
+      return;
+    }
+
+    const idx = flatNodeIds.indexOf(activeRootId);
+    const startHeading = idx >= 0 ? headings[idx] : null;
+    if (!startHeading) {
+      if (view) view.dispatch({ effects: setSectionZoom.of(null) });
+      return;
+    }
+
+    // Section spans from startHeading.line through the line before the next heading of same or higher level.
+    let endLine: number | null = null;
+    for (let i = idx + 1; i < headings.length; i++) {
+      if (headings[i].level <= startHeading.level) {
+        endLine = headings[i].line - 1;
+        break;
+      }
+    }
+
+    const applyZoomToEditor = () => {
+      const v = activeEditor.api?.getEditorView();
+      if (!v) return;
+      const doc = v.state.doc;
+      const fromLine = Math.max(1, Math.min(startHeading.line, doc.lines));
+      const toLine = Math.max(fromLine, Math.min(endLine ?? doc.lines, doc.lines));
+      v.dispatch({
+        effects: setSectionZoom.of({ fromLine, toLine }),
+        selection: { anchor: doc.line(fromLine).from },
+        scrollIntoView: true,
+      });
+    };
+
+    applyZoomToEditor();
+    const timer = window.setTimeout(applyZoomToEditor, 80);
+
+    const trail = getPath(nodes, activeRootId);
+    const docLabel = activeFile?.basename ?? path;
+    sectionZoomStore.set({
+      active: {
+        path,
+        crumbs: [
+          { id: null, label: docLabel },
+          ...trail.map((n) => ({ id: n.id, label: n.text || "제목 없음" })),
+        ],
+        zoomTo: (nodeId) => editor.getState().setZoom(nodeId),
+      },
+    });
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeRootId, path, nodes]);
+
+  // Clear zoom when unmounting or switching files
+  useEffect(() => {
+    return () => {
+      const v = activeEditor.api?.getEditorView();
+      if (v) v.dispatch({ effects: setSectionZoom.of(null) });
+      if (sectionZoomStore.get().active?.path === path) {
+        sectionZoomStore.set({ active: null });
+      }
+    };
+  }, [path]);
+
   // Reflect active heading highlight cleanly on the rendered outliner row without mutating outliner internals.
   useEffect(() => {
     const root = treeHostRef.current;
@@ -220,7 +361,7 @@ export function ScaffoldSidebar({ path }: { path: string }) {
       const target = root.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(activeNodeId)}"]`);
       target?.classList.add("is-nav-active");
     }
-  }, [activeNodeId, nodes, tab, j.promptDrawerOpen]);
+  }, [activeNodeId, nodes, tab, open]);
 
   const scrollToNodeHeading = (nodeId: string) => {
     const idx = flatNodeIds.indexOf(nodeId);
@@ -230,21 +371,20 @@ export function ScaffoldSidebar({ path }: { path: string }) {
   };
 
   const handleTreeMouseDownCapture = (e: React.MouseEvent<HTMLDivElement>) => {
-    // Only intercept primary-button single click; let double-click (detail >= 2) enter edit mode.
+    // Only intercept primary-button single press; let double-click (detail >= 2) enter edit mode.
     if (e.button !== 0 || e.detail >= 2) return;
     const target = e.target as HTMLElement | null;
     if (!target) return;
-    // Allow controls (bullet dot for drag/zoom, collapse chevron, ⋯ menu, + button) and links to work normally.
+    // Allow controls (bullet dot for drag/zoom, collapse chevron, ⋯ menu, + button, selection bar) and links to work normally.
     if (target.closest("[data-row-control], button, a, input, textarea")) return;
     const rowEl = target.closest<HTMLElement>("[data-node-id]");
     const nodeId = rowEl?.dataset.nodeId;
     if (!nodeId) return;
     // If this node is already in edit mode, let normal caret placement / text selection happen.
     if (editor.getState().focusedNodeId === nodeId) return;
-    // Single-click = navigate/scroll to that heading (On this page behavior) without entering edit mode.
-    e.stopPropagation();
+    // Prevent focusing contentEditable & native text selection on single-click/drag,
+    // while letting the event reach OutlineTree's useRowSelection for drag multi-select & Shift/Ctrl+click!
     e.preventDefault();
-    scrollToNodeHeading(nodeId);
   };
 
   const handleTreeClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -256,8 +396,11 @@ export function ScaffoldSidebar({ path }: { path: string }) {
     const nodeId = rowEl?.dataset.nodeId;
     if (!nodeId) return;
     if (editor.getState().focusedNodeId === nodeId) return;
+    // If user just drag-selected or Shift/Ctrl-selected multiple bullets, keep selection instead of navigating.
+    if (e.shiftKey || e.ctrlKey || e.metaKey || editor.getState().selectedNodeIds.length > 0) return;
     e.stopPropagation();
     e.preventDefault();
+    scrollToNodeHeading(nodeId);
   };
 
   const handleTreeDoubleClickCapture = (e: React.MouseEvent<HTMLDivElement>) => {
@@ -290,7 +433,7 @@ export function ScaffoldSidebar({ path }: { path: string }) {
     syncScaffoldToVault(next);
   };
 
-  if (!j.promptDrawerOpen) return null;
+  if (!open) return null;
 
   return (
     <aside className="gb-scaffold-sidebar" aria-label="스캐폴드 및 그래프 사이드바">
@@ -317,7 +460,7 @@ export function ScaffoldSidebar({ path }: { path: string }) {
           className="jenni-panel-icon-btn"
           aria-label="사이드바 닫기"
           title="닫기"
-          onClick={() => jenniUi.set({ promptDrawerOpen: false })}
+          onClick={() => (onClose ? onClose() : jenniUi.set({ promptDrawerOpen: false }))}
         >
           <X size={14} />
         </button>
@@ -387,65 +530,7 @@ export function ScaffoldSidebar({ path }: { path: string }) {
           </div>
         </div>
       ) : (
-        <div className="gb-library-list">
-          {libraryFiles.map((f) => (
-            <button
-              key={f.path}
-              type="button"
-              className="gb-library-item"
-              data-hover-link={f.path}
-              data-hover-source={path}
-              data-hover-mod="false"
-              onClick={() => openFile(f.path, "tab")}
-              onContextMenu={(e) => {
-                e.preventDefault();
-                settings.set({ rightOpen: true });
-                jenniUi.set({
-                  rightPanelMode: "chat",
-                  contextChips: [
-                    ...jenniUi.get().contextChips.filter((c) => c.path !== f.path),
-                    {
-                      id: `chip-${Date.now()}`,
-                      label: f.extension === "md" ? f.basename : f.name,
-                      kind: f.extension === "pdf" ? "pdf" : "vault-file",
-                      path: f.path,
-                    },
-                  ],
-                });
-                notice(`"${f.name}"을(를) AI 채팅 컨텍스트에 추가했습니다`);
-              }}
-            >
-              {f.extension === "outline" ? (
-                <ListTree size={13} className="gb-library-icon" />
-              ) : (
-                <FileText size={13} className="gb-library-icon" />
-              )}
-              <span className="gb-library-name">{f.extension === "md" ? f.basename : f.name}</span>
-              {f.extension !== "md" && <span className="gb-library-ext">{f.extension.toUpperCase()}</span>}
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Subtle footer quick AI continue */}
-      {tab === "outline" && (
-        <div className="gb-scaffold-footer">
-          <button
-            type="button"
-            className="gb-scaffold-action-btn"
-            onClick={() => {
-              const view = activeEditor.api?.getEditorView();
-              if (view) {
-                triggerGhostAtCursor();
-              } else {
-                notice("에디터에 커서를 두고 눌러 주세요");
-              }
-            }}
-          >
-            <Sparkles size={13} />
-            <span>현재 위치 AI 이어쓰기</span>
-          </button>
-        </div>
+        <DocLibraryTab path={path} query={query} cursorLine={cursorLine} />
       )}
     </aside>
   );

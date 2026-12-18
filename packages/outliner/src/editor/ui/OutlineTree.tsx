@@ -170,32 +170,43 @@ export const OutlineTree: React.FC = () => {
       onDragOver={handleContainerDragOver}
       onDrop={handleContainerDrop}
     >
-      {flattenedNodes.length === 0 && (
-        <p className="py-8 text-center text-(--text-faint) text-sm">아웃라인 항목이 비어있습니다.</p>
+      {flattenedNodes.length === 0 ? (
+        <button
+          type="button"
+          data-row-control
+          onClick={() => addBulletAtEnd()}
+          className="self-start flex items-center gap-1.5 mx-2 px-2 py-1.5 rounded text-xs text-(--text-faint) hover:text-(--text-normal) hover:bg-(--background-modifier-hover) transition-colors cursor-pointer"
+          title="하위 항목 추가"
+        >
+          <Plus className="w-3.5 h-3.5" />
+          <span>하위 항목 추가</span>
+        </button>
+      ) : (
+        <>
+          {flattenedNodes.map((item) => (
+            <OutlineRow
+              key={item.id}
+              item={item}
+              navigableNodes={navigableNodes}
+              isSelected={selectedSet.has(item.id)}
+              isDragging={item.path.some((id) => draggingSet.has(id))}
+              dropPosition={dropTarget?.targetId === item.id ? dropTarget.position : null}
+              handlers={handlers}
+            />
+          ))}
+
+          {/* 목록 맨 아래: 새 불릿 추가 */}
+          <button
+            type="button"
+            data-row-control
+            onClick={() => addBulletAtEnd()}
+            className="self-start mt-1 ml-9 w-6 h-6 flex items-center justify-center rounded-full text-(--text-faint) hover:text-(--text-normal) hover:bg-(--background-modifier-hover) transition-colors cursor-pointer"
+            title="새 불릿 추가"
+          >
+            <Plus className="w-4 h-4" />
+          </button>
+        </>
       )}
-
-      {flattenedNodes.map((item) => (
-        <OutlineRow
-          key={item.id}
-          item={item}
-          navigableNodes={navigableNodes}
-          isSelected={selectedSet.has(item.id)}
-          isDragging={item.path.some((id) => draggingSet.has(id))}
-          dropPosition={dropTarget?.targetId === item.id ? dropTarget.position : null}
-          handlers={handlers}
-        />
-      ))}
-
-      {/* 목록 맨 아래: 새 불릿 추가 */}
-      <button
-        type="button"
-        data-row-control
-        onClick={() => addBulletAtEnd()}
-        className="self-start mt-1 ml-9 w-6 h-6 flex items-center justify-center rounded-full text-(--text-faint) hover:text-(--text-normal) hover:bg-(--background-modifier-hover) transition-colors cursor-pointer"
-        title="새 불릿 추가"
-      >
-        <Plus className="w-4 h-4" />
-      </button>
 
       {menu && menuItem && (
         <OutlineContextMenu

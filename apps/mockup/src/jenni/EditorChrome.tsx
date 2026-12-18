@@ -4,7 +4,6 @@ import {
   ChevronDown,
   ChevronRight,
   ListFilter,
-  MessageSquare,
   MessageSquarePlus,
   Plus,
   ShieldCheck,
@@ -13,9 +12,10 @@ import {
   Zap,
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
-import { layout, openFile, settings, ui, useStore, vault } from "../app/store";
+import { activeEditor, layout, openFile, settings, ui, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
-import { jenniUi, openAiEdit, openCitationPopover, sendDummyChatMessage } from "./store";
+import { addChatContextChip, jenniUi, openAiEdit, openCitationPopover } from "./store";
+import { openNewCommentPopover } from "./comments-store";
 import { triggerGhostAtCursor } from "./useInlineGhost";
 
 /**
@@ -210,9 +210,83 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       }, 15);
     };
 
+    const attachActiveSelectionToChat = (fallbackText?: string) => {
+      const path = layout.getActiveTab()?.view.path ?? "";
+      const file = path ? vault.getFileByPath(path) : null;
+      const view = activeEditor.api?.getEditorView();
+      let lineRange: string | undefined;
+      let snippet = fallbackText ?? "";
+      if (view) {
+        const sel = view.state.selection.main;
+        const fromLine = view.state.doc.lineAt(sel.from).number;
+        const toLine = view.state.doc.lineAt(sel.to).number;
+        lineRange = fromLine === toLine ? `#L${fromLine}` : `#L${fromLine}-${toLine}`;
+        if (!snippet && !sel.empty) snippet = view.state.sliceDoc(sel.from, sel.to).trim();
+      }
+      addChatContextChip({
+        kind: "selection",
+        label: file ? file.name : "현재 문서",
+        path: path || undefined,
+        lineRange,
+        detail: `${path ? `${path}${lineRange ? ` ${lineRange}` : ""}\n` : ""}${snippet}`,
+      });
+      jenniUi.set({ selectionBar: null });
+    };
+
+    const openSelectionComment = (fallbackText?: string, anchor?: { top: number; left: number }) => {
+      const path = layout.getActiveTab()?.view.path ?? "";
+      const view = activeEditor.api?.getEditorView();
+      let from: number | undefined;
+      let to: number | undefined;
+      let lineFrom: number | undefined;
+      let lineTo: number | undefined;
+      let quote = fallbackText ?? "";
+      let rect = anchor
+        ? { top: anchor.top + 36, left: anchor.left, right: anchor.left + 120, bottom: anchor.top + 60 }
+        : { top: 160, left: 480, right: 560, bottom: 184 };
+
+      if (view) {
+        const sel = view.state.selection.main;
+        if (!sel.empty) {
+          from = sel.from;
+          to = sel.to;
+          lineFrom = view.state.doc.lineAt(sel.from).number;
+          lineTo = view.state.doc.lineAt(sel.to).number;
+          if (!quote) quote = view.state.sliceDoc(sel.from, sel.to).trim();
+          const c = view.coordsAtPos(sel.to);
+          if (c) rect = { top: c.top, left: c.left, right: c.right, bottom: c.bottom };
+        }
+      }
+      jenniUi.set({ selectionBar: null });
+      openNewCommentPopover({
+        pagePath: path,
+        targetKind: "selection",
+        from,
+        to,
+        lineFrom,
+        lineTo,
+        quote,
+        rect,
+      });
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === "Escape" && jenniUi.get().selectionBar) {
         jenniUi.set({ selectionBar: null });
+      } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l" && !e.shiftKey) {
+        const container = containerRef.current;
+        const active = document.activeElement;
+        if (container && active && container.contains(active)) {
+          e.preventDefault();
+          attachActiveSelectionToChat(jenniUi.get().selectionBar?.text);
+        }
+      } else if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "m") {
+        const container = containerRef.current;
+        const active = document.activeElement;
+        if (container && active && container.contains(active)) {
+          e.preventDefault();
+          openSelectionComment(jenniUi.get().selectionBar?.text);
+        }
       }
     };
 
@@ -244,18 +318,6 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       </button>
       <button
         type="button"
-        className="jenni-sel-btn"
-        onClick={() => {
-          settings.set({ rightOpen: true });
-          jenniUi.set({ rightPanelMode: "chat", selectionBar: null });
-          sendDummyChatMessage(`선택한 문장 검토해줘: "${bar.text.slice(0, 80)}"`);
-        }}
-      >
-        <MessageSquare size={13} />
-        <span>AI 채팅</span>
-      </button>
-      <button
-        type="button"
         className="jenni-sel-btn is-accent"
         onClick={() => openAiEdit(bar.text, { top: bar.top + 48, left: bar.left })}
       >
@@ -265,9 +327,37 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       <button
         type="button"
         className="jenni-sel-btn"
+        title="선택 영역에 코멘트 남기기 (Ctrl+Shift+M)"
         onClick={() => {
+          const path = layout.getActiveTab()?.view.path ?? "";
+          const view = activeEditor.api?.getEditorView();
+          let from: number | undefined;
+          let to: number | undefined;
+          let lineFrom: number | undefined;
+          let lineTo: number | undefined;
+          let rect = { top: bar.top + 44, left: bar.left, right: bar.left + 120, bottom: bar.top + 68 };
+          if (view) {
+            const sel = view.state.selection.main;
+            if (!sel.empty) {
+              from = sel.from;
+              to = sel.to;
+              lineFrom = view.state.doc.lineAt(sel.from).number;
+              lineTo = view.state.doc.lineAt(sel.to).number;
+              const c = view.coordsAtPos(sel.to);
+              if (c) rect = { top: c.top, left: c.left, right: c.right, bottom: c.bottom };
+            }
+          }
           jenniUi.set({ selectionBar: null });
-          notice("댓글 기능은 추후 연결됩니다 (더미)");
+          openNewCommentPopover({
+            pagePath: path,
+            targetKind: "selection",
+            from,
+            to,
+            lineFrom,
+            lineTo,
+            quote: bar.text,
+            rect,
+          });
         }}
       >
         <MessageSquarePlus size={13} />
@@ -284,6 +374,18 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         <ShieldCheck size={13} />
         <span>검토</span>
       </button>
+      <button
+        type="button"
+        className="jenni-sel-btn"
+        title="선택한 문장 뒤로 Jenni AI 회색 미리보기 이어쓰기 (Alt+\)"
+        onClick={() => {
+          jenniUi.set({ selectionBar: null });
+          triggerGhostAtCursor();
+        }}
+      >
+        <Zap size={13} />
+        <span>AI 이어쓰기</span>
+      </button>
       <span className="jenni-sel-count">{bar.words}단어</span>
     </div>
   );
@@ -294,7 +396,6 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
  * matching Image 2 & Image 4 without pinning over editor content).
  */
 export function EditorReferencesSection() {
-  const j = useStore(jenniUi);
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
 
@@ -302,109 +403,58 @@ export function EditorReferencesSection() {
   const activeFile = activePath ? vault.getFileByPath(activePath) : null;
   const backlinks = activeFile ? vault.getBacklinks(activeFile) : [];
 
+  if (backlinks.length === 0) return null;
+
+  return (
+    <section className="ob-links-to-page" aria-label="Links to this page">
+      <div className="ob-rail-heading">LINKS TO THIS PAGE</div>
+      <div className="ob-links-list">
+        {backlinks.map(({ source }) => (
+          <button
+            key={source.path}
+            type="button"
+            className="ob-backlink-item"
+            data-hover-link={source.path}
+            data-hover-source={activePath}
+            data-hover-mod="false"
+            onClick={(e) => openFile(source.path, e.ctrlKey || e.metaKey ? "tab" : "current")}
+          >
+            {source.basename}
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+/** Clean Obsidian Docs-style References footer for `.outline` documents (matching LINKS TO THIS PAGE). */
+export function OutlineReferencesSection() {
+  const j = useStore(jenniUi);
   const savedCitations = j.savedCitationIds
     .map((id) => DUMMY_CITATIONS[id])
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
 
+  if (savedCitations.length === 0) return null;
+
   return (
-    <>
-      {backlinks.length > 0 && (
-        <section className="ob-links-to-page" aria-label="Links to this page">
-          <div className="ob-rail-heading">LINKS TO THIS PAGE</div>
-          <div className="ob-links-list">
-            {backlinks.map(({ source }) => (
-              <button
-                key={source.path}
-                type="button"
-                className="ob-backlink-item"
-                data-hover-link={source.path}
-                data-hover-source={activePath}
-                data-hover-mod="false"
-                onClick={(e) => openFile(source.path, e.ctrlKey || e.metaKey ? "tab" : "current")}
-              >
-                {source.basename}
-              </button>
-            ))}
-          </div>
-        </section>
-      )}
-
-      <section className="jenni-references-doc" aria-label="References">
-      <div className="jenni-references-head">
-        <h3 className="jenni-references-title">References</h3>
-        <div className="jenni-references-controls">
-          <label className="jenni-ref-select-wrap">
-            <select
-              className="jenni-ref-select"
-              value={j.citationStyle}
-              onChange={(e) => jenniUi.set({ citationStyle: e.target.value })}
-              aria-label="인용 스타일 선택"
-            >
-              <option value="APA (7th ed.) (ko-KR)">APA (7t... (ko-KR)</option>
-              <option value="MLA (9th ed.)">MLA (9th ed.)</option>
-              <option value="Chicago (17th ed.)">Chicago (17th ed.)</option>
-              <option value="IEEE">IEEE</option>
-            </select>
-            <ChevronDown size={13} className="jenni-ref-select-icon" />
-          </label>
-
+    <section className="ob-links-to-page" aria-label="References">
+      <div className="ob-rail-heading">REFERENCES</div>
+      <div className="ob-links-list">
+        {savedCitations.map((c) => (
           <button
+            key={c.id}
             type="button"
-            className={cx("jenni-ref-count-btn", j.referencesExpanded && "is-active")}
-            onClick={() => jenniUi.set({ referencesExpanded: !j.referencesExpanded })}
+            className="ob-backlink-item"
+            onClick={(e) => {
+              const r = e.currentTarget.getBoundingClientRect();
+              openCitationPopover(c, { top: Math.max(56, r.top - 220), left: r.left });
+            }}
           >
-            출처 {savedCitations.length}
+            {c.authors} ({c.year}) — {c.title}
           </button>
-        </div>
+        ))}
       </div>
-
-      {j.referencesExpanded ? (
-        <div className="jenni-ref-list-card">
-          {savedCitations.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              className="jenni-ref-list-item"
-              onClick={(e) => {
-                const r = e.currentTarget.getBoundingClientRect();
-                openCitationPopover(c, { top: r.top - 180, left: r.left });
-              }}
-            >
-              <span className="jenni-ref-item-authors">
-                {c.authors} ({c.year}).
-              </span>{" "}
-              <span>{c.title}.</span> <em>{c.venue}.</em>
-            </button>
-          ))}
-          <button
-            type="button"
-            className="jenni-ref-add-btn"
-            onClick={() => jenniUi.set({ citationSearchOpen: true })}
-          >
-            + 인용 검색 및 추가
-          </button>
-        </div>
-      ) : (
-        <div
-          className="jenni-ref-banner"
-          role="button"
-          tabIndex={0}
-          onClick={() => jenniUi.set({ referencesExpanded: true })}
-          onKeyDown={(e) => e.key === "Enter" && jenniUi.set({ referencesExpanded: true })}
-        >
-          <Zap size={14} className="jenni-ref-banner-icon" />
-          <div className="jenni-ref-banner-copy">
-            <div className="jenni-ref-banner-title">
-              참고문헌 자동 관리 (클릭하여 출처 {savedCitations.length}건 보기)
-            </div>
-            <div className="jenni-ref-banner-sub">
-              본문 인용과 볼트 자료를 APA 형식으로 자동 정리하고 복사·내보내기합니다.
-            </div>
-          </div>
-        </div>
-      )}
     </section>
-    </>
   );
 }
 
