@@ -21,9 +21,33 @@ interface GraphEdge {
 }
 
 function useVaultVersion() {
+  const versionRef = useRef(0);
   return useSyncExternalStore(
-    useCallback((fn: () => void) => vault.subscribe(fn), []),
-    () => vault.version,
+    useCallback((fn: () => void) => {
+      let timer: number | null = null;
+      const off = vault.subscribe((e) => {
+        if (e.type !== "modify") {
+          if (timer !== null) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+          versionRef.current += 1;
+          fn();
+          return;
+        }
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = null;
+          versionRef.current += 1;
+          fn();
+        }, 1200);
+      });
+      return () => {
+        off();
+        if (timer !== null) window.clearTimeout(timer);
+      };
+    }, []),
+    () => versionRef.current,
   );
 }
 
@@ -173,6 +197,28 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
     let width = container.clientWidth || 200;
     let height = container.clientHeight || 190;
 
+    // Cache theme colors and refresh only when theme class changes (never 60fps getComputedStyle!)
+    const readThemeColors = () => {
+      const cs = getComputedStyle(document.body);
+      const isDark = document.body.classList.contains("theme-dark");
+      return {
+        isDark,
+        accent: cs.getPropertyValue("--interactive-accent").trim() || "#7c3aed",
+        textNormal: cs.getPropertyValue("--text-normal").trim() || (isDark ? "#dcddde" : "#222222"),
+        textMuted: cs.getPropertyValue("--text-muted").trim() || (isDark ? "#999999" : "#666666"),
+        edgeBase: isDark ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.13)",
+        edgeDim: isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.045)",
+        nodeBase: isDark ? "#a3a3a3" : "#4b5563",
+        nodeDim: isDark ? "rgba(163,163,163,0.22)" : "rgba(75,85,99,0.2)",
+      };
+    };
+    let themeColors = readThemeColors();
+
+    const scheduleDraw = () => {
+      if (raf) return;
+      raf = requestAnimationFrame(tick);
+    };
+
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = container.clientWidth || 200;
@@ -180,10 +226,16 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
       canvas.width = Math.max(1, Math.floor(width * dpr));
       canvas.height = Math.max(1, Math.floor(height * dpr));
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+      scheduleDraw();
     };
     resize();
     const ro = new ResizeObserver(resize);
     ro.observe(container);
+    const themeMo = new MutationObserver(() => {
+      themeColors = readThemeColors();
+      scheduleDraw();
+    });
+    themeMo.observe(document.body, { attributes: true, attributeFilter: ["class"] });
 
     const screenToWorld = (sx: number, sy: number) => {
       const s = simRef.current;
@@ -211,7 +263,9 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
       return best;
     };
 
-    const tick = () => {
+    function tick() {
+      raf = 0;
+      if (!ctx) return;
       const s = simRef.current;
       const nodes = s.nodes;
       const edges = s.edges;
@@ -280,16 +334,7 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
         if (!s.dragNodeId) s.alpha *= 0.985;
       }
 
-      // Read Obsidian theme tokens dynamically
-      const cs = getComputedStyle(document.body);
-      const isDark = document.body.classList.contains("theme-dark");
-      const accent = cs.getPropertyValue("--interactive-accent").trim() || "#7c3aed";
-      const textNormal = cs.getPropertyValue("--text-normal").trim() || (isDark ? "#dcddde" : "#222222");
-      const textMuted = cs.getPropertyValue("--text-muted").trim() || (isDark ? "#999999" : "#666666");
-      const edgeBase = isDark ? "rgba(255,255,255,0.16)" : "rgba(0,0,0,0.13)";
-      const edgeDim = isDark ? "rgba(255,255,255,0.05)" : "rgba(0,0,0,0.045)";
-      const nodeBase = isDark ? "#a3a3a3" : "#4b5563";
-      const nodeDim = isDark ? "rgba(163,163,163,0.22)" : "rgba(75,85,99,0.2)";
+      const { isDark, accent, textNormal, textMuted, edgeBase, edgeDim, nodeBase, nodeDim } = themeColors;
 
       ctx.clearRect(0, 0, width, height);
       ctx.save();
@@ -365,10 +410,13 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
       }
 
       ctx.restore();
-      raf = requestAnimationFrame(tick);
-    };
+      // Only keep animating while physics is active or user is dragging; idle uses 0% CPU.
+      if (s.alpha > 0.008 || s.dragNodeId || s.isPanning) {
+        raf = requestAnimationFrame(tick);
+      }
+    }
 
-    raf = requestAnimationFrame(tick);
+    scheduleDraw();
 
     const getPos = (e: MouseEvent | PointerEvent | WheelEvent) => {
       const rect = canvas.getBoundingClientRect();
@@ -389,6 +437,7 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
         s.isPanning = true;
       }
       canvas.setPointerCapture(e.pointerId);
+      scheduleDraw();
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -407,13 +456,19 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
           s.alpha = Math.max(s.alpha, 0.35);
         }
         canvas.style.cursor = "grabbing";
+        scheduleDraw();
       } else if (s.isPanning) {
         s.panX += dx;
         s.panY += dy;
         canvas.style.cursor = "grabbing";
+        scheduleDraw();
       } else {
         const hit = hitTest(p.x, p.y);
-        s.hoveredId = hit?.id ?? null;
+        const nextHov = hit?.id ?? null;
+        if (nextHov !== s.hoveredId) {
+          s.hoveredId = nextHov;
+          scheduleDraw();
+        }
         canvas.style.cursor = hit ? "pointer" : "grab";
       }
       s.lastX = p.x;
@@ -430,12 +485,14 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
         openFile(clickedId, e.ctrlKey || e.metaKey ? "tab" : "current");
         onNavigate?.();
       }
+      scheduleDraw();
     };
 
     const onPointerLeave = () => {
       const s = simRef.current;
-      if (!s.dragNodeId && !s.isPanning) {
+      if (!s.dragNodeId && !s.isPanning && s.hoveredId !== null) {
         s.hoveredId = null;
+        scheduleDraw();
       }
     };
 
@@ -450,6 +507,7 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
       s.zoom = nextZoom;
       s.panX = p.x - width / 2 - wx * s.zoom;
       s.panY = p.y - height / 2 - wy * s.zoom;
+      scheduleDraw();
     };
 
     canvas.addEventListener("pointerdown", onPointerDown);
@@ -461,13 +519,14 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      themeMo.disconnect();
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
       canvas.removeEventListener("pointerup", onPointerUp);
       canvas.removeEventListener("pointerleave", onPointerLeave);
       canvas.removeEventListener("wheel", onWheel);
     };
-  }, [mode, expanded, onNavigate]);
+  }, [data, mode, expanded, onNavigate]);
 
   return (
     <div ref={containerRef} className="ob-graph-canvas-wrap">

@@ -81,7 +81,7 @@ class GhostSuggestionWidget extends WidgetType {
     caret.className = "cm-ghost-caret";
     const badge = document.createElement("span");
     badge.className = "cm-ghost-badge";
-    badge.textContent = this.data.authorLabel ?? "Jenni AI";
+    badge.textContent = this.data.authorLabel ?? "AI 제안";
     caret.appendChild(badge);
     wrap.appendChild(caret);
 

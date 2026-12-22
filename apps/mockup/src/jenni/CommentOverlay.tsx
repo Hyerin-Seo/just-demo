@@ -5,21 +5,44 @@ import {
   Check,
   CheckCircle2,
   ChevronLeft,
+  CornerDownLeft,
+  FileText,
+  Film,
+  FolderPlus,
+  Globe,
+  Image as ImageIcon,
+  LayoutGrid,
+  List,
   ListFilter,
   Loader2,
   Maximize2,
   MessageSquare,
   PanelRight,
+  Paperclip,
+  Play,
+  Quote,
   Search,
+  Smile,
+  Sparkles,
   Square,
   Trash2,
   X,
 } from "lucide-react";
+import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { setCommentHighlights, type CommentHighlightRange } from "@just-demo/editor";
-import { cx } from "@just-demo/ui";
+import { setCommentHighlights, setGhostSuggestion, setInlineDiff, type CommentHighlightRange } from "@just-demo/editor";
+import { cx, notice } from "@just-demo/ui";
 import { activeEditor, layout, openFile, settings, useStore, vault } from "../app/store";
-import { jenniUi } from "./store";
+import { DUMMY_CITATIONS } from "./dummy-data";
+import { jenniUi, openSourceReader } from "./store";
+import type { CitationItem } from "./types";
+import {
+  addDocLibraryItem,
+  docLibraryStore,
+  getDocLibraryItems,
+  removeDocLibraryItem,
+  type DocLibraryKind,
+} from "./doc-library-store";
 import {
   addCommentReply,
   cancelManagerWork,
@@ -27,19 +50,108 @@ import {
   closeFocusedThread,
   commentsStore,
   createCommentThread,
+  createSlotMemoThread,
   deleteCommentThread,
   formatRelativeTime,
+  markReplyAdopted,
   openFocusedThread,
   openNewCommentPopover,
   openThreadPopover,
   selectCommentThread,
   toggleResolveThread,
+  toggleThreadContextSource,
   type AnchorRect,
   type CommentAuthorRole,
   type CommentEvidenceItem,
   type CommentThread,
   type ManagerWorkState,
 } from "./comments-store";
+
+type ContextMediaKind = "pdf" | "image" | "video" | "web";
+
+interface MemoContextOption {
+  id: string;
+  label: string;
+  kind: ContextMediaKind;
+  meta: string;
+  subLabel: string;
+  thumbTheme: string;
+}
+
+const MEMO_CONTEXT_OPTIONS: MemoContextOption[] = [
+  {
+    id: "ctx-pdf-1",
+    label: "배재한 (2015) · 서양 미술 양식의 변천",
+    kind: "pdf",
+    meta: "PDF · 14쪽",
+    subLabel: "한국미술사학보",
+    thumbTheme: "is-pdf-warm",
+  },
+  {
+    id: "ctx-pdf-2",
+    label: "Gorin 외 (2025) · 시각적 기록과 해석",
+    kind: "pdf",
+    meta: "PDF · 22쪽",
+    subLabel: "Journal of Art History",
+    thumbTheme: "is-pdf-cool",
+  },
+  {
+    id: "ctx-img-1",
+    label: "르네상스~인상주의 도판 비교.png",
+    kind: "image",
+    meta: "이미지 · PNG",
+    subLabel: "1920×1080 도판",
+    thumbTheme: "is-img-gallery",
+  },
+  {
+    id: "ctx-vid-1",
+    label: "EBS 서양미술사 다큐 — 시대의 눈",
+    kind: "video",
+    meta: "동영상 · 12:40",
+    subLabel: "04:15~06:30 핵심",
+    thumbTheme: "is-video-dark",
+  },
+  {
+    id: "ctx-web-1",
+    label: "Met Museum — Heilbrunn Timeline",
+    kind: "web",
+    meta: "웹 · metmuseum.org",
+    subLabel: "서양 미술 연표 아카이브",
+    thumbTheme: "is-web-blue",
+  },
+  {
+    id: "ctx-img-2",
+    label: "들라크루아·밀레 구도 스케치.jpg",
+    kind: "image",
+    meta: "이미지 · JPG",
+    subLabel: "작품 비교 캡처",
+    thumbTheme: "is-img-warm",
+  },
+  {
+    id: "ctx-vid-2",
+    label: "박물관 큐레이터 현장 인터뷰.mp4",
+    kind: "video",
+    meta: "동영상 · 04:18",
+    subLabel: "시각 사료 교육 사례",
+    thumbTheme: "is-video-slate",
+  },
+  {
+    id: "ctx-web-2",
+    label: "Haward (2018) · Visual Sources 원문",
+    kind: "web",
+    meta: "웹 · doi.org",
+    subLabel: "학술 아카이브 링크",
+    thumbTheme: "is-web-emerald",
+  },
+];
+
+const CONTEXT_FILTER_TABS: Array<{ id: "all" | ContextMediaKind; label: string }> = [
+  { id: "all", label: "전체" },
+  { id: "pdf", label: "PDF" },
+  { id: "image", label: "이미지" },
+  { id: "video", label: "동영상" },
+  { id: "web", label: "웹" },
+];
 
 const MANAGER_MENTIONS: Array<{ role: CommentAuthorRole; name: string; desc: string }> = [
   { role: "research", name: "리서치 매니저", desc: "학술 · 웹 최신 근거 탐색" },
@@ -112,25 +224,220 @@ function uniqueRolesOf(t: CommentThread): CommentAuthorRole[] {
   return seen.length > 0 ? seen : ["user"];
 }
 
-/** Minimal Figma-AI-style action/evidence pill inside a reply */
-function FigmaActionCards({ items }: { items?: CommentEvidenceItem[] }) {
+/** Open an evidence source: in center tab when right Comments panel is open, or right side reader from inline popover */
+function openEvidencePdfInWorkspace(ev: CommentEvidenceItem, target: "tab" | "side" = "side") {
+  const normCit = ev.citationText?.trim().toLowerCase();
+  const matched = normCit
+    ? Object.values(DUMMY_CITATIONS).find(
+        (c) =>
+          c.inlineLabel.toLowerCase() === normCit ||
+          c.title.toLowerCase() === ev.label.toLowerCase(),
+      )
+    : undefined;
+
+  const year = Number(ev.year) || matched?.year || 2026;
+  const item: CitationItem = matched
+    ? {
+        ...matched,
+        citedQuote: ev.excerpt || matched.citedQuote || matched.abstract,
+      }
+    : {
+        id: `ev-${ev.label.slice(0, 24)}-${year}`,
+        inlineLabel: ev.citationText ?? `(${ev.label.slice(0, 14)}, ${year})`,
+        narrativeLabel: `${ev.author ?? ev.label} (${year})`,
+        title: ev.label,
+        authors: ev.author ?? "작성자 정보 없음",
+        venue: ev.kindLabel ?? (ev.sourceType === "resource" ? "볼트 자료" : "근거 문서"),
+        year,
+        type: ev.sourceType === "resource" ? "볼트 자료" : "논문",
+        openAccess: true,
+        abstract: ev.excerpt || `${ev.label} 원문 근거 자료입니다.`,
+        citedQuote: ev.excerpt || `${ev.label} 원문 근거 자료입니다.`,
+        citedPage: 2,
+      };
+
+  closeCommentPopover();
+  openSourceReader(item, item.citedPage ?? 2, { target });
+}
+
+function insertCitationIntoActiveEditor(citationText: string) {
+  const view = activeEditor.api?.getEditorView();
+  if (!view) {
+    notice("열려 있는 문서가 없어 인용을 삽입할 수 없습니다");
+    return;
+  }
+  const pos = view.state.selection.main.to;
+  const insert = ` ${citationText}`;
+  view.dispatch({
+    changes: { from: pos, to: pos, insert },
+    selection: { anchor: pos + insert.length },
+    scrollIntoView: true,
+  });
+  notice(`본문에 ${citationText} 인용을 삽입했습니다`);
+}
+
+/** Jenni AI Library-style Source/Evidence Card inside a manager reply */
+function FigmaActionCards({
+  items,
+  pagePath,
+  adopted = false,
+  openTarget = "side",
+}: {
+  items?: CommentEvidenceItem[];
+  pagePath?: string;
+  adopted?: boolean;
+  openTarget?: "tab" | "side";
+}) {
+  const [expandedIdx, setExpandedIdx] = useState<Record<number, boolean>>({});
+  const libState = useStore(docLibraryStore);
   if (!items || items.length === 0) return null;
+
+  const docPath = pagePath || layout.getActiveTab()?.view.path || "";
+  const storedItems = docPath ? (libState.byDoc[docPath] ?? []) : [];
+
   return (
     <div className="fg-action-cards">
-      {items.map((ev, i) => (
-        <div key={i} className="fg-action-card" title={ev.excerpt}>
-          <span className="fg-action-check">
-            <Check size={11} strokeWidth={3} />
-          </span>
-          <span className="fg-action-text">{ev.label}</span>
-        </div>
-      ))}
+      {items.map((ev, i) => {
+        const isExpanded = Boolean(expandedIdx[i]);
+        const kindLabel = ev.kindLabel ?? (ev.sourceType === "resource" ? "볼트 자료" : "문서 · PDF");
+        const author = ev.author ?? "작성자 정보 없음";
+        const year = ev.year ?? "2025";
+        const citation = ev.citationText ?? `(${ev.label.slice(0, 12)}, ${year})`;
+        const isCandidateMode = !adopted;
+        const matchedStored = storedItems.find(
+          (x) => x.title === ev.label && (isCandidateMode ? Boolean(x.isCandidate) : !x.isCandidate),
+        );
+        const isSaved = Boolean(matchedStored);
+        const targetLabel = isCandidateMode ? "수집함 · 후보" : "라이브러리";
+
+        return (
+          <div key={i} className="fg-jenni-lib-card">
+            <div className="fg-jenni-lib-kind">{kindLabel}</div>
+            <button
+              type="button"
+              className="fg-jenni-lib-title"
+              title="클릭해 가운데 화면에서 원문 열기"
+              onClick={() => openEvidencePdfInWorkspace(ev, openTarget)}
+            >
+              {ev.label}
+            </button>
+            <div className="fg-jenni-lib-author">{author}</div>
+            <div className="fg-jenni-lib-year">{year}</div>
+
+            <div className="fg-jenni-lib-add-row">
+              <button
+                type="button"
+                className={cx("fg-jenni-lib-col-btn", isSaved && "is-saved")}
+                onClick={() => {
+                  if (!docPath) return;
+                  if (matchedStored) {
+                    removeDocLibraryItem(docPath, matchedStored.id);
+                    notice(`${targetLabel}에서 해제했습니다`);
+                  } else {
+                    const kind: DocLibraryKind = ev.vaultPath?.endsWith(".pdf")
+                      ? "pdf"
+                      : ev.vaultPath?.endsWith(".outline")
+                        ? "outline"
+                        : ev.sourceType === "resource"
+                          ? "note"
+                          : "citation";
+                    addDocLibraryItem(docPath, {
+                      kind,
+                      title: ev.label,
+                      insertText: citation,
+                      meta: `${kindLabel} · ${year}`,
+                      excerpt: ev.excerpt,
+                      path: ev.vaultPath,
+                      selectedForAi: true,
+                      isCandidate: isCandidateMode,
+                    });
+                    notice(`"${ev.label}"을(를) ${targetLabel}에 추가했습니다`);
+                  }
+                }}
+              >
+                {isSaved ? <Check size={12} strokeWidth={2.5} /> : <FolderPlus size={12} />}
+                <span>{isSaved ? `${targetLabel}에 추가됨` : `${targetLabel}에 추가`}</span>
+              </button>
+            </div>
+
+            {isExpanded && ev.excerpt && (
+              <div className="fg-jenni-lib-excerpt">{ev.excerpt}</div>
+            )}
+
+            <div className="fg-jenni-lib-actions">
+              <button
+                type="button"
+                className="fg-jenni-lib-act-btn"
+                title={`본문 커서에 ${citation} 삽입`}
+                onClick={() => insertCitationIntoActiveEditor(citation)}
+              >
+                <Quote size={12} />
+                <span>인용</span>
+              </button>
+              <button
+                type="button"
+                className={cx("fg-jenni-lib-act-btn", isExpanded && "is-active")}
+                onClick={() => setExpandedIdx((prev) => ({ ...prev, [i]: !isExpanded }))}
+              >
+                <List size={12} />
+                <span>세부 정보</span>
+              </button>
+              <button
+                type="button"
+                className="fg-jenni-lib-act-btn is-pdf"
+                title="가운데 화면에서 원문 열기"
+                onClick={() => openEvidencePdfInWorkspace(ev, openTarget)}
+              >
+                <FileText size={12} />
+                <span>원문 열기</span>
+              </button>
+            </div>
+          </div>
+        );
+      })}
     </div>
   );
 }
 
 /** Live AI Manager working indicator inside a thread */
-function ManagerWorkingRow({ work, threadId }: { work: ManagerWorkState; threadId: string }) {
+function ManagerWorkingRow({
+  work,
+  threadId,
+  variant = "popover",
+}: {
+  work: ManagerWorkState;
+  threadId: string;
+  variant?: "popover" | "gitbook";
+}) {
+  if (variant === "gitbook") {
+    return (
+      <div className="gb-msg-row is-last is-working">
+        <div className="gb-msg-rail">
+          <span className="fg-avatar-pulse-wrap">
+            <FigmaAvatar role={work.role} />
+          </span>
+        </div>
+        <div className="gb-msg-body-col">
+          <div className="gb-msg-head">
+            <span className="gb-msg-author">{work.author}</span>
+            <span className="fg-working-badge">작업 중</span>
+          </div>
+          <div className="fg-working-card">
+            <Loader2 size={13} className="fg-spin" />
+            <span className="fg-working-step">{work.step}</span>
+            <button
+              type="button"
+              className="fg-working-stop"
+              title="작업 중지"
+              onClick={() => cancelManagerWork(threadId)}
+            >
+              <Square size={10} />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
   return (
     <div className="fg-msg is-working">
       <span className="fg-avatar-pulse-wrap">
@@ -158,26 +465,56 @@ function ManagerWorkingRow({ work, threadId }: { work: ManagerWorkState; threadI
   );
 }
 
-/** Reusable Figma-style Reply / Comment input with `@` Manager Mention autocomplete */
-function MentionReplyInput({
+const QUICK_EMOJIS = ["👍", "✅", "💡", "👀", "🙏", "✨"];
+
+/** Exact GitBook-style Reply Composer: Avatar + bordered box + 4 left tools + Submit [↵] */
+function GitBookReplyComposer({
   value,
   onChange,
   onSubmit,
-  placeholder,
+  thread,
   autoFocus = false,
-  multiline = false,
+  placeholder = "Leave a reply...",
 }: {
   value: string;
   onChange: (next: string) => void;
   onSubmit: () => void;
-  placeholder: string;
+  thread?: CommentThread;
   autoFocus?: boolean;
-  multiline?: boolean;
+  placeholder?: string;
 }) {
   const [mentionIdx, setMentionIdx] = useState(0);
   const [forceMention, setForceMention] = useState(false);
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const [ctxOpen, setCtxOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
 
+  useEffect(() => {
+    if (!ctxOpen && !emojiOpen && !forceMention) return;
+    const onDown = (e: MouseEvent) => {
+      if (!wrapRef.current?.contains(e.target as Node)) {
+        setCtxOpen(false);
+        setEmojiOpen(false);
+        setForceMention(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setCtxOpen(false);
+        setEmojiOpen(false);
+        setForceMention(false);
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [ctxOpen, emojiOpen, forceMention]);
+
+  const selectedSources = thread?.contextSources ?? [];
   const mentionMatch = value.match(/(?:^|\s)@([^\s]*)$/);
   const mentionQuery = mentionMatch ? (mentionMatch[1] ?? "").toLowerCase() : "";
   const mentionOpen = Boolean(mentionMatch) || forceMention;
@@ -199,10 +536,18 @@ function MentionReplyInput({
       : `${value}${value && !value.endsWith(" ") ? " " : ""}@${name} `;
     onChange(next);
     setForceMention(false);
-    window.requestAnimationFrame(() => inputRef.current?.focus());
+    window.requestAnimationFrame(() => textareaRef.current?.focus());
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
+  const handleSubmit = () => {
+    if (!value.trim()) return;
+    setForceMention(false);
+    setCtxOpen(false);
+    setEmojiOpen(false);
+    onSubmit();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
     if (mentionOpen && filteredManagers.length > 0) {
       if (e.key === "ArrowDown") {
         e.preventDefault();
@@ -227,14 +572,38 @@ function MentionReplyInput({
     }
     if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
-      onSubmit();
+      handleSubmit();
     }
   };
 
   return (
-    <div className="fg-mention-input-wrap">
+    <div className="gb-composer-wrap" ref={wrapRef}>
+      {ctxOpen && thread && (
+        <ContextPickerPopover thread={thread} onClose={() => setCtxOpen(false)} />
+      )}
+
+      {emojiOpen && (
+        <div className="gb-emoji-popover" role="listbox" aria-label="이모지 선택">
+          {QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              className="gb-emoji-btn"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                onChange(`${value}${em}`);
+                setEmojiOpen(false);
+                window.requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
       {mentionOpen && filteredManagers.length > 0 && (
-        <div className="fg-mention-menu" role="listbox" aria-label="AI 매니저 멘션">
+        <div className="fg-mention-menu gb-mention-menu" role="listbox" aria-label="AI 매니저 멘션">
           {filteredManagers.map((m, idx) => (
             <button
               key={m.role}
@@ -251,6 +620,283 @@ function MentionReplyInput({
                 <div className="fg-mention-item-desc">{m.desc}</div>
               </div>
             </button>
+          ))}
+        </div>
+      )}
+
+      <div className="gb-composer-row">
+        <FigmaAvatar role="user" />
+        <div className="gb-composer-box">
+          {thread && selectedSources.length > 0 && (
+            <div className="gb-attached-chips" aria-label="첨부된 소스 목록">
+              {selectedSources.map((src) => {
+                const opt = MEMO_CONTEXT_OPTIONS.find((o) => o.label === src);
+                const kind = opt?.kind ?? "pdf";
+                return (
+                  <span key={src} className="gb-attached-chip" title={src}>
+                    {kind === "pdf" ? (
+                      <FileText size={11} />
+                    ) : kind === "image" ? (
+                      <ImageIcon size={11} />
+                    ) : kind === "video" ? (
+                      <Film size={11} />
+                    ) : (
+                      <Globe size={11} />
+                    )}
+                    <span className="gb-attached-chip-label">{src}</span>
+                    <button
+                      type="button"
+                      className="gb-attached-chip-x"
+                      aria-label={`${src} 첨부 해제`}
+                      onClick={() => toggleThreadContextSource(thread.id, src)}
+                    >
+                      <X size={10} />
+                    </button>
+                  </span>
+                );
+              })}
+            </div>
+          )}
+          <textarea
+            ref={textareaRef}
+            rows={2}
+            autoFocus={autoFocus}
+            className="gb-composer-textarea"
+            value={value}
+            placeholder={placeholder}
+            onChange={(e) => {
+              setForceMention(false);
+              onChange(e.target.value);
+            }}
+            onKeyDown={handleKeyDown}
+          />
+          <div className="gb-composer-toolbar">
+            <div className="gb-composer-tools">
+              <button
+                type="button"
+                className={cx("gb-tool-icon", mentionOpen && "is-active")}
+                title="AI 매니저 호출"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setCtxOpen(false);
+                  setEmojiOpen(false);
+                  setForceMention((v) => !v);
+                  textareaRef.current?.focus();
+                }}
+              >
+                <Sparkles size={16} strokeWidth={1.75} />
+              </button>
+              <button
+                type="button"
+                className={cx("gb-tool-icon", mentionOpen && "is-active")}
+                title="멘션 (@)"
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  setCtxOpen(false);
+                  setEmojiOpen(false);
+                  setForceMention((v) => !v);
+                  textareaRef.current?.focus();
+                }}
+              >
+                <AtSign size={16} strokeWidth={1.75} />
+              </button>
+              {thread && (
+                <button
+                  type="button"
+                  className={cx("gb-tool-icon", (ctxOpen || selectedSources.length > 0) && "is-active")}
+                  title="참고 자료 첨부"
+                  onClick={() => {
+                    setForceMention(false);
+                    setEmojiOpen(false);
+                    setCtxOpen((v) => !v);
+                  }}
+                >
+                  <FileText size={16} strokeWidth={1.75} />
+                  {selectedSources.length > 0 && (
+                    <span className="gb-tool-badge">{selectedSources.length}</span>
+                  )}
+                </button>
+              )}
+              <button
+                type="button"
+                className={cx("gb-tool-icon", emojiOpen && "is-active")}
+                title="이모지"
+                onClick={() => {
+                  setForceMention(false);
+                  setCtxOpen(false);
+                  setEmojiOpen((v) => !v);
+                }}
+              >
+                <Smile size={16} strokeWidth={1.75} />
+              </button>
+            </div>
+
+            <button
+              type="button"
+              className={cx("gb-submit-btn", value.trim() && "is-ready")}
+              disabled={!value.trim()}
+              onClick={handleSubmit}
+            >
+              <span>Submit</span>
+              <span className="gb-submit-keycap" aria-hidden="true">
+                <CornerDownLeft size={12} strokeWidth={2.2} />
+              </span>
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Reusable Figma-style Reply / Comment input with `@` Manager Mention autocomplete */
+type MentionOption =
+  | { kind: "ghost"; id: string; name: string; desc: string }
+  | { kind: "manager"; id: string; role: CommentAuthorRole; name: string; desc: string }
+  | { kind: "source"; id: string; name: string; desc: string };
+
+function MentionReplyInput({
+  value,
+  onChange,
+  onSubmit,
+  placeholder,
+  autoFocus = false,
+  multiline = false,
+}: {
+  value: string;
+  onChange: (next: string) => void;
+  onSubmit: () => void;
+  placeholder: string;
+  autoFocus?: boolean;
+  multiline?: boolean;
+}) {
+  const [mentionIdx, setMentionIdx] = useState(0);
+  const [forceMention, setForceMention] = useState(false);
+  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+
+  const mentionMatch = value.match(/(?:^|\s)@([^\s]*)$/);
+  const mentionQuery = mentionMatch ? (mentionMatch[1] ?? "").toLowerCase() : "";
+  const mentionOpen = Boolean(mentionMatch) || forceMention;
+
+  const allOptions = useMemo<MentionOption[]>(() => {
+    const activeDocPath = layout.getActiveTab()?.view.path ?? "";
+    const lib = activeDocPath ? getDocLibraryItems(activeDocPath) : [];
+    const seen = new Set<string>();
+    const sources: MentionOption[] = [];
+    for (const it of lib) {
+      if (seen.has(it.title)) continue;
+      seen.add(it.title);
+      sources.push({ kind: "source", id: `src-${it.id}`, name: it.title, desc: it.meta || "문서 라이브러리" });
+    }
+    for (const cit of Object.values(DUMMY_CITATIONS)) {
+      if (seen.has(cit.narrativeLabel)) continue;
+      seen.add(cit.narrativeLabel);
+      sources.push({ kind: "source", id: `cit-${cit.id}`, name: cit.narrativeLabel, desc: `${cit.venue} · ${cit.year}` });
+    }
+    return [
+      { kind: "ghost", id: "ghost", name: "이어쓰기", desc: "이 줄에 회색 AI 제안 바로 띄우기" },
+      ...MANAGER_MENTIONS.map((m) => ({
+        kind: "manager" as const,
+        id: `mgr-${m.role}`,
+        role: m.role,
+        name: m.name,
+        desc: m.desc,
+      })),
+      ...sources.slice(0, 8),
+    ];
+  }, [mentionOpen]);
+
+  const filteredOptions = useMemo(() => {
+    if (!mentionQuery) return allOptions;
+    return allOptions.filter(
+      (opt) =>
+        opt.name.toLowerCase().includes(mentionQuery) ||
+        opt.desc.toLowerCase().includes(mentionQuery),
+    );
+  }, [allOptions, mentionQuery]);
+
+  useEffect(() => {
+    setMentionIdx(0);
+  }, [mentionQuery, mentionOpen]);
+
+  const applyMention = (opt: MentionOption) => {
+    const token = opt.kind === "source" ? `@[${opt.name}]` : `@${opt.name}`;
+    const next = mentionMatch
+      ? value.replace(/@[^\s]*$/, `${token} `)
+      : `${value}${value && !value.endsWith(" ") ? " " : ""}${token} `;
+    onChange(next);
+    setForceMention(false);
+    window.requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (mentionOpen && filteredOptions.length > 0) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        setMentionIdx((i) => (i + 1) % filteredOptions.length);
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        setMentionIdx((i) => (i - 1 + filteredOptions.length) % filteredOptions.length);
+        return;
+      }
+      if ((e.key === "Enter" || e.key === "Tab") && !e.nativeEvent.isComposing) {
+        e.preventDefault();
+        applyMention(filteredOptions[mentionIdx] ?? filteredOptions[0]);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setForceMention(false);
+        return;
+      }
+    }
+    if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+      e.preventDefault();
+      onSubmit();
+    }
+  };
+
+  const firstSourceIdx = filteredOptions.findIndex((o) => o.kind === "source");
+
+  return (
+    <div className="fg-mention-input-wrap">
+      {mentionOpen && filteredOptions.length > 0 && (
+        <div className="fg-mention-menu mod-unified" role="listbox" aria-label="AI · 참고 자료 멘션">
+          {filteredOptions.map((opt, idx) => (
+            <div key={opt.id}>
+              {idx === 0 && opt.kind !== "source" && (
+                <div className="fg-mention-group-label">AI 호출</div>
+              )}
+              {idx === firstSourceIdx && (
+                <div className="fg-mention-group-label">참고 자료</div>
+              )}
+              <button
+                type="button"
+                className={cx("fg-mention-item", idx === mentionIdx && "is-active")}
+                onMouseDown={(e) => {
+                  e.preventDefault();
+                  applyMention(opt);
+                }}
+              >
+                {opt.kind === "ghost" ? (
+                  <span className="fg-mention-ico mod-ghost">
+                    <Sparkles size={12} />
+                  </span>
+                ) : opt.kind === "manager" ? (
+                  <FigmaAvatar role={opt.role} size="sm" />
+                ) : (
+                  <span className="fg-mention-ico mod-source">
+                    <FileText size={12} />
+                  </span>
+                )}
+                <div className="fg-mention-item-copy">
+                  <div className="fg-mention-item-name">{opt.name}</div>
+                  <div className="fg-mention-item-desc">{opt.desc}</div>
+                </div>
+              </button>
+            </div>
           ))}
         </div>
       )}
@@ -305,6 +951,238 @@ function MentionReplyInput({
           <ArrowUp size={13} strokeWidth={2.5} />
         </button>
       </div>
+    </div>
+  );
+}
+
+/** Preview draft as a Type.ai inline Diff (`[✓ | ✕ | 👁]`) in the live CM6 editor; accepting commits & adopts it */
+function adoptDraftIntoEditor(
+  thread: CommentThread,
+  replyId: string,
+  draftText: string,
+  currentlyAdopted?: boolean,
+) {
+  if (currentlyAdopted) {
+    markReplyAdopted(thread.id, replyId);
+    notice("본문 채택을 해제했습니다");
+    return;
+  }
+  const activePath = layout.getActiveTab()?.view.path ?? "";
+  if (thread.pagePath && thread.pagePath !== activePath) {
+    openFile(thread.pagePath, "current");
+  }
+  window.setTimeout(() => {
+    const view = activeEditor.api?.getEditorView();
+    if (view) {
+      const resolved = resolveThreadDocRange(view.state.doc, thread);
+      if (resolved) {
+        const original = view.state.sliceDoc(resolved.from, resolved.to);
+        view.dispatch({
+          effects: [
+            setInlineDiff.of({
+              from: resolved.from,
+              to: resolved.to,
+              original,
+              replacement: draftText,
+              onAccept: () => {
+                markReplyAdopted(thread.id, replyId, draftText);
+                notice("인라인 Diff를 수락해 본문에 채택했습니다");
+              },
+              onReject: () => {
+                notice("변경 제안을 거절하고 원문을 유지했습니다");
+              },
+            }),
+            EditorView.scrollIntoView(resolved.from, { y: "center" }),
+          ],
+        });
+        notice("본문에 인라인 Diff를 표시했습니다 — [✓]로 수락하거나 [✕]로 거절하세요");
+        return;
+      }
+    }
+    markReplyAdopted(thread.id, replyId, draftText);
+    notice("선택한 초안을 본문 문장에 채택했습니다");
+  }, thread.pagePath && thread.pagePath !== activePath ? 80 : 0);
+}
+
+/**
+ * Compact floating Context Picker Popover triggered from the single bottom Slack composer ([📎 소스 N]).
+ * Supports 2-column Grid / List toggle + PDF/이미지/동영상/웹 filters without cluttering the thread.
+ */
+function ContextPickerPopover({
+  thread,
+  onClose,
+}: {
+  thread: CommentThread;
+  onClose: () => void;
+}) {
+  const [viewMode, setViewMode] = useState<"grid" | "list">("list");
+  const [kindFilter, setKindFilter] = useState<"all" | ContextMediaKind>("all");
+  const selectedSources = thread.contextSources ?? [];
+
+  const filteredOptions = useMemo(
+    () =>
+      kindFilter === "all"
+        ? MEMO_CONTEXT_OPTIONS
+        : MEMO_CONTEXT_OPTIONS.filter((o) => o.kind === kindFilter),
+    [kindFilter],
+  );
+
+  const countByKind = useMemo(() => {
+    const counts: Record<"all" | ContextMediaKind, number> = {
+      all: MEMO_CONTEXT_OPTIONS.length,
+      pdf: 0,
+      image: 0,
+      video: 0,
+      web: 0,
+    };
+    for (const o of MEMO_CONTEXT_OPTIONS) counts[o.kind] += 1;
+    return counts;
+  }, []);
+
+  const renderThumbVisual = (opt: MemoContextOption) => {
+    if (opt.kind === "pdf") {
+      return (
+        <div className={cx("fg-ctx-thumb-art", opt.thumbTheme)}>
+          <div className="fg-ctx-doc-lines">
+            <span className="is-title" />
+            <span />
+            <span />
+            <span className="is-short" />
+          </div>
+          <span className="fg-ctx-type-pill mod-pdf">PDF</span>
+        </div>
+      );
+    }
+    if (opt.kind === "image") {
+      return (
+        <div className={cx("fg-ctx-thumb-art", opt.thumbTheme)}>
+          <ImageIcon size={18} className="fg-ctx-center-icon" />
+          <span className="fg-ctx-type-pill mod-image">IMG</span>
+        </div>
+      );
+    }
+    if (opt.kind === "video") {
+      return (
+        <div className={cx("fg-ctx-thumb-art", opt.thumbTheme)}>
+          <span className="fg-ctx-play-circle">
+            <Play size={11} fill="currentColor" />
+          </span>
+          <span className="fg-ctx-type-pill mod-video">{opt.meta.replace("동영상 · ", "")}</span>
+        </div>
+      );
+    }
+    return (
+      <div className={cx("fg-ctx-thumb-art", opt.thumbTheme)}>
+        <div className="fg-ctx-web-bar">
+          <span />
+          <span />
+          <span />
+        </div>
+        <Globe size={16} className="fg-ctx-center-icon" />
+        <span className="fg-ctx-type-pill mod-web">WEB</span>
+      </div>
+    );
+  };
+
+  const renderKindIcon = (kind: ContextMediaKind) => {
+    if (kind === "pdf") return <FileText size={13} className="fg-ctx-row-icon mod-pdf" />;
+    if (kind === "image") return <ImageIcon size={13} className="fg-ctx-row-icon mod-image" />;
+    if (kind === "video") return <Film size={13} className="fg-ctx-row-icon mod-video" />;
+    return <Globe size={13} className="fg-ctx-row-icon mod-web" />;
+  };
+
+  return (
+    <div className="fg-composer-ctx-popover" role="dialog" aria-label="프롬프트에 첨부할 소스 선택">
+      <div className="fg-memo-context-head">
+        <span>첨부할 소스 선택 ({selectedSources.length}/{MEMO_CONTEXT_OPTIONS.length})</span>
+        <div className="fg-ctx-view-controls">
+          <div className="fg-ctx-view-toggle" role="group" aria-label="보기 전환">
+            <button
+              type="button"
+              className={cx("fg-ctx-view-btn", viewMode === "grid" && "is-active")}
+              title="그리드 보기"
+              onClick={() => setViewMode("grid")}
+            >
+              <LayoutGrid size={12} />
+            </button>
+            <button
+              type="button"
+              className={cx("fg-ctx-view-btn", viewMode === "list" && "is-active")}
+              title="리스트 보기"
+              onClick={() => setViewMode("list")}
+            >
+              <List size={12} />
+            </button>
+          </div>
+          <button type="button" className="fg-icon-btn" aria-label="닫기" onClick={onClose}>
+            <X size={12} />
+          </button>
+        </div>
+      </div>
+
+      <div className="fg-ctx-filter-tabs" role="tablist" aria-label="자료 유형 필터">
+        {CONTEXT_FILTER_TABS.map((t) => (
+          <button
+            key={t.id}
+            type="button"
+            role="tab"
+            aria-selected={kindFilter === t.id}
+            className={cx("fg-ctx-filter-tab", kindFilter === t.id && "is-active")}
+            onClick={() => setKindFilter(t.id)}
+          >
+            <span>{t.label}</span>
+            <span className="fg-ctx-filter-count">{countByKind[t.id]}</span>
+          </button>
+        ))}
+      </div>
+
+      {viewMode === "grid" ? (
+        <div className="fg-ctx-grid">
+          {filteredOptions.map((opt, idx) => {
+            const checked = selectedSources.includes(opt.label);
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                className={cx("fg-ctx-grid-card", checked && "is-checked")}
+                onClick={() => toggleThreadContextSource(thread.id, opt.label)}
+              >
+                <div className="fg-ctx-thumb">
+                  {renderThumbVisual(opt)}
+                  <span className={cx("fg-ctx-check-box", checked && "is-checked")}>
+                    {checked && <Check size={10} strokeWidth={3} />}
+                  </span>
+                </div>
+                <div className="fg-ctx-card-title" title={opt.label}>
+                  <span className="fg-ctx-ref-idx">참조{idx + 1}</span>
+                  <span className="fg-ctx-ref-name">{opt.label}</span>
+                </div>
+                <div className={cx("fg-ctx-card-meta", `mod-${opt.kind}`)}>{opt.meta}</div>
+              </button>
+            );
+          })}
+        </div>
+      ) : (
+        <div className="fg-memo-context-list">
+          {filteredOptions.map((opt) => {
+            const checked = selectedSources.includes(opt.label);
+            return (
+              <label key={opt.id} className={cx("fg-memo-context-item", checked && "is-checked")}>
+                <input
+                  type="checkbox"
+                  checked={checked}
+                  onChange={() => toggleThreadContextSource(thread.id, opt.label)}
+                />
+                {renderKindIcon(opt.kind)}
+                <span className="fg-ctx-list-label" title={opt.label}>
+                  {opt.label}
+                </span>
+                <span className={cx("fg-ctx-list-meta", `mod-${opt.kind}`)}>{opt.meta}</span>
+              </label>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -446,9 +1324,23 @@ export function EditorCommentLayer({
         const docTop = view.documentTop + lb.top;
         const top = docTop - mainRect.top - 2;
         if (top < -12 || top > mainRect.height - 16) continue;
-        next.push({ thread: t, top, right: rightOffset });
+        next.push({ thread: t, top: Math.round(top), right: Math.round(rightOffset) });
       }
-      setPins(next);
+      setPins((prev) => {
+        if (
+          prev.length === next.length &&
+          prev.every(
+            (p, i) =>
+              p.thread.id === next[i].thread.id &&
+              p.top === next[i].top &&
+              p.right === next[i].right &&
+              p.thread.replies.length === next[i].thread.replies.length,
+          )
+        ) {
+          return prev;
+        }
+        return next;
+      });
     };
 
     compute();
@@ -456,7 +1348,7 @@ export function EditorCommentLayer({
     // Capture scroll from any inner scroller (.view-scroller, .cm-scroller, etc.)
     shell?.addEventListener("scroll", compute, true);
     window.addEventListener("resize", compute);
-    const id = window.setInterval(compute, 400);
+    const id = window.setInterval(compute, 1500);
     return () => {
       shell?.removeEventListener("scroll", compute, true);
       window.removeEventListener("resize", compute);
@@ -511,6 +1403,84 @@ export function EditorCommentLayer({
       })}
     </div>
   );
+}
+
+function isBlankOrSlotQuote(quote?: string): boolean {
+  const q = (quote ?? "").trim();
+  if (!q) return true;
+  return /^(?:[-*+]|\d+[.)]|#{1,6})(?:\s+\[.\])?$/.test(q);
+}
+
+function triggerGhostFromSlotMemo(
+  lineFrom: number | undefined,
+  memo: string,
+  sources: string[],
+) {
+  const view = activeEditor.api?.getEditorView();
+  if (!view) {
+    notice("열려 있는 마크다운 편집기를 찾지 못했습니다");
+    return;
+  }
+  const doc = view.state.doc;
+  const lineNo = lineFrom
+    ? Math.max(1, Math.min(lineFrom, doc.lines))
+    : doc.lineAt(view.state.selection.main.head).number;
+  const line = doc.line(lineNo);
+  const pos = line.to;
+  const cleanMemo = memo
+    .split("\n")
+    .map((l) => l.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter(Boolean)
+    .join(", ");
+
+  const firstSource = sources[0];
+  const matchedCit = firstSource
+    ? Object.values(DUMMY_CITATIONS).find(
+        (c) =>
+          c.narrativeLabel === firstSource ||
+          c.title === firstSource ||
+          c.inlineLabel === firstSource,
+      )
+    : undefined;
+
+  const needsLeadingSpace = line.text.length > 0 && !line.text.endsWith(" ");
+  const draftBody = `${needsLeadingSpace ? " " : ""}${cleanMemo}의 관점에서 핵심 기준과 실행 절차를 명확히 정리하고, 독자가 바로 검증할 수 있도록 근거를 연결합니다`;
+  const citation = matchedCit
+    ? `${matchedCit.inlineLabel}.`
+    : firstSource
+      ? `(${firstSource.replace(/\.[^.]+$/, "")}, 2026).`
+      : undefined;
+
+  view.dispatch({
+    selection: EditorSelection.cursor(pos),
+    effects: [
+      setGhostSuggestion.of({
+        pos,
+        text: draftBody,
+        citation,
+        citationId: matchedCit?.id,
+        authorLabel: "AI 제안",
+      }),
+      EditorView.scrollIntoView(pos, { y: "center" }),
+    ],
+  });
+  view.focus();
+  notice("빈칸 메모를 바탕으로 회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영");
+}
+
+function extractMentionedSources(raw: string): { cleanText: string; sources: string[]; wantsGhost: boolean } {
+  const sources: string[] = [];
+  const wantsGhost = /@이어쓰기\b/.test(raw);
+  const withoutSources = raw
+    .replace(/@\[([^\]]+)\]/g, (_, label: string) => {
+      const trimmed = label.trim();
+      if (trimmed && !sources.includes(trimmed)) sources.push(trimmed);
+      return "";
+    })
+    .replace(/@이어쓰기\b/g, "")
+    .replace(/\s{2,}/g, " ")
+    .trim();
+  return { cleanText: withoutSources, sources, wantsGhost };
 }
 
 /* ------------------------------------------------------------------ */
@@ -649,22 +1619,36 @@ export function CommentPopoverHost() {
     };
   }, [c.draft, c.activePopover]);
 
-  /* ----- Floating Draft Popover ----- */
+  /* ----- Floating Draft Popover (Figma-style single box + unified @mention) ----- */
   if (c.draft) {
-    const pos = clampPopoverPos(c.draft.rect, 324, 120);
+    const pos = clampPopoverPos(c.draft.rect, 344, 120);
+
     const submitDraft = () => {
       if (!draftText.trim() || !c.draft) return;
+      const target = {
+        pagePath: c.draft.pagePath,
+        targetKind: c.draft.targetKind,
+        lineFrom: c.draft.lineFrom,
+        lineTo: c.draft.lineTo,
+        from: c.draft.from,
+        to: c.draft.to,
+        nodeId: c.draft.nodeId,
+        quote: c.draft.quote,
+      };
+      const { cleanText, sources, wantsGhost } = extractMentionedSources(draftText);
+
+      if (wantsGhost) {
+        const lineFrom = c.draft.lineFrom;
+        const memoBody = cleanText || "핵심 내용 정리";
+        createSlotMemoThread(target, memoBody, sources, false);
+        setDraftText("");
+        closeCommentPopover();
+        triggerGhostFromSlotMemo(lineFrom, memoBody, sources);
+        return;
+      }
+
       const created = createCommentThread(
-        {
-          pagePath: c.draft.pagePath,
-          targetKind: c.draft.targetKind,
-          lineFrom: c.draft.lineFrom,
-          lineTo: c.draft.lineTo,
-          from: c.draft.from,
-          to: c.draft.to,
-          nodeId: c.draft.nodeId,
-          quote: c.draft.quote,
-        },
+        { ...target, contextSources: sources.length > 0 ? sources : undefined },
         draftText,
       );
       setDraftText("");
@@ -681,7 +1665,7 @@ export function CommentPopoverHost() {
             value={draftText}
             onChange={setDraftText}
             onSubmit={submitDraft}
-            placeholder="Add a comment (@로 매니저 호출)"
+            placeholder="메모나 댓글... (@로 이어쓰기 · 매니저 · 자료)"
             autoFocus
           />
         </div>
@@ -697,8 +1681,14 @@ export function CommentPopoverHost() {
 
     const submitReply = () => {
       if (!replyText.trim()) return;
+      const { cleanText, sources, wantsGhost } = extractMentionedSources(replyText);
       addCommentReply(activeThread.id, replyText, hasManager);
       setReplyText("");
+      if (wantsGhost) {
+        const mergedSources = [...new Set([...sources, ...(activeThread.contextSources ?? [])])];
+        closeCommentPopover();
+        triggerGhostFromSlotMemo(activeThread.lineFrom, cleanText || activeThread.memo || "이어쓰기", mergedSources);
+      }
     };
 
     return (
@@ -749,6 +1739,38 @@ export function CommentPopoverHost() {
         </div>
 
         <div className="fg-popover-body" ref={bodyScrollRef}>
+          {activeThread.memo && (
+            <div className="fg-popover-memo-strip">
+              <div className="fg-popover-memo-head">
+                <span>빈칸 메모</span>
+                <button
+                  type="button"
+                  className="fg-slot-mini-suggest-btn"
+                  onClick={() => {
+                    const lineFrom = activeThread.lineFrom;
+                    const memo = activeThread.memo ?? "";
+                    const srcs = activeThread.contextSources ?? [];
+                    closeCommentPopover();
+                    triggerGhostFromSlotMemo(lineFrom, memo, srcs);
+                  }}
+                >
+                  <Sparkles size={11} />
+                  <span>이어쓰기 제안</span>
+                </button>
+              </div>
+              <div className="fg-popover-memo-text">{activeThread.memo}</div>
+              {activeThread.contextSources && activeThread.contextSources.length > 0 && (
+                <div className="fg-popover-memo-sources">
+                  {activeThread.contextSources.map((s) => (
+                    <span key={s} className="fg-slot-source-chip">
+                      <FileText size={10} />
+                      <span>{s}</span>
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
           {activeThread.replies.map((rep) => (
             <div key={rep.id} className="fg-msg">
               <FigmaAvatar role={rep.authorRole} />
@@ -758,7 +1780,12 @@ export function CommentPopoverHost() {
                   <span className="fg-msg-time">{formatRelativeTime(rep.createdAt)}</span>
                 </div>
                 <div className="fg-msg-text">{renderMentionText(rep.body)}</div>
-                <FigmaActionCards items={rep.evidence} />
+                <FigmaActionCards
+                  items={rep.evidence}
+                  pagePath={activeThread.pagePath}
+                  adopted={Boolean(rep.adopted)}
+                  openTarget="side"
+                />
               </div>
             </div>
           ))}
@@ -873,36 +1900,36 @@ export function CommentsPaneBody() {
     return { allCount: all, thisPageCount: here };
   }, [c.threads, activePath, showResolved, onlyMine]);
 
-  /* ----- Zoomed-in Single Thread View inside Right Sidebar ----- */
+  /* ----- Zoomed-in Single Thread View (Exact GitBook Design) ----- */
   if (focusedThread) {
     const file = focusedThread.pagePath ? vault.getFileByPath(focusedThread.pagePath) : null;
     const work = c.workingByThread[focusedThread.id];
     const hasManager = focusedThread.replies.some((r) => r.authorRole && r.authorRole !== "user");
+    const selectedSources = focusedThread.contextSources ?? [];
 
     const submitZoomReply = () => {
       if (!zoomReplyText.trim()) return;
-      addCommentReply(focusedThread.id, zoomReplyText, hasManager);
+      addCommentReply(focusedThread.id, zoomReplyText, hasManager, selectedSources);
       setZoomReplyText("");
     };
 
     return (
-      <div className="fg-panel is-zoomed">
-        <div className="fg-zoom-head">
+      <div className="fg-panel is-zoomed gb-thread-panel">
+        <div className="gb-thread-header">
           <button
             type="button"
-            className="fg-zoom-back"
+            className="gb-thread-back"
             title="전체 코멘트 목록으로 돌아가기"
-            onClick={closeFocusedThread}
+            onClick={() => closeFocusedThread()}
           >
-            <ChevronLeft size={15} />
-            <span className="fg-focus-pin">#{focusedThread.pinNumber ?? 1}</span>
-            <span className="fg-zoom-doc">{file?.basename ?? "Comments"}</span>
+            <ChevronLeft size={16} strokeWidth={1.8} />
+            <span>Thread</span>
           </button>
           <div className="fg-popover-head-actions">
             <button
               type="button"
               className="fg-icon-btn"
-              title="Delete"
+              title="삭제"
               onClick={() => deleteCommentThread(focusedThread.id)}
             >
               <Trash2 size={14} />
@@ -910,7 +1937,7 @@ export function CommentsPaneBody() {
             <button
               type="button"
               className={cx("fg-icon-btn", focusedThread.resolved && "is-resolved")}
-              title={focusedThread.resolved ? "다시 열기" : "Resolve"}
+              title={focusedThread.resolved ? "대화 다시 열기" : "대화 전체 마무리"}
               onClick={() => toggleResolveThread(focusedThread.id)}
             >
               <CheckCircle2 size={15} />
@@ -918,62 +1945,89 @@ export function CommentsPaneBody() {
           </div>
         </div>
 
-        {focusedThread.quote && (
-          <button
-            type="button"
-            className="fg-focus-quote-banner is-clickable"
-            title="클릭해 본문 해당 위치로 이동"
-            onClick={() => scrollToThreadTarget(focusedThread)}
-          >
-            <div className="fg-focus-quote-text">{focusedThread.quote}</div>
-          </button>
-        )}
-
-        <div className="fg-focus-body" ref={zoomScrollRef}>
-          {focusedThread.replies.map((rep) => (
-            <div key={rep.id} className="fg-msg">
-              <FigmaAvatar role={rep.authorRole} />
-              <div className="fg-msg-col">
-                <div className="fg-msg-head">
-                  <span className="fg-msg-author">{rep.author}</span>
-                  <span className="fg-msg-time">{formatRelativeTime(rep.createdAt)}</span>
-                </div>
-                <div className="fg-msg-text">{renderMentionText(rep.body)}</div>
-                <FigmaActionCards items={rep.evidence} />
-              </div>
-            </div>
-          ))}
-          {work && <ManagerWorkingRow work={work} threadId={focusedThread.id} />}
-        </div>
-
-        <div className="fg-focus-foot">
-          <div className="fg-quick-mentions">
-            {MANAGER_MENTIONS.map((m) => (
-              <button
-                key={m.role}
-                type="button"
-                className="fg-quick-mention-chip"
-                onClick={() =>
-                  setZoomReplyText((v) => `${v}${v && !v.endsWith(" ") ? " " : ""}@${m.name} `)
-                }
+        <div className="gb-thread-scroll" ref={zoomScrollRef}>
+          {focusedThread.replies.map((rep, idx) => {
+            const isLast = idx === focusedThread.replies.length - 1 && !work;
+            return (
+              <div
+                key={rep.id}
+                data-reply-id={rep.id}
+                className={cx("gb-msg-row", isLast && "is-last")}
               >
-                <FigmaAvatar role={m.role} size="sm" />
-                <span>@{m.name}</span>
-              </button>
-            ))}
-          </div>
-          <div className="fg-reply-bar">
-            <FigmaAvatar role="user" />
-            <MentionReplyInput
-              value={zoomReplyText}
-              onChange={setZoomReplyText}
-              onSubmit={submitZoomReply}
-              placeholder="Reply (@로 매니저 호출)"
-              autoFocus
-              multiline
-            />
-          </div>
+                <div className="gb-msg-rail">
+                  <FigmaAvatar role={rep.authorRole} />
+                  {!isLast && <span className="gb-msg-line" aria-hidden="true" />}
+                </div>
+                <div className="gb-msg-body-col">
+                  <div className="gb-msg-head">
+                    <span className="gb-msg-author">{rep.author}</span>
+                    <span className="gb-msg-time">{formatRelativeTime(rep.createdAt)}</span>
+                  </div>
+
+                  {idx === 0 && focusedThread.quote && (
+                    <button
+                      type="button"
+                      className="gb-inline-quote-wrap is-clickable"
+                      title={`${file?.basename ?? "본문"} 해당 위치로 이동`}
+                      onClick={() => scrollToThreadTarget(focusedThread)}
+                    >
+                      <span className="gb-inline-quote-pill">{focusedThread.quote}</span>
+                    </button>
+                  )}
+
+                  <div className="gb-msg-text">{renderMentionText(rep.body)}</div>
+
+                  {rep.attachedSources && rep.attachedSources.length > 0 && (
+                    <div className="gb-source-chips">
+                      {rep.attachedSources.map((src) => (
+                        <span key={src} className="gb-source-chip" title={src}>
+                          <Paperclip size={10} />
+                          <span>{src}</span>
+                        </span>
+                      ))}
+                    </div>
+                  )}
+
+                  {rep.draftText && (
+                    <div className={cx("gb-draft-quote", rep.adopted && "is-adopted")}>
+                      {rep.draftText}
+                    </div>
+                  )}
+
+                  <FigmaActionCards
+                    items={rep.evidence}
+                    pagePath={focusedThread.pagePath}
+                    adopted={Boolean(rep.adopted)}
+                    openTarget="tab"
+                  />
+
+                  {rep.draftText && (
+                    <div className="gb-msg-actions-right">
+                      <button
+                        type="button"
+                        className={cx("gb-resolve-btn", rep.adopted && "is-adopted")}
+                        onClick={() =>
+                          adoptDraftIntoEditor(focusedThread, rep.id, rep.draftText!, rep.adopted)
+                        }
+                      >
+                        <CheckCircle2 size={14} strokeWidth={1.8} />
+                        <span>{rep.adopted ? "채택됨" : "채택"}</span>
+                      </button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            );
+          })}
+          {work && <ManagerWorkingRow work={work} threadId={focusedThread.id} variant="gitbook" />}
         </div>
+
+        <GitBookReplyComposer
+          value={zoomReplyText}
+          onChange={setZoomReplyText}
+          onSubmit={submitZoomReply}
+          thread={focusedThread}
+        />
       </div>
     );
   }

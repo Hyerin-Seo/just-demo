@@ -141,7 +141,6 @@ export function ScaffoldSidebar({
   open?: boolean;
   onClose?: () => void;
 }) {
-  useVaultVersion();
   const { cursorLine } = useStore(ui);
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
@@ -179,24 +178,35 @@ export function ScaffoldSidebar({
     setNodes(next.nodes);
   }, [path]);
 
-  // Reverse sync: Markdown editor edits → keep section bodies fresh and reflect heading edits in Scaffold.
+  // Reverse sync: Markdown editor edits → keep section bodies fresh and reflect heading edits in Scaffold (debounced).
   useEffect(() => {
-    return vault.subscribe((e) => {
+    let timer: number | null = null;
+    const off = vault.subscribe((e) => {
       if (e.type !== "modify" || e.file.path !== pathRef.current) return;
-      const md = vault.read(e.file);
-      if (lastWrittenRef.current !== null && md === lastWrittenRef.current) {
-        lastWrittenRef.current = null;
-        return;
-      }
-      const next = markdownToScaffold(md, nodesRef.current);
-      bodyByIdRef.current = next.bodyById;
-      preambleRef.current = next.preamble;
-      baseLevelRef.current = next.baseLevel;
-      if (serializeStructure(next.nodes) !== serializeStructure(nodesRef.current)) {
-        nodesRef.current = next.nodes;
-        setNodes(next.nodes);
-      }
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(() => {
+        timer = null;
+        const f = vault.getFileByPath(pathRef.current);
+        if (!f) return;
+        const md = vault.read(f);
+        if (lastWrittenRef.current !== null && md === lastWrittenRef.current) {
+          lastWrittenRef.current = null;
+          return;
+        }
+        const next = markdownToScaffold(md, nodesRef.current);
+        bodyByIdRef.current = next.bodyById;
+        preambleRef.current = next.preamble;
+        baseLevelRef.current = next.baseLevel;
+        if (serializeStructure(next.nodes) !== serializeStructure(nodesRef.current)) {
+          nodesRef.current = next.nodes;
+          setNodes(next.nodes);
+        }
+      }, 260);
     });
+    return () => {
+      off();
+      if (timer !== null) window.clearTimeout(timer);
+    };
   }, []);
 
   const syncScaffoldToVault = (nextRoots: OutlineNode[], fromMirror = false) => {

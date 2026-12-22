@@ -254,10 +254,10 @@ function OpenVaultOptions({ onCreate }: { onCreate: () => void }) {
       <div className="quick-start-container u-center-text">
         <button
           className="mod-btn mod-cta"
-          onClick={() => {
+          onClick={async () => {
             // Obsidian's Quick start opens (or makes) the default vault "Obsidian Vault".
             const existing = listVaults().find((v) => v.name === "Obsidian Vault");
-            openVault(existing ?? addVault("Obsidian Vault", BROWSER_LOCATION));
+            openVault(existing ?? (await addVault("Obsidian Vault", BROWSER_LOCATION)));
           }}
         >
           Quick start
@@ -309,11 +309,11 @@ export async function openFolderAsVault(files: File[]): Promise<VaultEntry | nul
   }
   for (const [dir, group] of groups) await importAttachments(v, group, { sourcePath: null, folder: dir });
   try {
-    const entry = addVault(name, IMPORTED_LOCATION, v);
+    const entry = await addVault(name, IMPORTED_LOCATION, v);
     openVault(entry);
     return entry;
   } catch {
-    notice("Failed to create vault. The folder is too large for browser storage.");
+    notice("Failed to create vault. Browser IndexedDB storage failed.");
     return null;
   }
 }
@@ -322,14 +322,14 @@ function CreateVaultPanel({ onBack }: { onBack: () => void }) {
   const [name, setName] = useState("");
   const input = useRef<HTMLInputElement>(null);
   useEffect(() => input.current?.focus(), []);
-  const create = () => {
+  const create = async () => {
     const err = vaultNameError(name);
     if (err) {
       notice(err);
       return;
     }
     try {
-      openVault(addVault(name, BROWSER_LOCATION));
+      openVault(await addVault(name, BROWSER_LOCATION));
     } catch {
       notice("Failed to create vault.");
     }

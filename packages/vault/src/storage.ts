@@ -21,10 +21,26 @@ export function loadVault(store: KeyValueStore, key: string): Vault | null {
  * Save the vault on every change (debounced). Returns an unsubscribe function.
  * Stands in for the real disk: a mock that survives reloads.
  */
-export function persistVault(vault: Vault, store: KeyValueStore, key: string, delayMs = 250, onError?: (err: unknown) => void): () => void {
+export function persistVault(vault: Vault, store: KeyValueStore, key: string, delayMs = 1500, onError?: (err: unknown) => void): () => void {
   let timer: ReturnType<typeof setTimeout> | null = null;
-  const flush = () => {
-    timer = null;
+  let idleId: number | null = null;
+  let dirty = false;
+
+  const cancelPending = () => {
+    if (timer) {
+      clearTimeout(timer);
+      timer = null;
+    }
+    if (idleId !== null && typeof cancelIdleCallback === "function") {
+      cancelIdleCallback(idleId);
+      idleId = null;
+    }
+  };
+
+  const writeNow = () => {
+    cancelPending();
+    if (!dirty) return;
+    dirty = false;
     try {
       store.setItem(key, JSON.stringify(vault.toSnapshot()));
     } catch (err) {
@@ -32,15 +48,38 @@ export function persistVault(vault: Vault, store: KeyValueStore, key: string, de
       onError?.(err);
     }
   };
-  const off = vault.subscribe(() => {
-    if (timer) clearTimeout(timer);
-    timer = setTimeout(flush, delayMs);
-  });
+
+  const scheduleWrite = () => {
+    cancelPending();
+    dirty = true;
+    timer = setTimeout(() => {
+      timer = null;
+      if (typeof requestIdleCallback === "function") {
+        idleId = requestIdleCallback(
+          () => {
+            idleId = null;
+            writeNow();
+          },
+          { timeout: 2000 },
+        );
+      } else {
+        writeNow();
+      }
+    }, delayMs);
+  };
+
+  const off = vault.subscribe(scheduleWrite);
+  const onUnload = () => writeNow();
+  if (typeof window !== "undefined") {
+    window.addEventListener("pagehide", onUnload);
+    window.addEventListener("beforeunload", onUnload);
+  }
   return () => {
     off();
-    if (timer) {
-      clearTimeout(timer);
-      flush();
+    if (typeof window !== "undefined") {
+      window.removeEventListener("pagehide", onUnload);
+      window.removeEventListener("beforeunload", onUnload);
     }
+    writeNow();
   };
 }

@@ -46,6 +46,30 @@ interface SectionSuggestion {
 
 const SECTION_SUGGESTIONS: SectionSuggestion[] = [
   {
+    match: /AI\s*이어쓰기|체험\s*존/,
+    text: "이처럼 VibeDocStudio의 AI 이어쓰기는 현재 섹션의 헤딩·스캐폴드 맥락과 좌측 Library에서 켜 둔 SOURCE를 함께 참조해, 사용자의 글쓰기 흐름을 끊지 않고 근거가 포함된 다음 문장을 회색 고스트 텍스트로 즉시 제안합니다",
+    citation: "(제니 AI 역설계, 2026).",
+    citationId: "jenni-reverse-2026",
+  },
+  {
+    match: /미구현|갭\s*분석|잔여/,
+    text: "다음 스프린트에서는 GitBook형 Hunk Diff 뷰어와 문서 미니맵 변동 마커를 통합한 뒤, .outline 노드별 [생성] 버튼과 2-Kernel 실제 LLM 1사이클을 우선 관통시켜야 합니다",
+    citation: "(2단계 바이브코딩 로드맵, 2026).",
+    citationId: "vibe-roadmap-2026",
+  },
+  {
+    match: /구현\s*완료|기능\s*상세|대시보드/,
+    text: "현재 목업 단계에서 핵심 워크스페이스 6개 패키지와 3대 매니저 Comments·Library·Notes·Ghost Text 인터랙션이 모두 통합되어 있어, 한 페이지에서 전체 사용자 여정을 즉시 시연할 수 있습니다",
+    citation: "(마스터 체크리스트, 2026).",
+    citationId: "master-checklist-2026",
+  },
+  {
+    match: /제품\s*정체성|설계\s*3원칙|스프린트|로드맵/,
+    text: "모든 AI 개입 지점에 사수(확정형)–신입(제안형) 컨펌 게이트를 일관되게 유지함으로써, 비개발자도 버전 충돌 걱정 없이 신뢰할 수 있는 장문 문서를 완성할 수 있습니다",
+    citation: "(CTA 매트릭스, 2026).",
+    citationId: "cta-matrix-2026",
+  },
+  {
     match: /문헌\s*검토/,
     text: "서양 미술사는 흔히 고대, 중세, 르네상스, 바로크, 로코코, 신고전주의, 낭만주의, 인상주의 등으로 시대를 구분하며, 각 시기의 양식적 특징은 당대의 종교관, 정치 질서, 사회적 가치 체계와 밀접하게 연결되어 있다",
     citation: "(Liu & Chen, 2025, p 4).",
@@ -101,7 +125,7 @@ function buildSuggestionForCursor(docText: string, pos: number, lineNumber: numb
         text: s.text,
         citation: s.citation,
         citationId: s.citationId,
-        authorLabel: "Jenni AI",
+        authorLabel: "AI 제안",
       };
     }
   }
@@ -110,7 +134,7 @@ function buildSuggestionForCursor(docText: string, pos: number, lineNumber: numb
     text: "이 문단은 핵심 논지를 뒷받침하는 구체적 사례와 선행 연구를 연결하여 설득력을 높일 수 있습니다",
     citation: "(Cooper, 2025, p 4).",
     citationId: "cooper-2025",
-    authorLabel: "Jenni AI",
+    authorLabel: "AI 제안",
   };
 }
 
@@ -208,7 +232,7 @@ export function refineActiveGhost(label: string) {
     text: refinedText,
     citation: label === "인용 없이 다시 쓰기" ? undefined : cur?.citation ?? "(Liu & Chen, 2025, p 4).",
     citationId: label === "인용 없이 다시 쓰기" ? undefined : cur?.citationId ?? "liu-chen-2025",
-    authorLabel: "Jenni AI",
+    authorLabel: "AI 제안",
   };
   view.dispatch({ effects: setGhostSuggestion.of(next) });
   notice(`"${label}" 기준으로 인라인 제안을 다듬었습니다`);

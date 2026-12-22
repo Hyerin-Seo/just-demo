@@ -34,6 +34,7 @@ import { blockHandles, slashCompletion, slashGlyph } from "./block-handle";
 import { citationLinksExtension } from "./citation-links";
 import { commentHighlightsExtension } from "./comment-highlights";
 import { ghostSuggestExtension } from "./ghost-suggest";
+import { inlineDiffExtension } from "./inline-diff";
 import { sectionZoomExtension } from "./section-zoom";
 
 /** Highlight classes named after Obsidian's CodeMirror classes so its CSS conventions apply. */
@@ -92,6 +93,7 @@ export function modeExtension(mode: EditorMode): Extension {
         blockHandles(),
         ghostSuggestExtension(),
         commentHighlightsExtension(),
+        inlineDiffExtension(),
         sectionZoomExtension(),
         citationLinksExtension(),
       ]

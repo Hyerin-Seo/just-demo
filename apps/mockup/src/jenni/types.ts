@@ -14,9 +14,18 @@ export interface CitationItem {
   year: number;
   page?: string;
   type: "논문" | "단행본" | "보고서" | "볼트 자료";
+  citedBy?: number;
   impactFactor?: string;
   openAccess?: boolean;
   abstract: string;
+  /** Exact quoted passage highlighted inside the Split Source Reader */
+  citedQuote?: string;
+  /** 1-based page number containing the cited passage */
+  citedPage?: number;
+  totalPages?: number;
+  /** Optional vault file path for image/PDF thumbnail previews */
+  vaultPath?: string;
+  previewKind?: "image" | "pdf";
   url?: string;
   saved?: boolean;
 }

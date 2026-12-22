@@ -1,6 +1,8 @@
 import type { ChatHistoryEntry, ChatMessage, CitationItem, ReviewCategory } from "./types";
+import { VIBE_DOCS_CITATIONS } from "./vibe-docs-report";
 
 export const DUMMY_CITATIONS: Record<string, CitationItem> = {
+  ...VIBE_DOCS_CITATIONS,
   "cooper-2025": {
     id: "cooper-2025",
     inlineLabel: "(Cooper, 2025, p 4)",
@@ -271,7 +273,7 @@ export const AI_EDIT_QUICK_ACTIONS = [
 
 export const DEFAULT_GHOST_SUGGESTION = {
   visible: true,
-  authorLabel: "Jenni AI",
+  authorLabel: "AI 제안",
   text: "서양 미술사는 흔히 고대, 중세, 르네상스, 바로크, 로코코, 신고전주의, 낭만주의, 인상주의 등으로 시대를 구분하며, 각 시기의 양식적 특징은 당대의 종교관, 정치 질서, 사회적 가치 체계와 밀접하게 연결되어 있다",
   citationLabel: "(Liu & Chen, 2025, p 4).",
 };

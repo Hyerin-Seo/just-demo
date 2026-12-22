@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import {
+  ArrowUpDown,
   BookOpen,
   Bookmark,
   Check,
@@ -10,6 +11,7 @@ import {
   FileText,
   Globe,
   Library,
+  ListFilter,
   Loader2,
   Pencil,
   Plus,
@@ -25,12 +27,12 @@ import {
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, layout, settings, useStore, vault } from "../app/store";
 import { AI_EDIT_QUICK_ACTIONS, DUMMY_CITATIONS, REFINE_PRESETS } from "./dummy-data";
+import { CitationCardView } from "./CitationCardView";
 import {
   addChatContextChip,
   closeAiEdit,
   closeCitationPopover,
   jenniUi,
-  openAiEdit,
   openCitationPopover,
   toggleSaveCitation,
 } from "./store";
@@ -49,11 +51,7 @@ export function JenniModalHost() {
     const onBlockAction = (e: Event) => {
       const detail = (e as CustomEvent<{ action: string; label?: string; text?: string }>).detail;
       if (!detail) return;
-      if (detail.action === "ai-edit") {
-        openAiEdit(detail.text ?? "선택한 블록");
-      } else if (detail.action === "cite") {
-        jenniUi.set({ citationSearchOpen: true });
-      } else if (detail.action === "ai-chat") {
+      if (detail.action === "ai-edit" || detail.action === "ai-chat") {
         const path = layout.getActiveTab()?.view.path ?? "";
         const file = path ? vault.getFileByPath(path) : null;
         const snippet = detail.text?.trim() ?? "";
@@ -63,6 +61,8 @@ export function JenniModalHost() {
           path: path || undefined,
           detail: snippet || path,
         });
+      } else if (detail.action === "cite") {
+        jenniUi.set({ citationSearchOpen: true });
       } else if (detail.action === "review") {
         settings.set({ rightOpen: true });
         jenniUi.set({ rightPanelMode: "review" });
@@ -379,203 +379,232 @@ function AiEditModal() {
 }
 
 /* ------------------------------------------------------------------ */
-/* 3. Citation Search Modal (인용 검색)                                 */
+/* 3. Citation Search Modal (@인용 — Jenni AI 1:1 design)               */
 /* ------------------------------------------------------------------ */
 
 function CitationSearchModal() {
   const j = useStore(jenniUi);
   const [query, setQuery] = useState("");
   const [tab, setTab] = useState<"all" | "discover" | "library">("all");
+  const [sortBy, setSortBy] = useState<"relevance" | "year" | "cited">("relevance");
+  const [openAccessOnly, setOpenAccessOnly] = useState(false);
+  const [customOpen, setCustomOpen] = useState(false);
+  const [customTitle, setCustomTitle] = useState("");
+  const [customAuthor, setCustomAuthor] = useState("");
+  const [customYear, setCustomYear] = useState("2026");
 
   const items = useMemo(() => {
     const all = Object.values(DUMMY_CITATIONS);
-    return all.filter((item) => {
+    const filtered = all.filter((item) => {
       if (tab === "library" && !j.savedCitationIds.includes(item.id)) return false;
+      if (openAccessOnly && !item.openAccess) return false;
       if (!query.trim()) return true;
       const q = query.toLowerCase();
       return (
         item.title.toLowerCase().includes(q) ||
         item.authors.toLowerCase().includes(q) ||
+        item.venue.toLowerCase().includes(q) ||
         item.abstract.toLowerCase().includes(q)
       );
     });
-  }, [query, tab, j.savedCitationIds]);
-
-  const insertCitation = (label: string, id: string) => {
-    if (!j.savedCitationIds.includes(id)) toggleSaveCitation(id);
-    const view = activeEditor.api?.getEditorView();
-    if (view) {
-      const pos = view.state.selection.main.head;
-      view.dispatch({
-        changes: { from: pos, to: pos, insert: ` ${label}` },
-        selection: { anchor: pos + label.length + 1 },
-      });
-      view.focus();
+    if (sortBy === "year") {
+      return [...filtered].sort((a, b) => b.year - a.year);
     }
-    notice(`${label} 인용이 삽입되었습니다`);
-    jenniUi.set({ citationSearchOpen: false });
+    if (sortBy === "cited") {
+      return [...filtered].sort((a, b) => (b.citedBy ?? 0) - (a.citedBy ?? 0));
+    }
+    return filtered;
+  }, [query, tab, sortBy, openAccessOnly, j.savedCitationIds]);
+
+  const cycleSort = () => {
+    const next = sortBy === "relevance" ? "year" : sortBy === "year" ? "cited" : "relevance";
+    setSortBy(next);
+    notice(
+      next === "relevance" ? "정렬: 관련도순" : next === "year" ? "정렬: 최신 연도순" : "정렬: 인용 수순",
+    );
+  };
+
+  const handleAddCustom = () => {
+    const title = customTitle.trim();
+    const author = customAuthor.trim() || "사용자";
+    const year = Number(customYear) || 2026;
+    if (!title) return;
+    const id = `custom-${Date.now()}`;
+    const label = `(${author}, ${year})`;
+    DUMMY_CITATIONS[id] = {
+      id,
+      inlineLabel: label,
+      narrativeLabel: `${author} (${year})`,
+      title,
+      authors: author,
+      venue: "사용자 정의 자료",
+      year,
+      type: "볼트 자료",
+      openAccess: true,
+      abstract: `${title} — 사용자가 직접 등록한 인용 자료입니다.`,
+    };
+    toggleSaveCitation(id);
+    setCustomTitle("");
+    setCustomAuthor("");
+    setCustomOpen(false);
+    notice(`"${title}" 사용자 정의 인용이 추가되었습니다`);
   };
 
   return (
-    <div className="jenni-modal-backdrop" onClick={() => jenniUi.set({ citationSearchOpen: false })}>
-      <div className="jenni-citation-modal" onClick={(e) => e.stopPropagation()}>
-        <div className="jenni-cit-search-bar">
-          <Search size={15} />
+    <div
+      className="jenni-popover-backdrop mod-cit-search"
+      onClick={() => jenniUi.set({ citationSearchOpen: false })}
+    >
+      <div className="jn-cit-search-modal" onClick={(e) => e.stopPropagation()}>
+        <div className="jn-cit-search-bar">
+          <Search size={15} className="jn-cit-search-ico" />
           <input
             type="text"
-            placeholder="인용 검색... (제목, 저자, 키워드)"
+            placeholder="인용 검색..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             autoFocus
           />
-          <button
-            type="button"
-            className="jenni-panel-icon-btn"
-            onClick={() => jenniUi.set({ citationSearchOpen: false })}
-          >
-            <X size={15} />
-          </button>
+          {query && (
+            <button type="button" className="jenni-panel-icon-btn" onClick={() => setQuery("")}>
+              <X size={13} />
+            </button>
+          )}
         </div>
 
-        <div className="jenni-cit-tabs">
-          <button type="button" className={cx(tab === "all" && "is-active")} onClick={() => setTab("all")}>
-            전체
-          </button>
-          <button type="button" className={cx(tab === "discover" && "is-active")} onClick={() => setTab("discover")}>
-            발견 (문맥 추천)
-          </button>
-          <button type="button" className={cx(tab === "library" && "is-active")} onClick={() => setTab("library")}>
-            라이브러리 ({j.savedCitationIds.length})
-          </button>
+        <div className="jn-cit-toolbar">
+          <div className="jn-cit-tabs">
+            <button
+              type="button"
+              className={cx("jn-cit-tab", tab === "all" && "is-active")}
+              onClick={() => setTab("all")}
+            >
+              전체
+            </button>
+            <button
+              type="button"
+              className={cx("jn-cit-tab", tab === "discover" && "is-active")}
+              onClick={() => setTab("discover")}
+            >
+              발견
+            </button>
+            <button
+              type="button"
+              className={cx("jn-cit-tab", tab === "library" && "is-active")}
+              onClick={() => setTab("library")}
+            >
+              라이브러리
+            </button>
+          </div>
+          <div className="jn-cit-controls">
+            <button
+              type="button"
+              className={cx("jn-cit-ctrl-btn", sortBy !== "relevance" && "is-active")}
+              onClick={cycleSort}
+              title="정렬 기준 변경"
+            >
+              <ArrowUpDown size={12} />
+              <span>정렬</span>
+            </button>
+            <button
+              type="button"
+              className={cx("jn-cit-ctrl-btn", openAccessOnly && "is-active")}
+              onClick={() => {
+                setOpenAccessOnly((v) => !v);
+                notice(openAccessOnly ? "필터 해제: 전체 자료" : "필터 적용: OPEN ACCESS만 보기");
+              }}
+              title="Open Access 필터"
+            >
+              <ListFilter size={12} />
+              <span>필터</span>
+            </button>
+          </div>
         </div>
 
-        <div className="jenni-cit-results">
-          {items.map((item) => {
-            const saved = j.savedCitationIds.includes(item.id);
-            return (
-              <div key={item.id} className="jenni-cit-card">
-                <div className="jenni-cit-badges">
-                  <span className="jenni-cit-badge">{item.type}</span>
-                  {item.impactFactor && <span className="jenni-cit-badge">{item.impactFactor}</span>}
-                  {item.openAccess && <span className="jenni-cit-badge mod-oa">OPEN ACCESS</span>}
-                </div>
-                <div className="jenni-cit-title">{item.title}</div>
-                <div className="jenni-cit-meta">
-                  {item.authors} · {item.venue} · {item.year}
-                </div>
-                <p className="jenni-cit-abstract">{item.abstract}</p>
-                <div className="jenni-cit-card-actions">
-                  <button
-                    type="button"
-                    className="jenni-mini-primary-btn"
-                    onClick={() => insertCitation(item.inlineLabel, item.id)}
-                  >
-                    인용
-                  </button>
-                  <button
-                    type="button"
-                    className={cx("jenni-mini-ghost-btn", saved && "is-active")}
-                    onClick={() => toggleSaveCitation(item.id)}
-                  >
-                    <Bookmark size={12} /> {saved ? "저장됨" : "저장"}
-                  </button>
-                  <button
-                    type="button"
-                    className="jenni-mini-ghost-btn"
-                    onClick={() => notice(`"${item.title}" 원문 보기 (더미)`)}
-                  >
-                    <ExternalLink size={12} /> 보기
-                  </button>
-                </div>
+        <div className="jn-cit-results">
+          {items.length === 0 ? (
+            <div className="jn-cit-empty">일치하는 인용 자료가 없습니다.</div>
+          ) : (
+            items.map((item) => (
+              <div key={item.id} className="jn-cit-result-item">
+                <CitationCardView
+                  item={item}
+                  variant="list"
+                  onAfterInsert={() => jenniUi.set({ citationSearchOpen: false })}
+                />
               </div>
-            );
-          })}
+            ))
+          )}
         </div>
 
-        <div className="jenni-cit-footer">
-          <button
-            type="button"
-            className="jenni-mini-ghost-btn"
-            onClick={() => notice("사용자 정의 인용 추가 (추후 연결 예정)")}
-          >
-            <Plus size={13} /> 사용자 정의 인용 추가
-          </button>
-        </div>
+        {customOpen ? (
+          <div className="jn-cit-custom-form">
+            <input
+              type="text"
+              placeholder="자료 제목"
+              value={customTitle}
+              onChange={(e) => setCustomTitle(e.target.value)}
+            />
+            <div className="jn-cit-custom-row">
+              <input
+                type="text"
+                placeholder="저자 (예: 홍길동)"
+                value={customAuthor}
+                onChange={(e) => setCustomAuthor(e.target.value)}
+              />
+              <input
+                type="text"
+                placeholder="연도"
+                value={customYear}
+                onChange={(e) => setCustomYear(e.target.value)}
+                style={{ width: 72 }}
+              />
+            </div>
+            <div className="jn-cit-custom-actions">
+              <button type="button" className="jenni-mini-ghost-btn" onClick={() => setCustomOpen(false)}>
+                취소
+              </button>
+              <button type="button" className="jenni-mini-primary-btn" onClick={handleAddCustom}>
+                추가
+              </button>
+            </div>
+          </div>
+        ) : (
+          <div className="jn-cit-footer">
+            <button
+              type="button"
+              className="jn-cit-footer-btn"
+              onClick={() => setCustomOpen(true)}
+            >
+              <Plus size={13} />
+              <span>사용자 정의 인용 추가</span>
+            </button>
+          </div>
+        )}
       </div>
     </div>
   );
 }
 
 /* ------------------------------------------------------------------ */
-/* 4. Citation Detail Popover (인용 칩 클릭 카드)                       */
+/* 4. Citation Detail Popover (인용 칩 클릭 카드 — Image 3 top-left)     */
 /* ------------------------------------------------------------------ */
 
 function CitationDetailPopover() {
   const j = useStore(jenniUi);
   const { item, rect } = j.activeCitation!;
-  const saved = j.savedCitationIds.includes(item.id);
-  const [narrative, setNarrative] = useState(false);
 
   const style: React.CSSProperties = rect
     ? {
-        top: Math.min(window.innerHeight - 310, Math.max(56, rect.top)),
-        left: Math.min(window.innerWidth - 380, Math.max(24, rect.left)),
+        top: Math.min(window.innerHeight - 340, Math.max(56, rect.top)),
+        left: Math.min(window.innerWidth - 390, Math.max(24, rect.left)),
       }
     : { top: "24%", left: "50%", transform: "translateX(-50%)" };
 
   return (
     <div className="jenni-popover-backdrop" onClick={closeCitationPopover}>
-      <div className="jenni-cit-detail-popover" style={style} onClick={(e) => e.stopPropagation()}>
-        <div className="jenni-cit-detail-top">
-          <div className="jenni-cit-badges">
-            <span className="jenni-cit-badge">{item.type}</span>
-            {item.impactFactor && <span className="jenni-cit-badge">{item.impactFactor}</span>}
-            {item.openAccess && <span className="jenni-cit-badge mod-oa">OPEN ACCESS</span>}
-          </div>
-          <button type="button" className="jenni-panel-icon-btn" onClick={closeCitationPopover}>
-            <X size={14} />
-          </button>
-        </div>
-
-        <div className="jenni-cit-title">{item.title}</div>
-        <div className="jenni-cit-meta">
-          {item.authors} · {item.venue} ({item.year})
-        </div>
-        <div className="jenni-cit-format-preview">
-          표기: <code>{narrative ? item.narrativeLabel : item.inlineLabel}</code>
-        </div>
-        <p className="jenni-cit-abstract">{item.abstract}</p>
-
-        <div className="jenni-cit-card-actions">
-          <button
-            type="button"
-            className={cx("jenni-mini-ghost-btn", saved && "is-active")}
-            onClick={() => toggleSaveCitation(item.id)}
-          >
-            <Bookmark size={12} /> {saved ? "저장됨" : "저장"}
-          </button>
-          <button
-            type="button"
-            className="jenni-mini-ghost-btn"
-            onClick={() => notice("인용 메타데이터 편집 (더미)")}
-          >
-            <Pencil size={12} /> 편집
-          </button>
-          <button
-            type="button"
-            className={cx("jenni-mini-ghost-btn", narrative && "is-active")}
-            onClick={() => setNarrative((v) => !v)}
-          >
-            <BookOpen size={12} /> {narrative ? "괄호형" : "서술형"}
-          </button>
-          <button
-            type="button"
-            className="jenni-mini-ghost-btn"
-            onClick={() => notice(`"${item.title}" 원문 보기 (더미)`)}
-          >
-            <ExternalLink size={12} /> 보기
-          </button>
-        </div>
+      <div className="jn-cit-detail-popover" style={style} onClick={(e) => e.stopPropagation()}>
+        <CitationCardView item={item} variant="inline" onClose={closeCitationPopover} />
       </div>
     </div>
   );

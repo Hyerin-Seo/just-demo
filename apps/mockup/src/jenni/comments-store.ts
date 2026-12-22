@@ -1,4 +1,5 @@
 import { createStore } from "../app/store";
+import { createVibeDocsSeedThreads } from "./vibe-docs-report";
 
 export type CommentAuthorRole = "user" | "research" | "reference" | "resource";
 
@@ -6,6 +7,12 @@ export interface CommentEvidenceItem {
   label: string;
   excerpt: string;
   sourceType: "research" | "reference" | "resource";
+  kindLabel?: string;
+  author?: string;
+  year?: string;
+  citationText?: string;
+  /** Vault file path (e.g. `3. 자료/레퍼런스 논문.pdf`) opened in the center workspace on click */
+  vaultPath?: string;
 }
 
 export interface CommentReply {
@@ -13,6 +20,14 @@ export interface CommentReply {
   author: string;
   authorRole?: CommentAuthorRole;
   body: string;
+  /** Context sources attached when this prompt/reply was sent */
+  attachedSources?: string[];
+  /** Optional candidate sentence generated that can be adopted into the document */
+  draftText?: string;
+  /** Strictly ONE reply per thread is currently adopted (ON/OFF) */
+  adopted?: boolean;
+  /** Remembers whether this reply was ever adopted (for history dot rail) */
+  wasAdopted?: boolean;
   evidence?: CommentEvidenceItem[];
   createdAt: number;
   reactions?: string[];
@@ -33,6 +48,12 @@ export interface CommentThread {
   nodeId?: string;
   /** Quoted text of the block / selection / node */
   quote?: string;
+  /** Jenni-style section/sentence prompt memo (editable bullet list) */
+  memo?: string;
+  /** Selected context source labels for this thread's memo */
+  contextSources?: string[];
+  /** True when created as an inline blank-line slot memo */
+  isSlotMemo?: boolean;
   resolved: boolean;
   replies: CommentReply[];
 }
@@ -79,7 +100,7 @@ export interface CommentsState {
   workingByThread: Record<string, ManagerWorkState>;
 }
 
-const STORAGE_KEY = "just-demo:comments:v3";
+const STORAGE_KEY = "just-demo:comments:v8";
 const DEMO_DOC_PATH = "시대별 서양 미술 작품을 통한 서양 문화와 역사의 분석.md";
 
 function createInitialSeedThreads(): CommentThread[] {
@@ -94,6 +115,15 @@ function createInitialSeedThreads(): CommentThread[] {
       lineFrom: 3,
       lineTo: 3,
       quote: "변화가 서양 사회의 형성과 변동을 어떻게 반영하는지 살펴보고자 한다.",
+      memo: `- 시대별 서양 미술 작품을 문화사 분석의 자료로 설정
+- 미술 양식 변화와 사회·역사적 맥락의 연관성 제시
+- 기존 시도되었던 연구 사례 제시
+- 연구 범위와 분석 관점 명료화`,
+      contextSources: [
+        "배재한 (2015) · 서양 미술 양식의 변천",
+        "르네상스~인상주의 도판 비교.png",
+        "EBS 서양미술사 다큐 — 시대의 눈",
+      ],
       resolved: false,
       replies: [
         {
@@ -104,9 +134,14 @@ function createInitialSeedThreads(): CommentThread[] {
           body: "배재한(2015)과 Gorin 외(2025, p 3) 두 편을 교차 확인해 미술 양식을 '사회 변동의 시각적 기록'으로 설정하는 근거를 확보했습니다.",
           evidence: [
             {
-              label: "배재한(2015) + Gorin 외(2025) 교차 검증 완료",
-              excerpt: "양식 변천↔사회 구조 + 동시대 해석 프레임 연결",
+              label: "서양 미술 양식의 변천과 사회 구조의 상호작용 연구",
+              excerpt: "미술 양식 변천을 당대 사회 구조·종교·정치 변동의 시각적 기록으로 설정하는 핵심 논지 및 Gorin 외(2025, p 3) 교차 검증 완료.",
               sourceType: "research",
+              kindLabel: "학술 논문 · PDF",
+              author: "배재한 · 한국미술사학보",
+              year: "2015",
+              citationText: "(배재한, 2015)",
+              vaultPath: "3. 자료/레퍼런스 논문.pdf",
             },
           ],
           reactions: [],
@@ -125,11 +160,49 @@ function createInitialSeedThreads(): CommentThread[] {
           authorRole: "resource",
           createdAt: now - 9 * min,
           body: "볼트의 '문헌 참고 자료 모음.zip' 요약 노트와 충돌 없는지 대조하고 다음 문장과 자연스럽게 연결해 두었습니다.",
+          draftText: "변화가 서양 사회의 역사와 문화를 어떻게 보여주는지 알아보고자 한다.",
+          adopted: false,
           evidence: [
             {
-              label: "문헌 참고 자료 모음.zip 대조 및 보조 자료 분리",
-              excerpt: "직접 인용 가능 학술 논문 6편 분류 완료",
+              label: "문헌 참고 자료 모음 · 직접 인용 학술 논문 6편 분류",
+              excerpt: "볼트 내 비공식 스크랩을 보조 자료로 분리하고 동료 심사 학술 논문 6편만 직접 인용 풀로 정리했습니다.",
               sourceType: "resource",
+              kindLabel: "볼트 문서 · PDF",
+              author: "리소스 매니저 정리",
+              year: "2026",
+              citationText: "(Gorin 외, 2025, p 3)",
+              vaultPath: "3. 자료/레퍼런스 논문.pdf",
+            },
+          ],
+          reactions: [],
+        },
+        {
+          id: "rep-seed-1d",
+          author: "You",
+          authorRole: "user",
+          createdAt: now - 5 * min,
+          body: "@레퍼런스 매니저 초안이 좀 평이한데 '사회 형성과 변동'을 반영한다는 학술적 어조로 다듬어줘",
+          attachedSources: ["배재한 (2015) · 서양 미술 양식의 변천", "Gorin 외 (2025) · 시각적 기록과 해석"],
+          reactions: [],
+        },
+        {
+          id: "rep-seed-1e",
+          author: "레퍼런스 매니저",
+          authorRole: "reference",
+          createdAt: now - 4 * min,
+          body: "배재한(2015)과 Gorin 외(2025) 논지를 반영해 서론 핵심 문장으로 다듬었습니다.",
+          draftText: "변화가 서양 사회의 형성과 변동을 어떻게 반영하는지 살펴보고자 한다.",
+          adopted: true,
+          evidence: [
+            {
+              label: "Visual Historical Sources & Contemporary Framing",
+              excerpt: "배재한(2015)과 Gorin 외(2025) 논지를 교차 조합해 서론 1차 채택 문장을 구성했습니다.",
+              sourceType: "reference",
+              kindLabel: "학술 논문 · PDF",
+              author: "Gorin, Heblich & Zylberberg",
+              year: "2025",
+              citationText: "(Gorin 외, 2025, p 3)",
+              vaultPath: "3. 자료/레퍼런스 논문.pdf",
             },
           ],
           reactions: [],
@@ -162,9 +235,14 @@ function createInitialSeedThreads(): CommentThread[] {
           body: "References 후보 6편(Cooper 2025, Stamos 2024, Gaimster 2012 등) 모두 동료 심사 기준 충족을 확인했습니다.",
           evidence: [
             {
-              label: "KCI · SSCI · 단행본 6편 통과 (비학술 3건 제외)",
-              excerpt: "APA 7th 출처 품질 검증 완료",
+              label: "KCI · SSCI · 단행본 6편 동료 심사 기준 검증 완료",
+              excerpt: "Cooper(2025), Stamos(2024), Gaimster(2012), Haward(2018) 등 6편 통과, 비학술 스크랩 3건 제외.",
               sourceType: "reference",
+              kindLabel: "참고문헌 검증 · PDF",
+              author: "Cooper, Stamos, Gaimster 외",
+              year: "2025",
+              citationText: "(Cooper, 2025, p 4)",
+              vaultPath: "3. 자료/레퍼런스 논문.pdf",
             },
           ],
           reactions: [],
@@ -195,17 +273,28 @@ function createInitialSeedThreads(): CommentThread[] {
 }
 
 function loadThreads(): CommentThread[] {
+  const vibeSeeds = createVibeDocsSeedThreads();
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const seeded = createInitialSeedThreads();
+      const seeded = [...createInitialSeedThreads(), ...vibeSeeds];
       saveThreads(seeded);
       return seeded;
     }
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) && parsed.length > 0 ? parsed : createInitialSeedThreads();
+    if (Array.isArray(parsed) && parsed.length > 0) {
+      const existingIds = new Set((parsed as CommentThread[]).map((t) => t.id));
+      const missingVibe = vibeSeeds.filter((t) => !existingIds.has(t.id));
+      if (missingVibe.length > 0) {
+        const merged = [...(parsed as CommentThread[]), ...missingVibe];
+        saveThreads(merged);
+        return merged;
+      }
+      return parsed as CommentThread[];
+    }
+    return [...createInitialSeedThreads(), ...vibeSeeds];
   } catch {
-    return createInitialSeedThreads();
+    return [...createInitialSeedThreads(), ...vibeSeeds];
   }
 }
 
@@ -277,6 +366,46 @@ export function closeCommentPopover() {
   commentsStore.set({ draft: null, activePopover: null });
 }
 
+export function createSlotMemoThread(
+  target: Omit<CommentThread, "id" | "resolved" | "replies" | "pinNumber">,
+  memo: string,
+  contextSources: string[] = [],
+  escalateToManagers = false,
+): CommentThread | null {
+  const trimmed = memo.trim();
+  if (!trimmed) return null;
+  const cur = commentsStore.get().threads;
+  const maxPin = cur.reduce((m, t) => Math.max(m, t.pinNumber ?? 0), 0);
+  const thread: CommentThread = {
+    ...target,
+    id: `cmt-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    pinNumber: maxPin + 1,
+    memo: trimmed,
+    contextSources,
+    isSlotMemo: true,
+    resolved: false,
+    replies: [
+      {
+        id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        author: "You",
+        authorRole: "user",
+        body: escalateToManagers
+          ? `@레퍼런스 매니저 이 빈칸 메모를 바탕으로 초안을 제안해줘:\n${trimmed}`
+          : `[빈칸 메모] ${trimmed}`,
+        attachedSources: contextSources.length > 0 ? contextSources : undefined,
+        createdAt: Date.now(),
+        reactions: [],
+      },
+    ],
+  };
+  setThreads([thread, ...cur]);
+  commentsStore.set({ selectedThreadId: thread.id });
+  if (escalateToManagers) {
+    triggerManagerReply(thread.id, `@레퍼런스 매니저 ${trimmed}`, contextSources);
+  }
+  return thread;
+}
+
 export function createCommentThread(
   target: Omit<CommentThread, "id" | "resolved" | "replies" | "pinNumber">,
   body: string,
@@ -334,15 +463,21 @@ function detectMentionedManager(body: string): { author: string; role: CommentAu
   };
 }
 
-function triggerManagerReply(threadId: string, userText: string) {
+function triggerManagerReply(threadId: string, userText: string, attachedSources?: string[]) {
   clearWorkTimers(threadId);
   const mgr = detectMentionedManager(userText);
   const cleanAsk = userText.replace(/@(리서치|레퍼런스|리소스)\s*매니저\s*/g, "").trim();
+  const sources = attachedSources && attachedSources.length > 0 ? attachedSources : [];
+  const sourceLabel = sources.length > 0 ? sources.slice(0, 3).join(" · ") : null;
 
   commentsStore.set({
     workingByThread: {
       ...commentsStore.get().workingByThread,
-      [threadId]: { role: mgr.role, author: mgr.author, step: mgr.steps[0] },
+      [threadId]: {
+        role: mgr.role,
+        author: mgr.author,
+        step: sourceLabel ? `[${sourceLabel}] 대조 중...` : mgr.steps[0],
+      },
     },
   });
 
@@ -360,19 +495,39 @@ function triggerManagerReply(threadId: string, userText: string) {
     clearWorkTimers(threadId);
     const nextWorking = { ...commentsStore.get().workingByThread };
     delete nextWorking[threadId];
+    const targetThread = commentsStore.get().threads.find((t) => t.id === threadId);
+    const baseQuote = (targetThread?.quote ?? "").trim();
+    const draftText =
+      /시각\s*사료|시각적/.test(cleanAsk)
+        ? "변화가 시각 사료로서 서양 사회의 구조적 형성과 역사적 변동을 어떻게 반영하는지 규명하고자 한다."
+        : cleanAsk
+          ? baseQuote
+            ? `${baseQuote.replace(/\.$/, "")} (${cleanAsk.slice(0, 26)} 관점 반영).`
+            : `${cleanAsk}을 반영해 정리한 문장 초안입니다.`
+          : baseQuote
+            ? `${baseQuote.replace(/\.$/, "")} — 선행 연구 근거를 바탕으로 규명하고자 한다.`
+            : undefined;
+
     const aiReply: CommentReply = {
       id: `rep-ai-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
       author: mgr.author,
       authorRole: mgr.role,
       createdAt: Date.now(),
       body: cleanAsk
-        ? `"${cleanAsk.slice(0, 44)}" 요청을 반영해 근거와 논리 연결을 다시 정리했습니다. 원하시면 본문 문장에도 바로 반영해 드릴 수 있습니다.`
-        : "호출하신 문장의 근거 출처와 논리 연결을 재검토했습니다. 추가로 교체하거나 보강할 자료가 있으면 말씀해 주세요.",
+        ? `"${cleanAsk.slice(0, 44)}" 요청${sourceLabel ? `과 첨부 소스(${sources.length}개)` : ""}를 반영해 정리했습니다. 마음에 드시면 본문에 바로 채택해 보세요.`
+        : "호출하신 문장의 근거 출처와 논리 연결을 재검토했습니다. 아래 초안을 본문에 바로 채택할 수 있습니다.",
+      draftText,
+      adopted: false,
       evidence: [
         {
-          label: mgr.actionLabel,
-          excerpt: "자동 근거·논리 검토 결과",
+          label: sourceLabel ? `소스 반영: ${sourceLabel}` : mgr.actionLabel,
+          excerpt: "자동 근거·논리 검토 결과 — 클릭해 원문 PDF를 가운데 화면에서 바로 확인할 수 있습니다.",
           sourceType: mgr.role === "user" ? "reference" : mgr.role,
+          kindLabel: "학술 자료 · PDF",
+          author: mgr.author,
+          year: "2025",
+          citationText: "(Gorin 외, 2025, p 3)",
+          vaultPath: "3. 자료/레퍼런스 논문.pdf",
         },
       ],
       reactions: [],
@@ -382,19 +537,26 @@ function triggerManagerReply(threadId: string, userText: string) {
     );
     saveThreads(updated);
     commentsStore.set({ threads: updated, workingByThread: nextWorking });
-  }, 1950);
+  }, 1800);
 
   workingTimers.set(threadId, [t1, t2]);
 }
 
-export function addCommentReply(threadId: string, body: string, sendToAi = false) {
+export function addCommentReply(
+  threadId: string,
+  body: string,
+  sendToAi = false,
+  attachedSources?: string[],
+) {
   const trimmed = body.trim();
   if (!trimmed) return;
+  const sources = attachedSources && attachedSources.length > 0 ? [...attachedSources] : undefined;
   const reply: CommentReply = {
     id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
     author: "You",
     authorRole: "user",
     body: trimmed,
+    attachedSources: sources,
     createdAt: Date.now(),
     reactions: [],
   };
@@ -404,10 +566,10 @@ export function addCommentReply(threadId: string, body: string, sendToAi = false
   setThreads(next);
 
   const shouldAiReply =
-    sendToAi || /@(리서치|레퍼런스|리소스|Jenni|AI)/i.test(trimmed);
+    sendToAi || Boolean(sources?.length) || /@(리서치|레퍼런스|리소스|Jenni|AI)/i.test(trimmed);
 
   if (shouldAiReply) {
-    triggerManagerReply(threadId, trimmed);
+    triggerManagerReply(threadId, trimmed, sources);
   }
 }
 
@@ -453,6 +615,134 @@ export function toggleCommentReaction(threadId: string, replyId: string, emoji: 
     };
   });
   setThreads(next);
+}
+
+export function updateThreadMemo(threadId: string, memo: string) {
+  const next = commentsStore.get().threads.map((t) =>
+    t.id === threadId ? { ...t, memo } : t,
+  );
+  setThreads(next);
+}
+
+export function toggleThreadContextSource(threadId: string, sourceLabel: string) {
+  const next = commentsStore.get().threads.map((t) => {
+    if (t.id !== threadId) return t;
+    const cur = t.contextSources ?? [];
+    const has = cur.includes(sourceLabel);
+    return {
+      ...t,
+      contextSources: has ? cur.filter((s) => s !== sourceLabel) : [...cur, sourceLabel],
+    };
+  });
+  setThreads(next);
+}
+
+export function markReplyAdopted(threadId: string, replyId: string, nextQuote?: string) {
+  const next = commentsStore.get().threads.map((t) => {
+    if (t.id !== threadId) return t;
+    const target = t.replies.find((r) => r.id === replyId);
+    const turningOff = Boolean(target?.adopted);
+    return {
+      ...t,
+      quote: !turningOff && nextQuote ? nextQuote : t.quote,
+      replies: t.replies.map((r) => {
+        if (r.id === replyId) {
+          return {
+            ...r,
+            adopted: !turningOff,
+            wasAdopted: r.wasAdopted || !turningOff,
+          };
+        }
+        return { ...r, adopted: false };
+      }),
+    };
+  });
+  setThreads(next);
+}
+
+/**
+ * Trigger AI managers from the Jenni-style Memo Card `[생성]` button.
+ * Reads the thread's editable memo bullets + selected context sources and posts an adoptable draft.
+ */
+export function generateFromThreadMemo(threadId: string) {
+  clearWorkTimers(threadId);
+  const thread = commentsStore.get().threads.find((t) => t.id === threadId);
+  if (!thread) return;
+
+  const memoLines = (thread.memo ?? "")
+    .split("\n")
+    .map((l) => l.replace(/^[-*•]\s*/, "").trim())
+    .filter(Boolean);
+  const sources = thread.contextSources ?? [];
+  const sourceSummary = sources.length > 0 ? sources.slice(0, 3).join(" · ") : "현재 문서 문맥";
+
+  commentsStore.set({
+    workingByThread: {
+      ...commentsStore.get().workingByThread,
+      [threadId]: {
+        role: "research",
+        author: "리서치 매니저",
+        step: `메모 조건(${memoLines.length || 1}개) + [${sourceSummary}] 대조 중...`,
+      },
+    },
+  });
+
+  const t1 = window.setTimeout(() => {
+    if (!commentsStore.get().workingByThread[threadId]) return;
+    commentsStore.set({
+      workingByThread: {
+        ...commentsStore.get().workingByThread,
+        [threadId]: {
+          role: "reference",
+          author: "레퍼런스 매니저",
+          step: "메모 의도에 맞춰 채택 가능한 문장 초안 정리 중...",
+        },
+      },
+    });
+  }, 950);
+
+  const t2 = window.setTimeout(() => {
+    clearWorkTimers(threadId);
+    const nextWorking = { ...commentsStore.get().workingByThread };
+    delete nextWorking[threadId];
+
+    const latestFocus = memoLines[memoLines.length - 1] ?? "핵심 논지와 관점 명료화";
+    const baseQuote = (thread.quote ?? "").trim();
+    const generatedDraft =
+      memoLines.some((l) => /시각\s*사료|시각적/.test(l))
+        ? "변화가 시각 사료로서 서양 사회의 구조적 형성과 역사적 변동을 어떻게 반영하는지 규명하고자 한다."
+        : memoLines.some((l) => /사례|비교|선행/.test(l))
+          ? "변화가 선행 연구의 문화사적 분석 틀 속에서 서양 사회의 형성과 변동을 어떻게 반영하는지 실증적으로 살펴보고자 한다."
+          : baseQuote
+            ? `${baseQuote.replace(/\.$/, "")} — ${latestFocus.slice(0, 22)} 관점을 중심으로 규명하고자 한다.`
+            : `${latestFocus}을 중심으로 핵심 논지를 정리한 초안입니다.`;
+
+    const aiReply: CommentReply = {
+      id: `rep-gen-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      author: "레퍼런스 매니저",
+      authorRole: "reference",
+      createdAt: Date.now(),
+      body: `작성하신 메모(${memoLines.length || 1}개 항목)와 선택한 컨텍스트를 바탕으로 새 문장 초안을 생성했습니다. 마음에 드시면 바로 본문에 채택해 보세요.`,
+      draftText: generatedDraft,
+      adopted: false,
+      evidence: [
+        {
+          label: `컨텍스트 반영: ${sourceSummary}`,
+          excerpt: memoLines.join(" / ") || "설계 메모 기준 생성",
+          sourceType: "reference",
+        },
+      ],
+      reactions: [],
+    };
+
+    const updated = commentsStore.get().threads.map((t) =>
+      t.id === threadId ? { ...t, replies: [...t.replies, aiReply] } : t,
+    );
+    saveThreads(updated);
+    commentsStore.set({ threads: updated, workingByThread: nextWorking });
+  }, 1900);
+
+  workingTimers.set(threadId, [t1, t2]);
 }
 
 export function formatRelativeTime(ts: number): string {

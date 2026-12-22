@@ -1,10 +1,10 @@
 import { useEffect, useRef, useState } from "react";
-import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, FilePlus2, ShieldCheck, Bot, MessageCircle, Users, Globe } from "lucide-react";
+import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, ShieldCheck, MessageCircle, Users, Globe } from "lucide-react";
 import { Workspace, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
 import { installHoverPreview } from "@just-demo/editor";
-import { createNewNote, currentVault, explorer, layout, openExternalUrl, openLinkText, settings, useStore, vault, viewFor } from "./store";
+import { currentVault, explorer, layout, openExternalUrl, openLinkText, settings, useStore, vault, viewFor } from "./store";
 import { commands, installHotkeys, openCommandPalette, openQuickSwitcher } from "./commands";
 import { CUSTOM_CODE_BLOCKS, CUSTOM_EMBED_TYPES, LeafView } from "./views";
 import { mountOutlineEmbed } from "../outline/outline-embed";
@@ -13,6 +13,7 @@ import { LeftSidebar } from "./sidebars";
 import { VaultChooser, VaultProfile } from "./vault-switcher";
 import { SettingsModal } from "./settings-modal";
 import { RightAiPanel } from "../jenni/RightAiPanel";
+import { FloatingAiChatBar } from "../jenni/FloatingAiChatBar";
 import { JenniModalHost } from "../jenni/Modals";
 import { CommentPopoverHost } from "../jenni/CommentOverlay";
 import { commentsStore } from "../jenni/comments-store";
@@ -20,6 +21,7 @@ import { jenniUi } from "../jenni/store";
 
 function titleOf(view: ViewState): string {
   if (view.type === "webviewer") return String(view.title || view.url || "Web Viewer");
+  if (view.type === "source-reader") return String(view.title || "원문 뷰어");
   if (view.type === "empty" || !view.path) return "New tab";
   const f = vault.getFileByPath(view.path);
   if (!f) return view.path.split("/").pop() ?? view.path;
@@ -28,6 +30,7 @@ function titleOf(view: ViewState): string {
 
 function iconOf(view: ViewState) {
   if (view.type === "webviewer") return <Globe />;
+  if (view.type === "source-reader") return <FileText />;
   // Obsidian hides the icon of markdown and empty tabs in the main area.
   if (view.type === "markdown" || view.type === "empty") return null;
   if (view.type === "image") return <ImageIcon />;
@@ -95,7 +98,9 @@ export function App() {
     };
     update();
     const offLayout = layout.subscribe(update);
-    const offVault = vault.subscribe(update);
+    const offVault = vault.subscribe((e) => {
+      if (e.type === "rename" || e.type === "delete") update();
+    });
     return () => {
       offLayout();
       offVault();
@@ -183,29 +188,11 @@ export function App() {
               <button className="clickable-icon side-dock-ribbon-action" aria-label="Open quick switcher" title="Open quick switcher" onClick={openQuickSwitcher}>
                 <Files />
               </button>
-              <button className="clickable-icon side-dock-ribbon-action" aria-label="Create new note" title="Create new note" onClick={() => createNewNote("current")}>
-                <FilePlus2 />
-              </button>
               <button className="clickable-icon side-dock-ribbon-action" aria-label="새 아웃라인" title="새 아웃라인" onClick={() => createNewOutline()}>
                 <ListTree />
               </button>
               <button className="clickable-icon side-dock-ribbon-action" aria-label="Open command palette" title="Open command palette" onClick={openCommandPalette}>
                 <Command />
-              </button>
-              <button
-                className={cx("clickable-icon side-dock-ribbon-action", s.rightOpen && j.rightPanelMode === "chat" && "is-active")}
-                aria-label="AI 채팅 열기/닫기"
-                title="AI 채팅 열기/닫기"
-                onClick={() => {
-                  if (s.rightOpen && j.rightPanelMode === "chat") {
-                    settings.set({ rightOpen: false });
-                  } else {
-                    settings.set({ rightOpen: true });
-                    jenniUi.set({ rightPanelMode: "chat" });
-                  }
-                }}
-              >
-                <Bot />
               </button>
               <button
                 className={cx("clickable-icon side-dock-ribbon-action gb-ribbon-comment-btn", s.rightOpen && j.rightPanelMode === "comments" && "is-active")}
@@ -303,6 +290,7 @@ export function App() {
                 }
               }}
             />
+            <FloatingAiChatBar />
           </div>
 
           {s.rightOpen && (

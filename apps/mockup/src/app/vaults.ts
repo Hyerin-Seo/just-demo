@@ -6,6 +6,7 @@
  * A vault opens in its own browser tab (`?vault=<id>`), as Obsidian opens each vault in its own window.
  */
 import { Vault } from "@just-demo/vault";
+import { idbDeleteVaultSnapshot, idbPutVaultSnapshot, idbRenameVaultSnapshot } from "./vault-idb";
 
 export interface VaultEntry {
   id: string;
@@ -86,14 +87,14 @@ export function vaultNameError(name: string, exceptId?: string): string | null {
   return null;
 }
 
-/** Save a new vault (empty, or with files) and add it to the list. */
-export function addVault(name: string, location: string, vault?: Vault): VaultEntry {
+/** Save a new vault (empty, or with files) into IndexedDB and add it to the list. */
+export async function addVault(name: string, location: string, vault?: Vault): Promise<VaultEntry> {
   const r = readRegistry();
   const entry: VaultEntry = { id: newVaultId(), name: name.trim(), location, ts: Date.now() };
   const v = vault ?? new Vault({ name: entry.name });
   v.name = entry.name;
-  // Throws on a full storage, before the vault is listed.
-  storage?.setItem(vaultKeyPrefix(entry.id) + "vault", JSON.stringify(v.toSnapshot()));
+  // Write to IndexedDB (hundreds of MB ~ GB capacity) before listing the vault.
+  await idbPutVaultSnapshot(vaultKeyPrefix(entry.id) + "vault", v.toSnapshot());
   r.vaults.push(entry);
   writeRegistry(r);
   return entry;
@@ -110,6 +111,7 @@ export function renameVault(id: string, name: string, currentId: string): string
   entry.name = name.trim();
   // Keep the saved vault's own name in step (Obsidian: the vault name is its folder name).
   const key = vaultKeyPrefix(id) + "vault";
+  void idbRenameVaultSnapshot(key, entry.name);
   try {
     const raw = storage?.getItem(key);
     if (raw) storage?.setItem(key, JSON.stringify({ ...JSON.parse(raw), name: entry.name }));
@@ -130,6 +132,7 @@ export function removeVault(id: string, currentId: string): string | null {
   r.vaults = r.vaults.filter((v) => v.id !== id);
   if (r.last === id) r.last = currentId;
   writeRegistry(r);
+  void idbDeleteVaultSnapshot(vaultKeyPrefix(id) + "vault");
   if (storage && id !== DEMO_VAULT_ID) {
     const prefix = vaultKeyPrefix(id);
     for (const k of Object.keys(storage)) if (k.startsWith(prefix)) storage.removeItem(k);

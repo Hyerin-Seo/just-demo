@@ -4,6 +4,12 @@ import referencePdf from "./sample-assets/reference-paper.pdf?inline";
 import chimeWav from "./sample-assets/chime.wav?inline";
 import { DEMO_ARTICLE_CONTENT, DEMO_ARTICLE_PATH } from "./jenni/useInlineGhost";
 import { OBSIDIAN_DOCS_FILES } from "./jenni/obsidian-docs-sample";
+import {
+  VIBE_DOCS_OUTLINE_CONTENT,
+  VIBE_DOCS_OUTLINE_PATH,
+  VIBE_DOCS_REPORT_CONTENT,
+  VIBE_DOCS_REPORT_PATH,
+} from "./jenni/vibe-docs-report";
 
 const DAY = 86_400_000;
 const BASE = Date.UTC(2026, 11, 1, 9, 0, 0);
@@ -55,6 +61,8 @@ const outline = JSON.stringify(
 );
 
 const files: Array<[string, string, number?]> = [
+  [VIBE_DOCS_OUTLINE_PATH, VIBE_DOCS_OUTLINE_CONTENT, BASE + 24 * DAY],
+  [VIBE_DOCS_REPORT_PATH, VIBE_DOCS_REPORT_CONTENT, BASE + 25 * DAY],
   ...OBSIDIAN_DOCS_FILES.map(([p, c], i): [string, string, number] => [p, c, BASE + (16 + i) * DAY]),
   [DEMO_ARTICLE_PATH, DEMO_ARTICLE_CONTENT, BASE + 15 * DAY],
   [

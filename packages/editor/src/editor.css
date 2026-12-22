@@ -55,6 +55,7 @@
   font-family: var(--font-text);
   font-size: var(--font-text-size);
   line-height: var(--line-height-normal);
+  overflow: visible !important;
 }
 .markdown-source-view .cm-editor.cm-focused {
   outline: none;
@@ -1466,7 +1467,7 @@
   position: absolute;
   top: 0;
   left: 0;
-  z-index: 4;
+  z-index: 20;
   display: flex;
   align-items: center;
   gap: 2px;
@@ -1485,7 +1486,7 @@
   width: 22px;
   height: 24px;
   border-radius: var(--radius-s);
-  color: var(--text-faint);
+  color: var(--text-muted);
   cursor: var(--cursor, pointer);
 }
 .cm-block-handle-button svg {

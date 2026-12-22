@@ -397,7 +397,7 @@ button {
 /* ---------- menu (Obsidian .menu) ---------- */
 .menu {
   position: fixed;
-  z-index: 60;
+  z-index: 1400;
   min-width: 180px;
   max-width: 340px;
   padding: var(--menu-padding);

@@ -82,6 +82,7 @@ function useOutlineSession(file: TFile, debounceMs: number): Session {
       const { project } = outline.getState();
       const f = fileRef.current;
       if (!project || !vault.getFileByPath(f.path)) return;
+      propagateMirrorUpdate(f.path, project.rootNodes);
       const text = writeOutlineText(project, f.basename);
       lastWritten.current = text;
       if (vault.read(f) !== text) vault.modify(f, text);
@@ -95,9 +96,6 @@ function useOutlineSession(file: TFile, debounceMs: number): Session {
       outline.setState({
         project: { ...project, ...patch, updatedAt: Date.now() },
       });
-      if (patch.rootNodes) {
-        propagateMirrorUpdate(fileRef.current.path, patch.rootNodes);
-      }
       if (debounceMs <= 0) return flush();
       clearTimeout(timer);
       timer = window.setTimeout(flush, debounceMs);
@@ -162,7 +160,7 @@ export function OutlineLeaf({
   nonce?: number;
 }) {
   const file = vault.getFileByPath(path)!;
-  const { outline, editor, host } = useOutlineSession(file, 0);
+  const { outline, editor, host } = useOutlineSession(file, 320);
   const { project, problem } = useZustand(outline);
   const [, force] = useState(0);
 

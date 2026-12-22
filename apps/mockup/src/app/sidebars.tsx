@@ -8,9 +8,34 @@ import { explorer, layout, openFile, openSearch, settings, ui, useStore, vault, 
 import { addChatContextChip } from "../jenni/store";
 
 function useVaultVersion() {
+  const versionRef = useRef(0);
   return useSyncExternalStore(
-    useCallback((fn: () => void) => vault.subscribe(fn), []),
-    () => vault.version,
+    useCallback((fn: () => void) => {
+      let timer: number | null = null;
+      const off = vault.subscribe((e) => {
+        if (e.type !== "modify") {
+          if (timer !== null) {
+            window.clearTimeout(timer);
+            timer = null;
+          }
+          versionRef.current += 1;
+          fn();
+          return;
+        }
+        // Debounce content-only modifies so typing never re-renders the sidebar on every keystroke.
+        if (timer !== null) window.clearTimeout(timer);
+        timer = window.setTimeout(() => {
+          timer = null;
+          versionRef.current += 1;
+          fn();
+        }, 600);
+      });
+      return () => {
+        off();
+        if (timer !== null) window.clearTimeout(timer);
+      };
+    }, []),
+    () => versionRef.current,
   );
 }
 function useActivePath(): string | null {

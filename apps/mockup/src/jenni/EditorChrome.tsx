@@ -14,7 +14,7 @@ import {
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, layout, openFile, settings, ui, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
-import { addChatContextChip, jenniUi, openAiEdit, openCitationPopover } from "./store";
+import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
 import { openNewCommentPopover } from "./comments-store";
 import { triggerGhostAtCursor } from "./useInlineGhost";
 
@@ -34,6 +34,16 @@ export function EditorPromptTrigger() {
         onClick={() => jenniUi.set({ promptDrawerOpen: !j.promptDrawerOpen })}
       >
         <ListFilter size={15} />
+      </button>
+
+      <button
+        type="button"
+        className="jenni-inline-suggest-btn"
+        title="인용 검색 및 삽입 (@인용)"
+        onClick={() => jenniUi.set({ citationSearchOpen: true })}
+      >
+        <AtSign size={13} />
+        <span>인용</span>
       </button>
 
       <button
@@ -176,38 +186,76 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
   const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    const onMouseUp = () => {
-      setTimeout(() => {
-        const sel = window.getSelection();
-        if (!sel || sel.isCollapsed || !sel.rangeCount) {
-          if (jenniUi.get().selectionBar) jenniUi.set({ selectionBar: null });
-          return;
-        }
-        const text = sel.toString().trim();
-        if (!text || text.length < 2) {
-          if (jenniUi.get().selectionBar) jenniUi.set({ selectionBar: null });
-          return;
-        }
-        const anchorNode = sel.anchorNode;
-        const container = containerRef.current;
-        if (!container || !anchorNode || !container.contains(anchorNode)) {
-          return;
-        }
-        const el = anchorNode instanceof HTMLElement ? anchorNode : anchorNode.parentElement;
-        if (!el || !el.closest(".cm-content, .markdown-rendered")) return;
-        if (el.closest(".cm-ghost-inline")) return;
+    const syncSelectionBar = () => {
+      const container = containerRef.current;
+      if (!container) return;
 
-        const rect = sel.getRangeAt(0).getBoundingClientRect();
-        const words = text.split(/\s+/).filter(Boolean).length;
-        jenniUi.set({
-          selectionBar: {
-            text,
-            words,
-            top: Math.max(56, rect.top - 48),
-            left: Math.min(window.innerWidth - 420, Math.max(320, rect.left)),
-          },
-        });
-      }, 15);
+      // 1) Prefer CodeMirror 6's authoritative selection (handles Live Preview DOM re-renders on mouseup)
+      const view = activeEditor.api?.getEditorView();
+      if (view && container.contains(view.dom)) {
+        const cmSel = view.state.selection.main;
+        if (!cmSel.empty) {
+          const text = view.state.sliceDoc(cmSel.from, cmSel.to).trim();
+          if (text.length >= 2) {
+            const fromCoords = view.coordsAtPos(cmSel.from);
+            const toCoords = view.coordsAtPos(cmSel.to);
+            const anchorCoords = fromCoords ?? toCoords;
+            if (anchorCoords) {
+              const words = text.split(/\s+/).filter(Boolean).length;
+              jenniUi.set({
+                selectionBar: {
+                  text,
+                  words,
+                  top: Math.max(56, Math.min(window.innerHeight - 80, anchorCoords.top - 48)),
+                  left: Math.min(window.innerWidth - 360, Math.max(24, anchorCoords.left)),
+                },
+              });
+              return;
+            }
+          }
+        }
+      }
+
+      // 2) Fallback to DOM Selection (for Reading View `.markdown-rendered`)
+      const sel = window.getSelection();
+      if (!sel || sel.isCollapsed || !sel.rangeCount) {
+        if (jenniUi.get().selectionBar) jenniUi.set({ selectionBar: null });
+        return;
+      }
+      const text = sel.toString().trim();
+      if (!text || text.length < 2) {
+        if (jenniUi.get().selectionBar) jenniUi.set({ selectionBar: null });
+        return;
+      }
+      const anchorNode = sel.anchorNode;
+      if (!anchorNode || !container.contains(anchorNode)) {
+        return;
+      }
+      const el = anchorNode instanceof HTMLElement ? anchorNode : anchorNode.parentElement;
+      if (!el || !el.closest(".cm-content, .markdown-rendered")) return;
+      if (el.closest(".cm-ghost-inline")) return;
+
+      const rect = sel.getRangeAt(0).getBoundingClientRect();
+      if (rect.width === 0 && rect.height === 0) return;
+      const words = text.split(/\s+/).filter(Boolean).length;
+      jenniUi.set({
+        selectionBar: {
+          text,
+          words,
+          top: Math.max(56, Math.min(window.innerHeight - 80, rect.top - 48)),
+          left: Math.min(window.innerWidth - 360, Math.max(24, rect.left)),
+        },
+      });
+    };
+
+    const onMouseUp = () => {
+      setTimeout(syncSelectionBar, 30);
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      if (e.shiftKey && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown", "Home", "End"].includes(e.key)) {
+        setTimeout(syncSelectionBar, 15);
+      }
     };
 
     const attachActiveSelectionToChat = (fallbackText?: string) => {
@@ -292,14 +340,39 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
 
     document.addEventListener("mouseup", onMouseUp);
     document.addEventListener("keydown", onKeyDown);
+    document.addEventListener("keyup", onKeyUp);
     return () => {
       document.removeEventListener("mouseup", onMouseUp);
       document.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("keyup", onKeyUp);
     };
   }, [containerRef]);
 
   const bar = j.selectionBar;
   if (!bar) return null;
+
+  const quoteSelectionToChat = (fallbackText?: string) => {
+    const path = layout.getActiveTab()?.view.path ?? "";
+    const file = path ? vault.getFileByPath(path) : null;
+    const view = activeEditor.api?.getEditorView();
+    let lineRange: string | undefined;
+    let snippet = fallbackText ?? "";
+    if (view) {
+      const sel = view.state.selection.main;
+      const fromLine = view.state.doc.lineAt(sel.from).number;
+      const toLine = view.state.doc.lineAt(sel.to).number;
+      lineRange = fromLine === toLine ? `#L${fromLine}` : `#L${fromLine}-${toLine}`;
+      if (!snippet && !sel.empty) snippet = view.state.sliceDoc(sel.from, sel.to).trim();
+    }
+    addChatContextChip({
+      kind: "selection",
+      label: file ? file.name : "현재 문서",
+      path: path || undefined,
+      lineRange,
+      detail: `${path ? `${path}${lineRange ? ` ${lineRange}` : ""}\n` : ""}${snippet}`,
+    });
+    jenniUi.set({ selectionBar: null });
+  };
 
   return (
     <div
@@ -310,16 +383,9 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
     >
       <button
         type="button"
-        className="jenni-sel-btn"
-        onClick={() => jenniUi.set({ selectionBar: null, citationSearchOpen: true })}
-      >
-        <AtSign size={13} />
-        <span>인용 찾기</span>
-      </button>
-      <button
-        type="button"
         className="jenni-sel-btn is-accent"
-        onClick={() => openAiEdit(bar.text, { top: bar.top + 48, left: bar.left })}
+        title="선택 영역을 AI 채팅창에 인용 첨부 (Ctrl+L)"
+        onClick={() => quoteSelectionToChat(bar.text)}
       >
         <Sparkles size={13} />
         <span>AI 편집</span>
@@ -377,7 +443,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       <button
         type="button"
         className="jenni-sel-btn"
-        title="선택한 문장 뒤로 Jenni AI 회색 미리보기 이어쓰기 (Alt+\)"
+        title="선택한 문장 뒤로 AI 회색 미리보기 이어쓰기 (Alt+\)"
         onClick={() => {
           jenniUi.set({ selectionBar: null });
           triggerGhostAtCursor();

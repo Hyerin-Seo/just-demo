@@ -1,5 +1,6 @@
 import { createStore } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
+import { createVibeDocsLibrarySeed, VIBE_DOCS_REPORT_PATH } from "./vibe-docs-report";
 
 export type DocLibraryKind = "citation" | "web" | "pdf" | "note" | "outline" | "image";
 
@@ -15,6 +16,8 @@ export interface DocLibraryItem {
   url?: string;
   citationId?: string;
   selectedForAi: boolean;
+  /** When true, stays in the "수집함 · 후보" section until adopted/confirmed */
+  isCandidate?: boolean;
 }
 
 interface DocLibraryState {
@@ -75,12 +78,22 @@ function loadState(): Record<string, DocLibraryItem[]> {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (parsed && typeof parsed === "object") return parsed as Record<string, DocLibraryItem[]>;
+      if (parsed && typeof parsed === "object") {
+        const map = parsed as Record<string, DocLibraryItem[]>;
+        if (!map[VIBE_DOCS_REPORT_PATH]) {
+          map[VIBE_DOCS_REPORT_PATH] = createVibeDocsLibrarySeed();
+          saveState(map);
+        }
+        return map;
+      }
     }
   } catch {
     /* ignore */
   }
-  const seeded = { [DEMO_DOC_PATH]: createDemoSeed() };
+  const seeded = {
+    [DEMO_DOC_PATH]: createDemoSeed(),
+    [VIBE_DOCS_REPORT_PATH]: createVibeDocsLibrarySeed(),
+  };
   saveState(seeded);
   return seeded;
 }
@@ -121,6 +134,12 @@ export function addDocLibraryItem(docPath: string, item: Omit<DocLibraryItem, "i
     id: `lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   };
   updateDocItems(docPath, (list) => {
+    if (created.isCandidate) {
+      if (list.some((x) => x.title === created.title && x.isCandidate)) {
+        return list;
+      }
+      return [created, ...list];
+    }
     if (list.some((x) => x.insertText === created.insertText || (created.path && x.path === created.path))) {
       return list;
     }

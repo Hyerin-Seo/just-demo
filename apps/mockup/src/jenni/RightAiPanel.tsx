@@ -10,7 +10,9 @@ import {
   CornerDownRight,
   FileText,
   Folder,
+  GitCompare,
   Globe,
+  GripVertical,
   History,
   Image as ImageIcon,
   Library,
@@ -27,6 +29,9 @@ import {
   ThumbsUp,
   X,
 } from "lucide-react";
+import { EditorSelection } from "@codemirror/state";
+import { EditorView } from "@codemirror/view";
+import { setGhostSuggestion, setInlineDiff } from "@just-demo/editor";
 import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
 import { activeEditor, layout, settings, useStore, vault } from "../app/store";
@@ -45,6 +50,42 @@ import {
 } from "./store";
 import type { ChatMessage, ChatSegment, ContextChip } from "./types";
 
+function sendTextToInlineDiff(text: string) {
+  const view = activeEditor.api?.getEditorView();
+  if (!view) {
+    notice("열려 있는 문서가 없어 인라인 Diff를 띄울 수 없습니다");
+    return;
+  }
+  const sel = view.state.selection.main;
+  let from = sel.from;
+  let to = sel.to;
+  if (from === to) {
+    const line = view.state.doc.lineAt(sel.head);
+    from = line.from;
+    to = line.to;
+  }
+  const original = view.state.sliceDoc(from, to);
+  view.dispatch({
+    effects: [
+      setInlineDiff.of({
+        from,
+        to,
+        original,
+        replacement: text.trim(),
+        onAccept: () => notice("인라인 Diff를 수락해 본문에 반영했습니다"),
+        onReject: () => notice("인라인 Diff 제안을 거절했습니다"),
+      }),
+      EditorView.scrollIntoView(from, { y: "center" }),
+    ],
+  });
+  notice("본문에 인라인 Diff를 표시했습니다 — [✓] 수락 / [✕] 거절");
+}
+
+/**
+ * Preview any AI Chat insertion as Jenni AI-style gray inline Ghost Text
+ * at the target location (cursor or end of document) so the user can see
+ * exactly where it will land and explicitly click [수락 →] / Tab / → to commit.
+ */
 function insertTextIntoActiveEditor(text: string, where: "cursor" | "end" = "end") {
   const view = activeEditor.api?.getEditorView();
   if (!view) {
@@ -52,29 +93,37 @@ function insertTextIntoActiveEditor(text: string, where: "cursor" | "end" = "end
     void navigator.clipboard?.writeText(text);
     return;
   }
-  if (where === "cursor") {
-    const sel = view.state.selection.main;
-    const before = sel.from > 0 ? view.state.sliceDoc(sel.from - 1, sel.from) : "";
-    const prefix = before && before !== "\n" ? "\n" : "";
-    const insert = prefix + text;
-    view.dispatch({
-      changes: { from: sel.from, to: sel.to, insert },
-      selection: { anchor: sel.from + insert.length },
-      scrollIntoView: true,
-    });
-    view.focus();
-    notice("커서 위치에 삽입되었습니다");
-    return;
-  }
-  const end = view.state.doc.length;
-  const prefix = end > 0 && !view.state.doc.toString().endsWith("\n") ? "\n\n" : "";
+  const cleanText = text.trim();
+  if (!cleanText) return;
+
+  const pos = where === "cursor" ? view.state.selection.main.to : view.state.doc.length;
+  const charBefore = pos > 0 ? view.state.sliceDoc(pos - 1, pos) : "";
+  const prefix =
+    where === "end"
+      ? pos > 0 && charBefore !== "\n"
+        ? "\n\n"
+        : ""
+      : charBefore && charBefore !== "\n" && charBefore !== " "
+        ? " "
+        : "";
+
   view.dispatch({
-    changes: { from: end, to: end, insert: prefix + text },
-    selection: { anchor: end + prefix.length + text.length },
-    scrollIntoView: true,
+    selection: EditorSelection.cursor(pos),
+    effects: [
+      setGhostSuggestion.of({
+        pos,
+        text: prefix + cleanText,
+        authorLabel: "AI 제안",
+      }),
+      EditorView.scrollIntoView(pos, { y: "center" }),
+    ],
   });
   view.focus();
-  notice("문서 끝에 추가되었습니다");
+  notice(
+    where === "cursor"
+      ? "커서 위치에 회색 미리보기를 띄웠습니다 — Tab/→ 또는 [수락]으로 반영"
+      : "문서 끝에 회색 미리보기를 띄웠습니다 — Tab/→ 또는 [수락]으로 반영",
+  );
 }
 
 function sectionToMarkdown(sec: NonNullable<ChatMessage["sections"]>[number]): string {
@@ -1132,12 +1181,28 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
         </div>
       ))}
 
-      {/* Action bar: 복사 / + 문서에 추가 / 👍 👎 */}
+      {/* Type.ai-style Draggable Draft Card Action Bar: ⋮⋮ | Diff로 보내기 | 문서에 추가 | 복사 */}
       <div className="jenni-msg-actions">
         <div className="jenni-msg-actions-left">
-          <button type="button" className="jenni-msg-action-btn" onClick={handleCopy}>
-            {copied ? <Check size={13} /> : <Copy size={13} />}
-            <span>{copied ? "복사됨" : "복사"}</span>
+          <span
+            className="tp-drag-handle"
+            draggable
+            title="드래그해서 본문 원하는 위치에 삽입"
+            onDragStart={(e) => {
+              e.dataTransfer.setData("text/plain", messageToPlainText(msg));
+              e.dataTransfer.effectAllowed = "copy";
+            }}
+          >
+            <GripVertical size={13} />
+          </span>
+          <button
+            type="button"
+            className="jenni-msg-action-btn"
+            title="현재 커서/선택 구간에 인라인 Diff([✓|✕|👁])로 미리보기"
+            onClick={() => sendTextToInlineDiff(messageToPlainText(msg))}
+          >
+            <GitCompare size={13} />
+            <span>Diff 적용</span>
           </button>
           <button
             type="button"
@@ -1146,6 +1211,10 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
           >
             <Plus size={13} />
             <span>문서에 추가</span>
+          </button>
+          <button type="button" className="jenni-msg-action-btn" onClick={handleCopy}>
+            {copied ? <Check size={13} /> : <Copy size={13} />}
+            <span>{copied ? "복사됨" : "복사"}</span>
           </button>
         </div>
         <div className="jenni-msg-actions-right">

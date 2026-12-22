@@ -143,6 +143,7 @@ class BlockHandle {
   lines: string[];
   regions: MdBlock[];
   menuOpen = false;
+  placeRaf: number | null = null;
   drag: {
     src: MdBlock;
     x: number;
@@ -181,10 +182,22 @@ class BlockHandle {
     this.indicator.className = "cm-block-drop-indicator";
     view.scrollDOM.appendChild(this.indicator);
 
-    add.addEventListener("mousedown", (e) => e.preventDefault());
-    add.addEventListener("click", () => this.addBelow());
-    this.commentBtn.addEventListener("mousedown", (e) => e.preventDefault());
-    this.commentBtn.addEventListener("click", () => this.commentOnBlock());
+    add.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    add.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.addBelow();
+    });
+    this.commentBtn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+    });
+    this.commentBtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      this.commentOnBlock();
+    });
     grip.addEventListener("mousedown", (e) => this.gripDown(e));
 
     this.area = (view.dom.closest(".view-scroller") as HTMLElement) ?? view.dom;
@@ -193,16 +206,35 @@ class BlockHandle {
     view.contentDOM.addEventListener("keydown", this.onKey);
   }
 
+  schedulePlace(b: MdBlock) {
+    if (this.placeRaf !== null) cancelAnimationFrame(this.placeRaf);
+    this.placeRaf = requestAnimationFrame(() => {
+      this.placeRaf = null;
+      if (!this.drag && this.block && this.block.from === b.from && this.block.to === b.to) {
+        this.place(this.block);
+      }
+    });
+  }
+
   update(u: ViewUpdate) {
     if (u.docChanged) {
       this.lines = u.state.doc.toJSON();
       this.regions = fencedRegions(this.lines);
-      if (!this.drag) this.hide();
     }
-    if (u.geometryChanged && this.block && !this.drag) this.place(this.block);
+    if (!this.drag && (u.selectionSet || u.docChanged)) {
+      const n = u.state.doc.lineAt(u.state.selection.main.head).number - 1;
+      const b = blockAtLine(this.lines, n, this.regions);
+      if (b && b.kind !== "frontmatter") {
+        this.block = b;
+        this.schedulePlace(b);
+        return;
+      }
+    }
+    if (u.geometryChanged && this.block && !this.drag) this.schedulePlace(this.block);
   }
 
   destroy() {
+    if (this.placeRaf !== null) cancelAnimationFrame(this.placeRaf);
     this.area.removeEventListener("mousemove", this.onMove);
     this.area.removeEventListener("mouseleave", this.onLeave);
     this.view.contentDOM.removeEventListener("keydown", this.onKey);
@@ -262,20 +294,28 @@ class BlockHandle {
   }
 
   place(b: MdBlock) {
-    const box = this.firstLineBox(b);
+    if (b.from + 1 > this.view.state.doc.lines) return;
+    let box: { left: number; top: number; bottom: number };
+    try {
+      box = this.firstLineBox(b);
+    } catch {
+      return;
+    }
     const host = this.view.scrollDOM.getBoundingClientRect();
     const content = this.view.contentDOM.getBoundingClientRect();
-    const w = this.dom.offsetWidth || 48;
+    const scrollTop = this.view.scrollDOM.scrollTop;
+    const scrollLeft = this.view.scrollDOM.scrollLeft;
+    const w = this.dom.offsetWidth || 44;
     const h = this.dom.offsetHeight || 24;
-    const gap = b.kind === "heading" ? 26 : 6; // headings keep room for their fold arrow
-    const x = box.left - host.left - w - gap;
-    const y = (box.top + box.bottom) / 2 - host.top - h / 2;
+    const gap = b.kind === "heading" ? 26 : 8; // headings keep room for their fold arrow
+    const x = box.left - host.left + scrollLeft - w - gap;
+    const y = (box.top + box.bottom) / 2 - host.top + scrollTop - h / 2;
     this.dom.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     this.dom.classList.add("is-visible");
 
-    // Position GitBook-style "Comment on block" button on the right edge of the block
-    const cx = Math.min(host.width - 36, content.right - host.left + 8);
-    const cy = (box.top + box.bottom) / 2 - host.top - 13;
+    // Position GitBook-style "Comment on block" button cleanly in the right margin outside the text
+    const cx = content.right - host.left + scrollLeft + 14;
+    const cy = (box.top + box.bottom) / 2 - host.top + scrollTop - 13;
     this.commentBtn.style.transform = `translate(${Math.round(cx)}px, ${Math.round(cy)}px)`;
     this.commentBtn.classList.add("is-visible");
   }
@@ -318,6 +358,7 @@ class BlockHandle {
   gripDown(e: MouseEvent) {
     if (e.button !== 0 || !this.block) return;
     e.preventDefault();
+    e.stopPropagation();
     this.drag = { src: this.block, x: e.clientX, y: e.clientY, started: false };
     window.addEventListener("mousemove", this.dragMove, true);
     window.addEventListener("mouseup", this.dragUp, true);
@@ -458,6 +499,7 @@ class BlockHandle {
   dragUp = (e: MouseEvent) => {
     const d = this.drag;
     if (!d) return;
+    e.stopPropagation();
     if (!d.started) {
       this.endDrag(false);
       this.openBlockMenu(d.src, e);

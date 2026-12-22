@@ -19,24 +19,48 @@ import { EditorCommentLayer } from "../jenni/CommentOverlay";
 import { DocActionBar } from "../jenni/TopDocHeader";
 import { EditorZoomBreadcrumb, ScaffoldSidebar, sectionZoomStore } from "../jenni/ScaffoldSidebar";
 import { WebViewerLeaf } from "../jenni/WebViewerLeaf";
+import { SourceReaderPanel } from "../jenni/SourceReaderPanel";
+import type { CitationItem } from "../jenni/types";
 import { PdfAiOverlay } from "../jenni/PdfAiOverlay";
 import { useInlineGhost } from "../jenni/useInlineGhost";
 
-function useVaultVersion() {
+function useVaultStructureVersion() {
+  const versionRef = useRef(0);
   return useSyncExternalStore(
-    useCallback((fn: () => void) => vault.subscribe(fn), []),
-    () => vault.version,
+    useCallback(
+      (fn: () => void) =>
+        vault.subscribe((e) => {
+          if (e.type === "modify") return;
+          versionRef.current += 1;
+          fn();
+        }),
+      [],
+    ),
+    () => versionRef.current,
   );
 }
 
 export function LeafView({ ctx }: { ctx: ViewContext }) {
-  useVaultVersion();
+  useVaultStructureVersion();
   const { tab } = ctx;
   if (tab.view.type === "empty") return <EmptyView tabId={tab.id} />;
   if (tab.view.type === "webviewer") {
     return (
       <div className="workspace-leaf-content" data-type="webviewer">
         <WebViewerLeaf ctx={ctx} />
+      </div>
+    );
+  }
+  if (tab.view.type === "source-reader") {
+    return (
+      <div className="workspace-leaf-content" data-type="source-reader">
+        <SourceReaderPanel
+          mode="tab"
+          tabItem={tab.view.citation as CitationItem | undefined}
+          tabPage={typeof tab.view.page === "number" ? tab.view.page : undefined}
+          tabNonce={typeof tab.view.nonce === "number" ? tab.view.nonce : undefined}
+          onCloseTab={() => layout.closeTab(tab.id)}
+        />
       </div>
     );
   }
@@ -114,7 +138,10 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           readableLineWidth={s.readableLineWidth}
           openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
           openTag={(tag) => openSearch(`#${tag}`)}
-          onStats={(stats) => ui.set({ stats })}
+          onStats={(stats) => {
+            const cur = ui.get().stats;
+            if (!cur || cur.words !== stats.words || cur.characters !== stats.characters) ui.set({ stats });
+          }}
           onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
           onApi={(api) => (activeEditor.api = api)}
           attachmentFolderPath={() => settings.get().attachmentFolderPath}

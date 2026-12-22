@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import { Vault, loadVault, normalizePath, persistVault, type TFile } from "@just-demo/vault";
+import { Vault, loadVault, normalizePath, type TFile } from "@just-demo/vault";
 import { ExplorerModel, type ExplorerPersisted } from "@just-demo/file-explorer";
 import { LayoutModel, type LayoutState, type ViewState } from "@just-demo/tab-layout";
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, type DocStats, type MarkdownViewApi, type ViewMode } from "@just-demo/editor";
@@ -7,8 +7,15 @@ import { notice } from "@just-demo/ui";
 import { buildSampleVault } from "../sample-vault";
 import { DEMO_ARTICLE_CONTENT, DEMO_ARTICLE_PATH } from "../jenni/useInlineGhost";
 import { OBSIDIAN_DOCS_FILES, OBSIDIAN_DOCS_HOME_PATH } from "../jenni/obsidian-docs-sample";
+import {
+  VIBE_DOCS_OUTLINE_CONTENT,
+  VIBE_DOCS_OUTLINE_PATH,
+  VIBE_DOCS_REPORT_CONTENT,
+  VIBE_DOCS_REPORT_PATH,
+} from "../jenni/vibe-docs-report";
 import { outlineIndexText, retargetOutlineFiles } from "../outline/outline-document";
 import { DEMO_VAULT_ID, resolveCurrentVault, vaultKeyPrefix } from "./vaults";
+import { getPreloadedVaultSnapshot, idbDeleteVaultSnapshot, persistVaultToIdb } from "./vault-idb";
 
 /** The vault this browser tab shows (Obsidian: one vault per window). */
 export const currentVault = resolveCurrentVault();
@@ -129,16 +136,18 @@ export const activeEditor: { api: MarkdownViewApi | null } = { api: null };
 /* vault / explorer / layout                                           */
 /* ------------------------------------------------------------------ */
 
-export let vault: Vault =
-  loadVault(storage ?? memoryStorage(), KEY + "vault") ?? (currentVault.id === DEMO_VAULT_ID ? buildSampleVault() : new Vault({ name: currentVault.name }));
+const initialSnapshot = getPreloadedVaultSnapshot(KEY + "vault");
+export let vault: Vault = initialSnapshot
+  ? Vault.fromSnapshot(initialSnapshot)
+  : (loadVault(storage ?? memoryStorage(), KEY + "vault") ??
+    (currentVault.id === DEMO_VAULT_ID ? buildSampleVault() : new Vault({ name: currentVault.name })));
 vault.name = currentVault.name;
 vault.registerTextExtractor("outline", outlineIndexText);
 let warnedQuota = false;
-let stopPersist = persistVault(vault, storage ?? memoryStorage(), KEY + "vault", 250, () => {
-  // Big attachments can outgrow the browser's storage; the vault keeps working until reload.
+let stopPersist = persistVaultToIdb(vault, KEY + "vault", 600, () => {
   if (warnedQuota) return;
   warnedQuota = true;
-  notice("Browser storage is full: changes from now on are kept only until you reload.", 8000);
+  notice("IndexedDB 저장 중 오류가 발생했습니다. 브라우저 저장 공간을 확인해 주세요.", 8000);
 });
 
 export const explorer = new ExplorerModel(vault, load<ExplorerPersisted>("explorer") ?? { expanded: ["1. 프로젝트", "1. 프로젝트/AI 문서 어시스턴트"] });
@@ -158,6 +167,20 @@ if (currentVault.id === DEMO_VAULT_ID && !vault.getFileByPath(OBSIDIAN_DOCS_HOME
   }
   const docsHome = vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH);
   if (docsHome) layout.open(viewFor(docsHome), "tab");
+}
+// Ensure the VibeDocStudio Docs implementation report + master .outline scaffold exist in the demo vault.
+if (currentVault.id === DEMO_VAULT_ID) {
+  if (!vault.getFileByPath(VIBE_DOCS_OUTLINE_PATH)) {
+    vault.create(VIBE_DOCS_OUTLINE_PATH, VIBE_DOCS_OUTLINE_CONTENT);
+  }
+  if (!vault.getFileByPath(VIBE_DOCS_REPORT_PATH)) {
+    vault.create(VIBE_DOCS_REPORT_PATH, VIBE_DOCS_REPORT_CONTENT);
+    const reportFile = vault.getFileByPath(VIBE_DOCS_REPORT_PATH);
+    if (reportFile) {
+      layout.open(viewFor(reportFile), "tab");
+      explorer.reveal(VIBE_DOCS_REPORT_PATH);
+    }
+  }
 }
 if (!load("layout")) {
   const demo = vault.getFileByPath(DEMO_ARTICLE_PATH) ?? vault.getFileByPath("Welcome.md");
@@ -192,9 +215,10 @@ function memoryStorage() {
 }
 
 /** Wipe local changes and reload the original demo vault. */
-export function resetDemo() {
+export async function resetDemo() {
   stopPersist();
   for (const k of ["vault", "layout", "explorer", "recent"]) storage?.removeItem(KEY + k);
+  await idbDeleteVaultSnapshot(KEY + "vault");
   location.reload();
 }
 

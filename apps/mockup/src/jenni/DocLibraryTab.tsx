@@ -17,7 +17,9 @@ import { setLibraryHighlight } from "@just-demo/editor";
 import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
 import { activeEditor, openExternalUrl, openFile, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
+import { CitationCardView } from "./CitationCardView";
 import { addChatContextChip, openCitationPopover } from "./store";
+import type { CitationItem } from "./types";
 import {
   addDocLibraryItem,
   docLibraryStore,
@@ -84,6 +86,61 @@ export function DocLibraryTab({
   const [urlHref, setUrlHref] = useState("");
   const [urlExcerpt, setUrlExcerpt] = useState("");
   const [dropActive, setDropActive] = useState(false);
+  const [hoverPreview, setHoverPreview] = useState<{
+    citation: CitationItem;
+    top: number;
+    left: number;
+  } | null>(null);
+  const hoverCloseTimer = useRef<number | null>(null);
+
+  const cancelHoverClose = () => {
+    if (hoverCloseTimer.current !== null) {
+      window.clearTimeout(hoverCloseTimer.current);
+      hoverCloseTimer.current = null;
+    }
+  };
+
+  const scheduleHoverClose = () => {
+    cancelHoverClose();
+    hoverCloseTimer.current = window.setTimeout(() => {
+      setHoverPreview(null);
+      hoverCloseTimer.current = null;
+    }, 160);
+  };
+
+  useEffect(() => () => cancelHoverClose(), []);
+
+  const toCitationItem = (item: EnrichedLibItem): CitationItem => {
+    if (item.citationId && DUMMY_CITATIONS[item.citationId]) {
+      const base = DUMMY_CITATIONS[item.citationId];
+      return {
+        ...base,
+        vaultPath: item.path ?? base.vaultPath,
+        previewKind: item.kind === "pdf" ? "pdf" : item.kind === "image" ? "image" : base.previewKind,
+      };
+    }
+    const yearMatch = /\b(19|20)\d{2}\b/.exec(item.meta) ?? /\b(19|20)\d{2}\b/.exec(item.title);
+    const year = yearMatch ? Number(yearMatch[0]) : 2026;
+    const isImg = item.kind === "image" || /\.(png|jpe?g|gif|webp|svg)$/i.test(item.path ?? item.title);
+    const isPdf = item.kind === "pdf" || /\.pdf$/i.test(item.path ?? item.title);
+    const kindType: CitationItem["type"] =
+      isPdf ? "논문" : item.kind === "citation" ? "논문" : "볼트 자료";
+    return {
+      id: item.citationId ?? item.id,
+      inlineLabel: item.insertText,
+      narrativeLabel: item.title,
+      title: item.title,
+      authors: item.meta.split("·")[0]?.trim() || "볼트 문서",
+      venue: item.meta,
+      year,
+      type: kindType,
+      openAccess: true,
+      abstract: item.excerpt || `${item.title} — 볼트 라이브러리 자료입니다.`,
+      vaultPath: item.path,
+      previewKind: isImg ? "image" : isPdf ? "pdf" : undefined,
+      url: item.url,
+    };
+  };
 
   const jumpCursorRef = useRef<Map<string, number>>(new Map());
 
@@ -130,7 +187,7 @@ export function DocLibraryTab({
         item.meta.toLowerCase().includes(q) ||
         item.excerpt.toLowerCase().includes(q);
 
-      if (occ.positions.length > 0) {
+      if (!item.isCandidate && occ.positions.length > 0) {
         matchedNeedles.add(matchText.toLowerCase());
         if (passesQuery) used.push(enriched);
       } else if (passesQuery) {
@@ -367,11 +424,19 @@ export function DocLibraryTab({
           isExpanded && "is-expanded",
           isCrossActive && "is-cross-active",
         )}
-        onMouseEnter={() => {
+        onMouseEnter={(e) => {
           if (section === "used") setEditorCrossHighlight(item.matchText);
+          cancelHoverClose();
+          const rect = e.currentTarget.getBoundingClientRect();
+          setHoverPreview({
+            citation: toCitationItem(item),
+            top: Math.min(window.innerHeight - 360, Math.max(56, rect.top - 16)),
+            left: Math.min(window.innerWidth - 400, rect.right + 10),
+          });
         }}
         onMouseLeave={() => {
           if (section === "used") setEditorCrossHighlight(null);
+          scheduleHoverClose();
         }}
       >
         <div
@@ -647,6 +712,23 @@ export function DocLibraryTab({
           <div className="dl-list">{collectedItems.map((it) => renderItem(it, "collected"))}</div>
         )}
       </div>
+
+      {/* Jenni-style floating Citation Preview Card on Library row hover */}
+      {hoverPreview && (
+        <div
+          className="jn-lib-hover-card"
+          style={{ top: hoverPreview.top, left: hoverPreview.left }}
+          onMouseEnter={cancelHoverClose}
+          onMouseLeave={scheduleHoverClose}
+        >
+          <CitationCardView
+            key={hoverPreview.citation.id}
+            item={hoverPreview.citation}
+            variant="list"
+            onAfterInsert={() => setHoverPreview(null)}
+          />
+        </div>
+      )}
     </div>
   );
 }

@@ -244,6 +244,22 @@ export function MarkdownView(props: MarkdownViewProps) {
     const initial = file ? vault.read(file) : "";
     // Like Obsidian, the caret starts in the body, so the properties block stays rendered.
     const fmr = frontMatterRange(initial);
+    let saveTimer: number | null = null;
+    let pendingDoc: string | null = null;
+    const flushSave = () => {
+      if (saveTimer !== null) {
+        window.clearTimeout(saveTimer);
+        saveTimer = null;
+      }
+      if (pendingDoc === null) return;
+      const text = pendingDoc;
+      pendingDoc = null;
+      const f = fileRef.current;
+      if (f && vault.getFileByPath(f.path) === f) vault.modify(f, text);
+    };
+
+    let statsTimer: number | null = null;
+    let lastCursorLine = -1;
     const view = new EditorView({
       parent: parentRef.current!,
       state: EditorState.create({
@@ -256,14 +272,31 @@ export function MarkdownView(props: MarkdownViewProps) {
           onDocChange: () => {},
           onSelectionChange: (state) => {
             if (!propsRef.current.focused) return;
-            propsRef.current.onStats?.(statsOf(state));
-            propsRef.current.onCursorLine?.(state.doc.lineAt(state.selection.main.head).number - 1);
+            const line = state.doc.lineAt(state.selection.main.head).number - 1;
+            if (line !== lastCursorLine) {
+              lastCursorLine = line;
+              propsRef.current.onCursorLine?.(line);
+            }
           },
         }).concat(
           EditorView.updateListener.of((u) => {
-            if (!u.docChanged || u.transactions.every((tr) => tr.annotation(fromVault))) return;
-            const f = fileRef.current;
-            if (f && vault.getFileByPath(f.path) === f) vault.modify(f, u.state.doc.toString());
+            if (!u.docChanged) return;
+            if (propsRef.current.focused) {
+              if (statsTimer !== null) window.clearTimeout(statsTimer);
+              statsTimer = window.setTimeout(() => {
+                statsTimer = null;
+                if (viewRef.current) propsRef.current.onStats?.(statsOf(viewRef.current.state));
+              }, 260);
+            }
+            if (u.transactions.every((tr) => tr.annotation(fromVault))) return;
+            pendingDoc = u.state.doc.toString();
+            if (saveTimer !== null) window.clearTimeout(saveTimer);
+            saveTimer = window.setTimeout(flushSave, 220);
+          }),
+          EditorView.domEventHandlers({
+            blur: () => {
+              flushSave();
+            },
           }),
         ),
       }),
@@ -277,9 +310,13 @@ export function MarkdownView(props: MarkdownViewProps) {
     if (folded.length) view.dispatch({ effects: folded.map((r) => foldEffect.of(r)) });
     if (propsRef.current.focused) {
       propsRef.current.onStats?.(statsOf(view.state));
-      propsRef.current.onCursorLine?.(view.state.doc.lineAt(view.state.selection.main.head).number - 1);
+      lastCursorLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
+      propsRef.current.onCursorLine?.(lastCursorLine);
     }
-    return undefined;
+    return () => {
+      if (statsTimer !== null) window.clearTimeout(statsTimer);
+      flushSave();
+    };
   }, [path, vault, host]);
 
   useEffect(
@@ -303,13 +340,24 @@ export function MarkdownView(props: MarkdownViewProps) {
       vault.subscribe((e) => {
         const v = viewRef.current;
         const f = fileRef.current;
-        if (e.type === "modify" && f && e.file === f && v) minimalReplace(v, vault.read(f));
-        if (e.type === "create" || e.type === "delete" || e.type === "rename") v?.dispatch({ effects: refreshLivePreview.of(null) });
+        if (e.type === "modify" && f && e.file === f && v) {
+          const next = vault.read(f);
+          if (v.state.doc.toString() !== next) minimalReplace(v, next);
+          if (propsRef.current.mode === "reading") setVersion((n) => n + 1);
+          return;
+        }
+        if (e.type === "create" || e.type === "delete" || e.type === "rename") {
+          v?.dispatch({ effects: refreshLivePreview.of(null) });
+          setVersion((n) => n + 1);
+          return;
+        }
         if (e.type === "modify" && v && f && e.file !== f) {
           // Embeds of the changed file need a refresh.
-          if (v.state.doc.toString().includes(e.file.basename)) v.dispatch({ effects: refreshLivePreview.of(null) });
+          if (v.state.doc.toString().includes(e.file.basename)) {
+            v.dispatch({ effects: refreshLivePreview.of(null) });
+            if (propsRef.current.mode === "reading") setVersion((n) => n + 1);
+          }
         }
-        setVersion((n) => n + 1);
       }),
     [vault],
   );

@@ -34,3 +34,9 @@ export {
   type SectionZoomRange,
 } from "./section-zoom";
 export { citationLinksExtension, setLibraryHighlight } from "./citation-links";
+export {
+  inlineDiffExtension,
+  inlineDiffField,
+  setInlineDiff,
+  type InlineDiffData,
+} from "./inline-diff";
