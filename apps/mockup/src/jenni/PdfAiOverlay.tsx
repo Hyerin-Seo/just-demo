@@ -2,7 +2,11 @@ import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Copy, MessageSquarePlus, Scan, X } from "lucide-react";
 import { notice } from "@just-demo/ui";
+import { renderPageToCanvas, wordsInRect } from "./render-page";
 import { addChatContextChip, addChatImageAttachment } from "./store";
+
+/** Pages of the PDF viewer, and of the source reader (HTML pages, drawn to a canvas when captured). */
+const PAGE = ".page[data-page], .jn-paper-page[data-page]";
 
 interface RectBox {
   left: number;
@@ -20,13 +24,13 @@ interface PdfTextSel {
 
 function findPageNumberOfNode(node: Node | null): number {
   const el = node instanceof HTMLElement ? node : node?.parentElement;
-  const pageEl = el?.closest<HTMLElement>(".page[data-page]");
+  const pageEl = el?.closest<HTMLElement>(PAGE);
   const num = Number(pageEl?.dataset.page);
   return Number.isFinite(num) && num > 0 ? num : 1;
 }
 
 /**
- * Jenni AI-style PDF interactions mounted over Obsidian's PdfViewer:
+ * Jenni AI-style PDF interactions, mounted over Obsidian's PdfViewer and over the source reader:
  * 1. Toolbar button "선택 항목 설명" / "× 선택 종료" → drag rectangle on any PDF page
  *    to crop the actual rendered PDF canvas into a PNG thumbnail attached to AI Chat.
  * 2. Selecting text in the PDF textLayer → floating "AI 채팅에 추가" bar (and Ctrl+L).
@@ -37,7 +41,7 @@ export function PdfAiOverlay({
   title,
 }: {
   hostRef: React.RefObject<HTMLDivElement | null>;
-  path: string;
+  path?: string;
   title: string;
 }) {
   const [toolbarTarget, setToolbarTarget] = useState<HTMLElement | null>(null);
@@ -51,7 +55,7 @@ export function PdfAiOverlay({
     const root = hostRef.current;
     if (!root) return;
     const findTarget = () => {
-      const el = root.querySelector<HTMLElement>(".pdf-toolbar-left");
+      const el = root.querySelector<HTMLElement>(".pdf-toolbar-left, .jn-reader-ai-slot");
       if (el) setToolbarTarget(el);
     };
     findTarget();
@@ -140,7 +144,7 @@ export function PdfAiOverlay({
     };
   }, [captureMode, hostRef, path, title]);
 
-  const finishCapture = (clientRect: RectBox) => {
+  const finishCapture = async (clientRect: RectBox) => {
     const root = hostRef.current;
     if (!root || clientRect.width < 12 || clientRect.height < 12) return;
 
@@ -148,7 +152,7 @@ export function PdfAiOverlay({
     const selBottom = clientRect.top + clientRect.height;
 
     // Find the PDF page whose canvas overlaps the dragged rectangle most.
-    const pageEls = Array.from(root.querySelectorAll<HTMLElement>(".page[data-page]"));
+    const pageEls = Array.from(root.querySelectorAll<HTMLElement>(PAGE));
     let bestPage: HTMLElement | null = null;
     let bestArea = 0;
     for (const p of pageEls) {
@@ -168,13 +172,16 @@ export function PdfAiOverlay({
     }
 
     const pageNum = Number(bestPage.dataset.page) || 1;
-    const canvas = bestPage.querySelector("canvas");
+    const isHtmlPage = bestPage.classList.contains("jn-paper-page");
+    const cRect = bestPage.querySelector("canvas")?.getBoundingClientRect() ?? bestPage.getBoundingClientRect();
+    const canvas = isHtmlPage
+      ? await renderPageToCanvas(bestPage, Math.max(2, window.devicePixelRatio)).catch(() => null)
+      : bestPage.querySelector("canvas");
     if (!canvas || !canvas.width || !canvas.height) {
       notice("페이지 렌더링 완료 후 다시 선택해 주세요.");
       return;
     }
 
-    const cRect = canvas.getBoundingClientRect();
     const x1 = Math.max(cRect.left, clientRect.left);
     const y1 = Math.max(cRect.top, clientRect.top);
     const x2 = Math.min(cRect.right, selRight);
@@ -182,6 +189,7 @@ export function PdfAiOverlay({
     const w = x2 - x1;
     const h = y2 - y1;
     if (w < 8 || h < 8) return;
+    const pickedWords = isHtmlPage ? wordsInRect(bestPage, x1, y1, x2, y2) : "";
 
     const scaleX = canvas.width / cRect.width;
     const scaleY = canvas.height / cRect.height;
@@ -216,7 +224,7 @@ export function PdfAiOverlay({
       label: `${title} (p.${pageNum})`,
       path,
       page: pageNum,
-      extractedText: pickedText.join(" ").trim() || undefined,
+      extractedText: (isHtmlPage ? pickedWords : pickedText.join(" ").trim()) || undefined,
     });
     notice(`PDF p.${pageNum} 영역을 AI 채팅에 첨부했습니다.`);
     setCaptureMode(false);
@@ -254,7 +262,7 @@ export function PdfAiOverlay({
         width: Math.abs(ev.clientX - s.x),
         height: Math.abs(ev.clientY - s.y),
       };
-      finishCapture(box);
+      void finishCapture(box);
     };
 
     window.addEventListener("mousemove", onMove);

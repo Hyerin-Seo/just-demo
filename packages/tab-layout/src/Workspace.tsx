@@ -9,7 +9,7 @@ import {
   type PointerEvent as RPointerEvent,
   type ReactNode,
 } from "react";
-import { ChevronDown, Copy, Link, Pin, PinOff, Plus, SquareSplitHorizontal, SquareSplitVertical, Unlink, X } from "lucide-react";
+import { ArrowLeftRight, ArrowUpDown, ChevronDown, Copy, Link, Pin, PinOff, Plus, SquareSplitHorizontal, SquareSplitVertical, Unlink, X } from "lucide-react";
 import { cx, isModEvent, openMenu, type MenuItem } from "@just-demo/ui";
 import { LayoutModel, type DockZone, type LayoutNode, type Split, type Tab, type TabGroup, type ViewState } from "./model";
 
@@ -210,7 +210,22 @@ function SplitView({ split, model, renderChild }: { split: Split; model: LayoutM
               onDoubleClick={() => model.equalize(split.id)}
               role="separator"
               aria-orientation={split.direction === "row" ? "vertical" : "horizontal"}
-            />
+            >
+              <button
+                type="button"
+                className={cx("workspace-split-swap-btn", split.direction === "row" ? "mod-row" : "mod-col")}
+                title={split.direction === "row" ? "좌우 탭 위치 바꾸기" : "상하 탭 위치 바꾸기"}
+                aria-label={split.direction === "row" ? "좌우 탭 위치 바꾸기" : "상하 탭 위치 바꾸기"}
+                onPointerDown={(e) => e.stopPropagation()}
+                onDoubleClick={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  model.swapSplit(split.id, i);
+                }}
+              >
+                {split.direction === "row" ? <ArrowLeftRight size={11} /> : <ArrowUpDown size={11} />}
+              </button>
+            </div>
           )}
         </Fragment>
       ))}
@@ -240,10 +255,10 @@ function TabGroupView(p: {
     e.preventDefault();
     const idx = group.tabs.indexOf(tab);
     const items: MenuItem[] = [
-      { title: "Close", icon: <X />, onClick: () => model.closeTab(tab.id, { force: true }) },
-      { title: "Close others", disabled: group.tabs.length < 2, onClick: () => model.closeOthers(tab.id) },
-      { title: "Close tabs to the right", disabled: idx === group.tabs.length - 1, onClick: () => model.closeToRight(tab.id) },
-      { title: "Close all", onClick: () => model.closeAll(group.id) },
+      { title: "닫기", icon: <X />, onClick: () => model.closeTab(tab.id, { force: true }) },
+      { title: "다른 탭 모두 닫기", disabled: group.tabs.length < 2, onClick: () => model.closeOthers(tab.id) },
+      { title: "오른쪽 탭 모두 닫기", disabled: idx === group.tabs.length - 1, onClick: () => model.closeToRight(tab.id) },
+      { title: "모든 탭 닫기", onClick: () => model.closeAll(group.id) },
       { separator: true },
       tab.pinned
         ? { title: "Unpin", icon: <PinOff />, onClick: () => model.togglePin(tab.id) }
@@ -276,15 +291,44 @@ function TabGroupView(p: {
 
   const tabListMenu = (e: RMouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
-    openMenu(
-      { x: r.right - 220, y: r.bottom + 4 },
-      group.tabs.map((t) => ({
+    const activeTab = group.tabs.find((t) => t.id === group.activeTabId) ?? group.tabs[0];
+    const activeIdx = activeTab ? group.tabs.indexOf(activeTab) : -1;
+    const menuItems: MenuItem[] = [
+      ...group.tabs.map((t) => ({
         title: props.getTitle(t.view),
         checked: t.id === group.activeTabId,
         icon: t.pinned ? <Pin /> : undefined,
         onClick: () => model.activateTab(t.id),
       })),
-    );
+      { separator: true },
+      {
+        title: "현재 탭 닫기",
+        icon: <X />,
+        disabled: !activeTab,
+        onClick: () => {
+          if (activeTab) model.closeTab(activeTab.id, { force: true });
+        },
+      },
+      {
+        title: "다른 탭 모두 닫기",
+        disabled: !activeTab || group.tabs.length < 2,
+        onClick: () => {
+          if (activeTab) model.closeOthers(activeTab.id);
+        },
+      },
+      {
+        title: "오른쪽 탭 모두 닫기",
+        disabled: !activeTab || activeIdx < 0 || activeIdx === group.tabs.length - 1,
+        onClick: () => {
+          if (activeTab) model.closeToRight(activeTab.id);
+        },
+      },
+      {
+        title: "모든 탭 닫기",
+        onClick: () => model.closeAll(group.id),
+      },
+    ];
+    openMenu({ x: r.right - 220, y: r.bottom + 4 }, menuItems);
   };
 
   return (
@@ -384,7 +428,7 @@ function TabGroupView(p: {
         </div>
         <div className="workspace-tab-header-spacer" />
         <div className="workspace-tab-header-tab-list">
-          <button className="clickable-icon" aria-label="Show tab list" title="Show tab list" onClick={tabListMenu}>
+          <button className="clickable-icon" aria-label="Show tab list" title="탭 목록 및 닫기" onClick={tabListMenu}>
             <ChevronDown />
           </button>
         </div>

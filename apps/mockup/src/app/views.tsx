@@ -1,14 +1,14 @@
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
-import { LayoutGrid, FileOutput, ArrowLeft, ArrowRight, BookOpen, EllipsisVertical, FilePlus2, FolderInput, Link, ListFilter, Pencil, PanelLeft, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye } from "lucide-react";
-import { MarkdownView, PdfViewer, embedFor, type ViewMode } from "@just-demo/editor";
-import { OutlineLeaf, toggleOutlineViewMode } from "../outline/OutlineLeaf";
+import { FileOutput, ArrowLeft, ArrowRight, BookOpen, EllipsisVertical, FilePlus2, FolderInput, Link, ListFilter, Pencil, PanelLeft, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye } from "lucide-react";
+import { MarkdownView, embedFor, type ViewMode } from "@just-demo/editor";
+import { OutlineLeaf } from "../outline/OutlineLeaf";
 import { OUTLINE_CODE_BLOCK, mountOutlineEmbed } from "../outline/outline-embed";
 import { createSiblingFile, readOutlineText } from "../outline/outline-document";
 import { toOutlineText } from "@vibe/outliner/core";
 import type { ViewContext } from "@just-demo/tab-layout";
 import { dirname } from "@just-demo/vault";
 import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui";
-import { activeEditor, createNewNote, explorer, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useStore, vault } from "./store";
+import { activeEditor, createNewNote, explorer, getWritingTab, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useStore, vault } from "./store";
 import { formatHotkey, openQuickSwitcher } from "./commands";
 import {
   EditorReferencesSection,
@@ -16,12 +16,15 @@ import {
   EditorWordCountBadge,
 } from "../jenni/EditorChrome";
 import { EditorCommentLayer } from "../jenni/CommentOverlay";
+import { EditorSlotMemoLayer } from "../jenni/SlotMemoOverlay";
 import { DocActionBar } from "../jenni/TopDocHeader";
 import { EditorZoomBreadcrumb, ScaffoldSidebar, sectionZoomStore } from "../jenni/ScaffoldSidebar";
 import { WebViewerLeaf } from "../jenni/WebViewerLeaf";
 import { SourceReaderPanel } from "../jenni/SourceReaderPanel";
+import { openCitationPopover, type SourceOrigin } from "../jenni/store";
+import { matchLibraryOrMediaForFile } from "../jenni/doc-library-store";
 import type { CitationItem } from "../jenni/types";
-import { PdfAiOverlay } from "../jenni/PdfAiOverlay";
+import { PdfSourceLeaf } from "../jenni/PdfSourceLeaf";
 import { useInlineGhost } from "../jenni/useInlineGhost";
 
 function useVaultStructureVersion() {
@@ -59,6 +62,8 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
           tabItem={tab.view.citation as CitationItem | undefined}
           tabPage={typeof tab.view.page === "number" ? tab.view.page : undefined}
           tabNonce={typeof tab.view.nonce === "number" ? tab.view.nonce : undefined}
+          tabPassageId={typeof tab.view.passageId === "string" ? tab.view.passageId : undefined}
+          tabOrigin={(tab.view.origin as SourceOrigin | undefined) ?? null}
           onCloseTab={() => layout.closeTab(tab.id)}
         />
       </div>
@@ -67,6 +72,22 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
   const path = tab.view.path ?? "";
   const file = vault.getFileByPath(path);
   const isMd = tab.view.type === "markdown";
+  if (tab.view.type === "pdf" && file && vault.read(file).startsWith("data:")) {
+    const { nav, more } = viewHeaderParts(ctx);
+    return (
+      <div className="workspace-leaf-content" data-type="pdf">
+        <PdfSourceLeaf
+          key={path}
+          path={path}
+          page={(tab.view.page as number) ?? 1}
+          selection={tab.view.selection as string | null | undefined}
+          nonce={tab.view.nonce as number | undefined}
+          leading={tab.back.length || tab.forward.length ? nav : null}
+          trailing={more}
+        />
+      </div>
+    );
+  }
   return (
     <div className="workspace-leaf-content" data-type={tab.view.type}>
       {isMd ? <DocActionBar ctx={ctx} /> : <ViewHeader ctx={ctx} />}
@@ -77,12 +98,10 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
           </div>
         ) : tab.view.type === "markdown" ? (
           <MarkdownLeaf ctx={ctx} path={path} />
-        ) : tab.view.type === "pdf" ? (
-          <PdfLeaf path={path} page={(tab.view.page as number) ?? 1} selection={tab.view.selection as string | null | undefined} nonce={tab.view.nonce as number | undefined} />
         ) : tab.view.type === "audio" || tab.view.type === "video" ? (
           <MediaLeaf path={path} kind={tab.view.type} />
         ) : tab.view.type === "outline" ? (
-          <OutlineLeaf key={path} tabId={tab.id} path={path} zoom={(tab.view.zoom as string | null) ?? null} nonce={tab.view.nonce as number | undefined} />
+          <OutlineTabLeaf key={path} ctx={ctx} path={path} />
         ) : tab.view.type === "image" ? (
           <div className="image-container">
             {(() => {
@@ -93,6 +112,40 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
         ) : (
           <UnsupportedView path={path} />
         )}
+      </div>
+    </div>
+  );
+}
+
+function OutlineTabLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
+  const scaffoldOpen = ctx.tab.view.scaffoldOpen !== false;
+  return (
+    <div className="jenni-md-shell">
+      <ScaffoldSidebar
+        path={path}
+        hideOutline
+        open={scaffoldOpen}
+        onClose={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: false })}
+      />
+      <div className="jenni-md-main">
+        {!scaffoldOpen && (
+          <button
+            type="button"
+            className="gb-scaffold-float-btn"
+            title="라이브러리 · 메모 사이드바 열기"
+            onClick={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: true })}
+          >
+            <BookOpen size={14} />
+            <span>자료 · 메모</span>
+          </button>
+        )}
+        <OutlineLeaf
+          key={path}
+          tabId={ctx.tab.id}
+          path={path}
+          zoom={(ctx.tab.view.zoom as string | null) ?? null}
+          nonce={ctx.tab.view.nonce as number | undefined}
+        />
       </div>
     </div>
   );
@@ -136,7 +189,50 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           reveal={req.reveal[ctx.tab.id] ?? null}
           showInlineTitle={s.showInlineTitle}
           readableLineWidth={s.readableLineWidth}
-          openLink={(t, src, o) => openLinkText(t, src, o.newTab)}
+          openLink={(t, src, o) => {
+            if (!o.newTab) {
+              const target = t.split("#")[0]?.trim() ?? "";
+              const f = target ? vault.resolveLink(target, src) : null;
+              if (f) {
+                const { isLibraryOrMedia, libItem } = matchLibraryOrMediaForFile(f.path, src);
+                if (isLibraryOrMedia) {
+                  const ext = f.extension.toLowerCase();
+                  const isImg = ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext);
+                  const isPdf = ext === "pdf";
+                  const isVid = ["mp4", "webm", "mov", "m4v", "ogv"].includes(ext);
+                  const ev = window.event as MouseEvent | undefined;
+                  const view = activeEditor.api?.getEditorView();
+                  const coords = view ? view.coordsAtPos(view.state.selection.main.head) : null;
+                  const top = ev?.clientY ? ev.clientY + 12 : coords ? coords.bottom + 8 : 220;
+                  const left = ev?.clientX ? Math.max(16, ev.clientX - 40) : coords ? coords.left : 420;
+                  openCitationPopover(
+                    {
+                      id: libItem?.id ?? `vault-link-${f.path}`,
+                      inlineLabel: libItem?.insertText ?? `[[${f.path}]]`,
+                      narrativeLabel: libItem?.title ?? f.name,
+                      title: libItem?.title ?? f.name,
+                      authors: f.path.includes("/") ? f.path.split("/").slice(0, -1).join("/") : "볼트 자료",
+                      venue:
+                        libItem?.meta ??
+                        (isImg ? "볼트 이미지" : isPdf ? "볼트 PDF" : isVid ? "볼트 동영상" : "볼트 자료"),
+                      year: 2026,
+                      type: "볼트 자료",
+                      openAccess: true,
+                      abstract:
+                        libItem?.excerpt ||
+                        `${f.path} — 아래 '임베드로 전환'을 누르면 본문에 바로 펼쳐지고, '보기'를 누르면 오른쪽 분할 탭에서 열립니다.`,
+                      vaultPath: f.path,
+                      url: libItem?.url,
+                      previewKind: isImg ? "image" : isPdf ? "pdf" : undefined,
+                    },
+                    { top, left },
+                  );
+                  return;
+                }
+              }
+            }
+            openLinkText(t, src, o.newTab);
+          }}
           openTag={(tag) => openSearch(`#${tag}`)}
           onStats={(stats) => {
             const cur = ui.get().stats;
@@ -144,6 +240,7 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           }}
           onCursorLine={(cursorLine) => ui.get().cursorLine !== cursorLine && ui.set({ cursorLine })}
           onApi={(api) => (activeEditor.api = api)}
+          primary={getWritingTab()?.id === ctx.tab.id}
           attachmentFolderPath={() => settings.get().attachmentFolderPath}
           convertHtml={() => settings.get().autoConvertHtml}
           customEmbedTypes={CUSTOM_EMBED_TYPES}
@@ -152,6 +249,7 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           footer={<EditorReferencesSection />}
         />
         <EditorCommentLayer path={path} shellRef={shellRef} />
+        <EditorSlotMemoLayer path={path} shellRef={shellRef} />
         <EditorWordCountBadge />
       </div>
       <EditorSelectionBar containerRef={shellRef} />
@@ -163,44 +261,6 @@ export const CUSTOM_EMBED_TYPES = ["outline"];
 export const CUSTOM_CODE_BLOCKS = [OUTLINE_CODE_BLOCK];
 
 /** Obsidian's PDF view: the same viewer as embeds, full height, opened at #page=N. */
-function PdfLeaf({ path, page, selection, nonce }: { path: string; page: number; selection?: string | null; nonce?: number }) {
-  const ref = useRef<HTMLDivElement>(null);
-  const viewer = useRef<PdfViewer | null>(null);
-  const file = vault.getFileByPath(path)!;
-  const data = vault.read(file);
-  useEffect(() => {
-    if (!ref.current) return;
-    const v = new PdfViewer(ref.current, {
-      data,
-      linktext: vault.generateLinkText(file, "", true),
-      title: file.basename,
-      page,
-      selection,
-      copy: (text) => {
-        void navigator.clipboard?.writeText(text);
-        notice("Copied to clipboard");
-      },
-    });
-    viewer.current = v;
-    return () => {
-      v.destroy();
-      viewer.current = null;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, data]);
-  useEffect(() => {
-    viewer.current?.showSelection(page, selection);
-    viewer.current?.goToPage(page);
-  }, [page, selection, nonce]);
-  if (!data.startsWith("data:")) return <UnsupportedView path={path} />;
-  return (
-    <div className="pdf-ai-shell">
-      <div className="pdf-container" ref={ref} />
-      <PdfAiOverlay hostRef={ref} path={path} title={file.basename} />
-    </div>
-  );
-}
-
 /** Audio and video files open in a player, like Obsidian's audio / video views. */
 function MediaLeaf({ path, kind }: { path: string; kind: "audio" | "video" }) {
   const file = vault.getFileByPath(path)!;
@@ -213,11 +273,11 @@ function MediaLeaf({ path, kind }: { path: string; kind: "audio" | "video" }) {
   );
 }
 
-function ViewHeader({ ctx }: { ctx: ViewContext }) {
+/** Back/forward and the ⋮ menu of a tab, for the header it is shown in. */
+function viewHeaderParts(ctx: ViewContext) {
   const { tab } = ctx;
   const path = tab.view.path ?? "";
   const file = vault.getFileByPath(path);
-  const parents = dirname(path) ? dirname(path).split("/") : [];
   const isMd = tab.view.type === "markdown";
   const isOutline = tab.view.type === "outline";
   const mode = (tab.view.mode as ViewMode) ?? settings.get().defaultMode;
@@ -231,7 +291,7 @@ function ViewHeader({ ctx }: { ctx: ViewContext }) {
     }
   };
 
-  const more = (e: React.MouseEvent) => {
+  const openMore = (e: React.MouseEvent) => {
     const r = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const items: MenuItem[] = [];
     if (isMd) {
@@ -243,7 +303,6 @@ function ViewHeader({ ctx }: { ctx: ViewContext }) {
     }
     if (isOutline) {
       items.push(
-        { title: "불릿 / 보드 전환", icon: <LayoutGrid />, onClick: () => toggleOutlineViewMode(path) },
         { title: "Markdown 노트로 내보내기", icon: <FileOutput />, onClick: () => exportOutline(path) },
         { separator: true },
       );
@@ -303,9 +362,7 @@ function ViewHeader({ ctx }: { ctx: ViewContext }) {
     openMenu({ x: r.right - 220, y: r.bottom + 4 }, items);
   };
 
-  return (
-    <div className="view-header">
-      <div className="view-header-left">
+  const nav = (
         <div className="view-header-nav-buttons">
           <button className={cx("clickable-icon", !tab.back.length && "is-disabled")} aria-label="Navigate back" title="Navigate back" disabled={!tab.back.length} onClick={() => layout.goBack(tab.id)}>
             <ArrowLeft />
@@ -314,6 +371,23 @@ function ViewHeader({ ctx }: { ctx: ViewContext }) {
             <ArrowRight />
           </button>
         </div>
+  );
+  const more = (
+        <button className="clickable-icon view-action" aria-label="More options" title="More options" onClick={openMore}>
+          <EllipsisVertical />
+        </button>
+  );
+  return { file, path, isMd, isOutline, reading, toggleReading, nav, more };
+}
+
+function ViewHeader({ ctx }: { ctx: ViewContext }) {
+  const { file, path, isMd, isOutline, reading, toggleReading, nav, more } = viewHeaderParts(ctx);
+  const parents = dirname(path) ? dirname(path).split("/") : [];
+
+  return (
+    <div className="view-header">
+      <div className="view-header-left">
+        {nav}
       </div>
       <div className="view-header-title-container">
         <div className="view-header-title-parent">
@@ -342,14 +416,7 @@ function ViewHeader({ ctx }: { ctx: ViewContext }) {
             {reading ? <Pencil /> : <BookOpen />}
           </button>
         )}
-        {isOutline && (
-          <button className="clickable-icon view-action" aria-label="불릿 / 보드 전환" title="불릿 / 보드 전환" onClick={() => toggleOutlineViewMode(path)}>
-            <LayoutGrid />
-          </button>
-        )}
-        <button className="clickable-icon view-action" aria-label="More options" title="More options" onClick={more}>
-          <EllipsisVertical />
-        </button>
+        {more}
       </div>
     </div>
   );

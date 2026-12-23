@@ -1,5 +1,8 @@
-import { createStore, layout, settings } from "../app/store";
+import { activeEditor, createStore, getWritingTab, isReferenceView, layout, settings, vault, viewFor, visibleTabs, webViewFor } from "../app/store";
+import type { ViewState } from "@just-demo/tab-layout";
 import { applyAiNoteUpdateFromPrompt } from "./doc-notes-store";
+import { getSourceSummary, isPdfSource, pdfSource } from "./pdf-summary";
+import { findSummaryBullet, type SourceSummary } from "./source-summary";
 import {
   DEFAULT_GHOST_SUGGESTION,
   DUMMY_CITATIONS,
@@ -19,7 +22,8 @@ import type {
 } from "./types";
 
 export interface JenniUiState {
-  rightPanelMode: "chat" | "review" | "comments";
+  /** "summary" and "figures" show the source on screen; see getRightPanelView(). */
+  rightPanelMode: "chat" | "summary" | "figures" | "review" | "comments";
   messages: ChatMessage[];
   webSearchEnabled: boolean;
   libraryEnabled: boolean;
@@ -27,6 +31,10 @@ export interface JenniUiState {
   pendingInlineChips: ContextChip[];
   pendingImages: ChatImageAttachment[];
   includeCurrentDoc: boolean;
+  /** Attach the source that is open beside the document to questions. */
+  includeSource: boolean;
+  /** Page previews of the source reader are open. */
+  sourcePagesOpen: boolean;
   chatFocusNonce: number;
   reviews: ReviewCategory[];
   promptDrawerOpen: boolean;
@@ -55,6 +63,8 @@ export const jenniUi = createStore<JenniUiState>({
   pendingInlineChips: [],
   pendingImages: [],
   includeCurrentDoc: true,
+  includeSource: true,
+  sourcePagesOpen: true,
   chatFocusNonce: 0,
   reviews: INITIAL_REVIEW_CATEGORIES,
   promptDrawerOpen: false,
@@ -77,6 +87,7 @@ export const jenniUi = createStore<JenniUiState>({
 export function openCitationPopover(idOrItem: string | CitationItem, rect?: { top: number; left: number }) {
   const item = typeof idOrItem === "string" ? DUMMY_CITATIONS[idOrItem] : idOrItem;
   if (!item) return;
+  window.dispatchEvent(new CustomEvent("hover-preview:hide"));
   jenniUi.set({ activeCitation: { item, rect } });
 }
 
@@ -84,60 +95,223 @@ export function closeCitationPopover() {
   jenniUi.set({ activeCitation: null });
 }
 
+/** The source currently on screen, with the summary line it is highlighting. */
+export function getVisibleSource(): { item: CitationItem; summaryId: string } | null {
+  for (const { view } of visibleTabs()) {
+    const summaryId = typeof view.summaryId === "string" ? view.summaryId : null;
+    if (view.type === "source-reader" && view.citation) return { item: view.citation as CitationItem, summaryId: summaryId ?? "sum-r-1" };
+    const pdf = view.type === "pdf" && view.path ? pdfSource(view.path) : null;
+    if (pdf) return { item: pdf, summaryId: summaryId ?? "" };
+  }
+  return null;
+}
+
+const hasReferenceTab = () => layout.getGroups().some((g) => g.tabs.some((t) => isReferenceView(t.view)));
+
+/** Fold the explorer and the outline so only document · source · AI stay on screen. */
+function enterReadingLayout() {
+  // Only fold the far-left file tree (`leftOpen`); NEVER close the inner `ScaffoldSidebar` (`Outline / Library / Notes`)
+  // so the user never loses their Notes/Library/Outline context while viewing a source beside the document.
+  const { readingRestore: before, leftOpen } = settings.get();
+  settings.set({
+    readingRestore: {
+      leftOpen: leftOpen || Boolean(before?.leftOpen),
+      scaffoldTabIds: before?.scaffoldTabIds ?? [],
+    },
+    leftOpen: false,
+  });
+}
+
+/** Closing the last source brings the folded sidebars back. */
+export function watchReadingLayout() {
+  const restoreIfClosed = () => {
+    const restore = settings.get().readingRestore;
+    if (!restore || hasReferenceTab()) return;
+    settings.set({ readingRestore: null, ...(restore.leftOpen ? { leftOpen: true } : {}) });
+    for (const id of restore.scaffoldTabIds) {
+      const t = layout.getTab(id)?.view.type;
+      if (t === "markdown" || t === "outline") layout.updateViewState(id, { scaffoldOpen: true });
+    }
+  };
+  restoreIfClosed();
+  return layout.subscribe(() => queueMicrotask(restoreIfClosed));
+}
+
+export function openSourceChat() {
+  settings.set({ rightOpen: true });
+  jenniUi.set({
+    rightPanelMode: "chat",
+    includeSource: true,
+    chatFocusNonce: jenniUi.get().chatFocusNonce + 1,
+  });
+}
+
+/** What the right panel shows now. The source views need a source on screen; without one it is the chat. */
+export function getRightPanelView(): JenniUiState["rightPanelMode"] {
+  const mode = jenniUi.get().rightPanelMode;
+  return (mode === "summary" || mode === "figures") && !getVisibleSource() ? "chat" : mode;
+}
+
+/** Swap the right panel to the summary, or the figures and tables, of the source on screen. */
+export function showSourceView(view: "summary" | "figures") {
+  settings.set({ rightOpen: true });
+  jenniUi.set({ rightPanelMode: view });
+}
+
+/** A question typed under the summary: swap to the chat and answer it there. */
+export function askAboutSource(question: string, segments?: ChatSegment[]) {
+  openSourceChat();
+  sendDummyChatMessage(question, segments);
+}
+
+/** Highlight one passage of a source (from a summary line or an answer), reopening the source if needed. */
+export function focusSourcePassage(item: CitationItem, passageId: string, page: number, summaryId: string) {
+  openSourceReader(item, page, { passageId, summaryId });
+  // On narrow windows the AI column covers the source, so move it out of the way.
+  if (settings.get().readingRestore && window.matchMedia("(max-width: 1279px)").matches) {
+    settings.set({ rightOpen: false });
+  }
+}
+
+/**
+ * The one way anything opens next to the document: fold the left side, then stack it as a tab in the
+ * column beside the document. A match that is already open is reused, never opened twice.
+ */
+function openBeside(view: ViewState, isSame: (v: ViewState) => boolean, fold = true) {
+  // Capture the writing editor's exact visible anchor line BEFORE splitting narrows the pane
+  const preView = activeEditor.api?.getEditorView();
+  const preScroller = preView?.dom.closest<HTMLElement>(".view-scroller") ?? null;
+  let savedAnchorPos: number | null = null;
+  let savedOffsetInScroller = 0;
+  if (preView && preScroller) {
+    const scrollerRect = preScroller.getBoundingClientRect();
+    const anchorY = scrollerRect.top + 80;
+    const lb = preView.lineBlockAtHeight(Math.max(0, anchorY - preView.documentTop));
+    savedAnchorPos = lb.from;
+    savedOffsetInScroller = preView.documentTop + lb.top - scrollerRect.top;
+  }
+
+  if (fold) enterReadingLayout();
+  const writing = getWritingTab();
+  if (writing) layout.activateTab(writing.id); // bring it back if a source was covering it
+  const groups = layout.getGroups();
+  const writingGroupId = groups.find((g) => g.tabs.some((t) => t.id === writing?.id))?.id;
+  const others = groups.filter((g) => g.id !== writingGroupId);
+  const column = others.find((g) => g.tabs.some((t) => isReferenceView(t.view))) ?? others[0];
+
+  const open = groups.flatMap((g) => g.tabs.map((tab) => ({ tab, group: g }))).find(({ tab }) => isReferenceView(tab.view) && isSame(tab.view));
+  if (open) {
+    layout.updateViewState(open.tab.id, view);
+    if (writingGroupId && open.group.id === writingGroupId) {
+      if (column) layout.dockTab(open.tab.id, column.id, "center");
+      else layout.dockTab(open.tab.id, writingGroupId, "right");
+    }
+    layout.activateTab(open.tab.id);
+  } else if (column) {
+    layout.openAt(view, column.id, "center");
+  } else if (writingGroupId) {
+    layout.open(view, "split-right", writingGroupId);
+  } else {
+    layout.open(view, "tab");
+  }
+
+  if (savedAnchorPos !== null) {
+    const restoreAnchor = () => {
+      const v = activeEditor.api?.getEditorView();
+      const scroller = v?.dom.closest<HTMLElement>(".view-scroller") ?? null;
+      if (!v || !scroller) return;
+      const clamped = Math.max(0, Math.min(savedAnchorPos!, v.state.doc.length));
+      const lb = v.lineBlockAt(clamped);
+      const scrollerRect = scroller.getBoundingClientRect();
+      const currentOffset = v.documentTop + lb.top - scrollerRect.top;
+      const delta = currentOffset - savedOffsetInScroller;
+      if (Math.abs(delta) > 4) {
+        scroller.scrollTop += delta;
+      }
+    };
+    window.requestAnimationFrame(restoreAnchor);
+    window.setTimeout(restoreAnchor, 90);
+  }
+}
+
+/** A web page beside the document. */
+export function openWebBeside(url: string, label?: string) {
+  const view = webViewFor(url, label);
+  if (view) openBeside({ ...view, beside: true }, (v) => v.type === "webviewer" && v.url === view.url);
+}
+
+/** A vault file (image, outline…) beside the document. */
+export function openFileBeside(path: string, state: Partial<ViewState> = {}, fold = true) {
+  const file = vault.getFileByPath(path);
+  if (file) openBeside({ ...viewFor(file), beside: true, scaffoldOpen: false, ...state }, (v) => v.path === path, fold);
+}
+
+/** A PDF of the vault as a source: the file itself beside the document (AI 요약 stays closed unless user clicks it). */
+export function openPdfSource(path: string, page?: number, opts?: OpenSourceOptions) {
+  jenniUi.set({ activeCitation: null, sourceReader: null });
+  const state = {
+    ...(page ? { page, nonce: Date.now() } : {}),
+    selection: opts?.passageId ?? null,
+    summaryId: opts?.summaryId ?? null,
+    ...(opts?.origin !== undefined ? { origin: opts.origin } : {}),
+  };
+  // Already on screen, wherever the person opened it: move inside it instead of opening another one.
+  const open = visibleTabs().find((t) => t.view.type === "pdf" && t.view.path === path);
+  if (open && opts?.passageId) layout.updateViewState(open.id, state);
+  else openFileBeside(path, state);
+}
+
+/** The vault PDF behind an item, unless it is one of the mock papers. */
+function realPdfPath(item: CitationItem): string | null {
+  if (isPdfSource(item)) return item.vaultPath ?? null;
+  return item.previewKind === "pdf" && item.vaultPath && !DUMMY_CITATIONS[item.id] && vault.getFileByPath(item.vaultPath) ? item.vaultPath : null;
+}
+
+export interface SourceOrigin {
+  kind: "comment" | "citation" | "library";
+  label: string;
+  quote?: string;
+  threadId?: string;
+  pagePath?: string;
+}
+
+interface OpenSourceOptions {
+  keepRightPanel?: boolean;
+  passageId?: string;
+  summaryId?: string;
+  origin?: SourceOrigin;
+}
+
 export function openSourceReader(
   idOrItem: string | CitationItem,
   page?: number,
-  opts?: { target?: "auto" | "tab" | "side" },
+  opts?: OpenSourceOptions,
 ) {
   const item = typeof idOrItem === "string" ? DUMMY_CITATIONS[idOrItem] : idOrItem;
   if (!item) return;
+  const pdfPath = realPdfPath(item);
+  if (pdfPath) return openPdfSource(pdfPath, page, opts);
   const targetPage = page ?? item.citedPage ?? 2;
   const nonce = Date.now();
+  const passage = { passageId: opts?.passageId ?? null, summaryId: opts?.summaryId ?? null };
   jenniUi.set({ activeCitation: null, sourceReader: null });
 
-  // 1) If this exact source is already open in any tab, refocus it & scroll to the cited passage
-  const groups = layout.getGroups();
-  for (const g of groups) {
-    const existing = g.tabs.find(
-      (t) =>
-        t.view.type === "source-reader" &&
-        (t.view.citation as CitationItem | undefined)?.id === item.id,
-    );
-    if (existing) {
-      layout.updateViewState(existing.id, { citation: item, page: targetPage, nonce });
-      layout.activateTab(existing.id);
-      return;
-    }
-  }
-
   const title = (item.narrativeLabel || item.title).slice(0, 34);
-  const viewState = {
-    type: "source-reader",
-    title,
-    citation: item,
-    page: targetPage,
-    nonce,
-  };
-
-  // 2) Explicit "tab" (e.g. from Right Comments panel): open in the active group
-  if (opts?.target === "tab") {
-    layout.open(viewState, "tab");
-    return;
-  }
-
-  // 3) Default ("side" / "auto"): reuse an existing right/secondary split group if one exists,
-  //    otherwise split-right once so multiple papers stack neatly as tabs in the right split!
-  const activeTab = layout.getActiveTab();
-  const activeGroupId = groups.find((g) => g.tabs.some((t) => t.id === activeTab?.id))?.id;
-  const readerGroup =
-    groups.find((g) => g.id !== activeGroupId && g.tabs.some((t) => t.view.type === "source-reader" || t.view.type === "webviewer")) ??
-    groups.find((g) => g.id !== activeGroupId);
-
-  if (readerGroup) {
-    layout.openAt(viewState, readerGroup.id, "center");
-  } else {
-    layout.open(viewState, "split-right");
-  }
+  // Moving between passages of a source that is already on screen leaves the side panels as they are.
+  const fold = !(opts?.passageId && getVisibleSource()?.item.id === item.id);
+  openBeside(
+    {
+      type: "source-reader",
+      title,
+      citation: item,
+      page: targetPage,
+      nonce,
+      ...passage,
+      ...(opts?.origin !== undefined ? { origin: opts.origin } : {}),
+    },
+    (v) => v.type === "source-reader" && (v.citation as CitationItem | undefined)?.id === item.id,
+    fold,
+  );
 }
 
 export function scrollSourceReaderToQuote(page?: number) {
@@ -215,6 +389,38 @@ export function removeChatImageAttachment(id: string) {
   });
 }
 
+/** Dummy answer grounded in the open source: starts from the highlighted summary line, every claim links to its page. */
+function buildSourceReply(item: CitationItem, summary: SourceSummary, summaryId: string): ChatMessage {
+  const main = findSummaryBullet(summary, summaryId) ?? summary.headline;
+  const support = summary.sections.flatMap((x) => x.items).filter((b) => b.passageId !== main.passageId);
+  const picks = [
+    { lead: "지금 보고 있는 부분", b: main },
+    { lead: "함께 볼 근거", b: support.find((b) => b.passageId === "p3-findings") ?? support[0] },
+    { lead: "주의할 점", b: support.find((b) => b.passageId === "p3-limits") },
+  ];
+  return {
+    id: `msg-a-${Date.now() + 1}`,
+    role: "assistant",
+    thinkingSeconds: 2,
+    createdAt: "방금 전",
+    sections: [
+      {
+        heading: "이 출처를 바탕으로 정리했어요 (더미 응답)",
+        bullets: picks.flatMap(({ lead, b }) =>
+          b ? [{ lead, text: b.text, sourceRef: { item, page: b.page, passageId: b.passageId, summaryId: b.id } }] : [],
+        ),
+      },
+    ],
+    sources: {
+      count: 1,
+      styleLabel: "보고 있는 출처 · APA (7th ed.)",
+      items: [item],
+    },
+    followUps: ["이 근거로 내 글에 넣을 문장을 써줘", "이 출처의 한계를 더 설명해줘"],
+    feedback: null,
+  };
+}
+
 export function sendDummyChatMessage(prompt: string, segments?: ChatSegment[]) {
   const text = prompt.trim();
   const state = jenniUi.get();
@@ -238,8 +444,14 @@ export function sendDummyChatMessage(prompt: string, segments?: ChatSegment[]) {
   const imgSnippet = attachedImages.find((img) => img.extractedText)?.extractedText?.slice(0, 120);
   const noteUpdated = applyAiNoteUpdateFromPrompt(
     userMsg.plainText ?? "",
-    layout.getActiveTab()?.view.path,
+    getWritingTab()?.view.path,
   );
+  const source = state.includeSource && !noteUpdated && attachedImages.length === 0 ? getVisibleSource() : null;
+  const summary = source && getSourceSummary(source.item);
+  if (source && summary) {
+    jenniUi.set({ messages: [...cur, userMsg, buildSourceReply(source.item, summary, source.summaryId)] });
+    return;
+  }
   const replyMsg: ChatMessage = {
     id: `msg-a-${Date.now() + 1}`,
     role: "assistant",

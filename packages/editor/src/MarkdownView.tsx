@@ -29,6 +29,12 @@ export interface MarkdownViewApi {
   getMode(): ViewMode;
 }
 
+/**
+ * Splitting a pane remounts its editor. Remember where the last one was, just long enough for the
+ * replacement to pick up the caret and scroll position instead of jumping to the top.
+ */
+let lastPlace: { file: unknown; head: number; top: number; at: number } | null = null;
+
 export interface MarkdownViewProps {
   vault: Vault;
   path: string;
@@ -44,6 +50,8 @@ export interface MarkdownViewProps {
   onStats?: (stats: DocStats) => void;
   onCursorLine?: (line: number) => void;
   onApi?: (api: MarkdownViewApi | null) => void;
+  /** Hand out the API even without focus, e.g. while a source opened beside this note has it. */
+  primary?: boolean;
   extraKeys?: EditorOptions["extraKeys"];
   /** Scroll to a 0-based line (e.g. a heading from [[Note#Heading]]). Change `nonce` to repeat. */
   reveal?: { line: number; nonce: number } | null;
@@ -244,6 +252,8 @@ export function MarkdownView(props: MarkdownViewProps) {
     const initial = file ? vault.read(file) : "";
     // Like Obsidian, the caret starts in the body, so the properties block stays rendered.
     const fmr = frontMatterRange(initial);
+    const resume = file && lastPlace?.file === file && performance.now() - lastPlace.at < 500 ? lastPlace : null;
+    lastPlace = null;
     let saveTimer: number | null = null;
     let pendingDoc: string | null = null;
     const flushSave = () => {
@@ -264,7 +274,9 @@ export function MarkdownView(props: MarkdownViewProps) {
       parent: parentRef.current!,
       state: EditorState.create({
         doc: initial,
-        selection: EditorSelection.cursor(fmr ? Math.min(fmr.end, initial.length) : 0),
+        selection: EditorSelection.cursor(
+          resume ? Math.min(resume.head, initial.length) : fmr ? Math.min(fmr.end, initial.length) : 0,
+        ),
         extensions: createEditorExtensions({
           host,
           mode: mode === "source" ? "source" : "live",
@@ -308,6 +320,12 @@ export function MarkdownView(props: MarkdownViewProps) {
     if (readingRef.current) readingRef.current.scrollTop = 0;
     const folded = initiallyFoldedCallouts(view.state);
     if (folded.length) view.dispatch({ effects: folded.map((r) => foldEffect.of(r)) });
+    // Until the first frame the restored scroll isn't applied yet, so a remount before that must reuse it.
+    let settled = false;
+    requestAnimationFrame(() => (settled = true));
+    if (resume?.top) {
+      view.dispatch({ effects: EditorView.scrollIntoView(Math.min(resume.top, initial.length), { y: "start" }) });
+    }
     if (propsRef.current.focused) {
       propsRef.current.onStats?.(statsOf(view.state));
       lastCursorLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
@@ -316,6 +334,15 @@ export function MarkdownView(props: MarkdownViewProps) {
     return () => {
       if (statsTimer !== null) window.clearTimeout(statsTimer);
       flushSave();
+      if (file) {
+        const above = scroller ? scroller.getBoundingClientRect().top - view.documentTop : 0;
+        lastPlace = {
+          file,
+          head: view.state.selection.main.head,
+          top: !settled && resume ? resume.top : above > 0 ? view.lineBlockAtHeight(above).from : 0,
+          at: performance.now(),
+        };
+      }
     };
   }, [path, vault, host]);
 
@@ -403,7 +430,7 @@ export function MarkdownView(props: MarkdownViewProps) {
     [vault],
   );
   useEffect(() => {
-    if (!props.focused) return;
+    if (!props.focused && !props.primary) return;
     props.onApi?.(api);
     // The status bar and outline follow whichever editor has focus.
     const v = viewRef.current;
@@ -412,7 +439,7 @@ export function MarkdownView(props: MarkdownViewProps) {
       props.onCursorLine?.(v.state.doc.lineAt(v.state.selection.main.head).number - 1);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [props.focused, api]);
+  }, [props.focused, props.primary, api]);
   useEffect(() => {
     if (props.reveal) requestAnimationFrame(() => api.scrollToLine(props.reveal!.line));
     // eslint-disable-next-line react-hooks/exhaustive-deps

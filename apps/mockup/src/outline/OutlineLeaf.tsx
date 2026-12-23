@@ -20,6 +20,7 @@ import {
 import type { TFile } from "@just-demo/vault";
 import { layout, vault } from "../app/store";
 import { OutlineReferencesSection } from "../jenni/EditorChrome";
+import { OutlineInteractiveLayer } from "../jenni/OutlineInteractiveLayer";
 import { createMockupHost } from "./outline-host";
 import { propagateMirrorUpdate } from "./mirror-registry";
 import {
@@ -163,6 +164,7 @@ export function OutlineLeaf({
   const { outline, editor, host } = useOutlineSession(file, 320);
   const { project, problem } = useZustand(outline);
   const [, force] = useState(0);
+  const shellRef = useRef<HTMLDivElement>(null);
 
   // Zoom is part of the tab's state: it survives reloads and back/forward, like the plugin's getState().
   useEffect(() => {
@@ -198,7 +200,7 @@ export function OutlineLeaf({
   }
   if (!project) return null;
   return (
-    <div className="vibe-outliner outline-view">
+    <div className="vibe-outliner outline-view" ref={shellRef}>
       <OutlineEditorProvider
         store={editor}
         host={host}
@@ -214,11 +216,13 @@ export function OutlineLeaf({
             }}
             rootPlaceholder="아웃라인 제목"
             zoomPlaceholder="불릿 제목"
+            showViewToggle={false}
           />
           <OutlineBody />
           <OutlineReferencesSection />
         </div>
       </OutlineEditorProvider>
+      <OutlineInteractiveLayer path={path} shellRef={shellRef} />
     </div>
   );
 }
@@ -306,6 +310,7 @@ export function OutlineInline({
               onUpdateRootTitle={(t) => void renameOutlineFile(vault, file, t)}
               rootPlaceholder="아웃라인 제목"
               zoomPlaceholder="불릿 제목"
+              showViewToggle={false}
             />
             <OutlineBody forced={viewMode} />
           </div>

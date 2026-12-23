@@ -70,8 +70,9 @@ const libraryMatchDecos = EditorView.decorations.compute([libraryHighlightField,
 });
 
 const citationEvents = EditorView.domEventHandlers({
-  click(event, view) {
-    if (event.button !== 0 || event.detail > 1) return false;
+  // mouseup, not click: focusing the line can redraw the citation under the pointer, and then no click fires.
+  mouseup(event, view) {
+    if (event.button !== 0) return false;
     // Ignore drag-selections
     if (!view.state.selection.main.empty) return false;
 

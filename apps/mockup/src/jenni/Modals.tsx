@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import {
   ArrowUpDown,
   BookOpen,
@@ -25,7 +25,7 @@ import {
   Zap,
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
-import { activeEditor, layout, settings, useStore, vault } from "../app/store";
+import { activeEditor, getWritingTab, layout, settings, useStore, vault } from "../app/store";
 import { AI_EDIT_QUICK_ACTIONS, DUMMY_CITATIONS, REFINE_PRESETS } from "./dummy-data";
 import { CitationCardView } from "./CitationCardView";
 import {
@@ -52,7 +52,7 @@ export function JenniModalHost() {
       const detail = (e as CustomEvent<{ action: string; label?: string; text?: string }>).detail;
       if (!detail) return;
       if (detail.action === "ai-edit" || detail.action === "ai-chat") {
-        const path = layout.getActiveTab()?.view.path ?? "";
+        const path = getWritingTab()?.view.path ?? "";
         const file = path ? vault.getFileByPath(path) : null;
         const snippet = detail.text?.trim() ?? "";
         addChatContextChip({
@@ -593,6 +593,25 @@ function CitationSearchModal() {
 function CitationDetailPopover() {
   const j = useStore(jenniUi);
   const { item, rect } = j.activeCitation!;
+  const popRef = useRef<HTMLDivElement>(null);
+
+  // No backdrop: pressing another citation must close this card and open that one in a single click.
+  useEffect(() => {
+    const onOutside = (e: Event) => {
+      if (!popRef.current?.contains(e.target as Node)) closeCitationPopover();
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeCitationPopover();
+    };
+    document.addEventListener("mousedown", onOutside, true);
+    document.addEventListener("wheel", onOutside, { capture: true, passive: true });
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onOutside, true);
+      document.removeEventListener("wheel", onOutside, true);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, []);
 
   const style: React.CSSProperties = rect
     ? {
@@ -602,10 +621,8 @@ function CitationDetailPopover() {
     : { top: "24%", left: "50%", transform: "translateX(-50%)" };
 
   return (
-    <div className="jenni-popover-backdrop" onClick={closeCitationPopover}>
-      <div className="jn-cit-detail-popover" style={style} onClick={(e) => e.stopPropagation()}>
-        <CitationCardView item={item} variant="inline" onClose={closeCitationPopover} />
-      </div>
+    <div ref={popRef} className="jn-cit-detail-popover" style={style}>
+      <CitationCardView key={item.id} item={item} variant="inline" onClose={closeCitationPopover} />
     </div>
   );
 }

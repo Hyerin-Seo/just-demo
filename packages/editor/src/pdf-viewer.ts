@@ -57,6 +57,43 @@ export async function renderPdfCover(data: string, width: number): Promise<strin
   }
 }
 
+/** One text item of a page; its index is the item number used in `selection=`. */
+export interface PdfTextItem {
+  str: string;
+  /** Letter height, to tell headings from body text. */
+  size: number;
+  eol: boolean;
+}
+
+/** Text of every page. */
+export async function readPdfText(data: string): Promise<PdfTextItem[][]> {
+  const pdfjs = await loadPdfJs();
+  const task = pdfjs.getDocument({ data: dataUrlToBytes(data) });
+  try {
+    const doc = await task.promise;
+    const pages: PdfTextItem[][] = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const { items } = await (await doc.getPage(i)).getTextContent();
+      pages.push(items.map((it) => ("str" in it ? { str: it.str, size: it.height, eol: it.hasEOL } : { str: "", size: 0, eol: false })));
+    }
+    return pages;
+  } finally {
+    void task.destroy();
+  }
+}
+
+/** What an outside toolbar shows. */
+export interface PdfViewerState {
+  page: number;
+  total: number;
+  scale: number;
+  fit: "width" | "height" | null;
+  spread: boolean;
+  adapt: boolean;
+  sidebar: "thumbnails" | "outline" | null;
+  searching: boolean;
+}
+
 export interface PdfViewerOptions {
   /** File content: a data URL or raw bytes. */
   data: string | Uint8Array;
@@ -72,6 +109,12 @@ export interface PdfViewerOptions {
   embedded?: boolean;
   /** Writes copied text to the clipboard. Defaults to navigator.clipboard. */
   copy?: (text: string) => void;
+  /** false: no built-in toolbar; the host draws its own from `onState` and calls the public methods. */
+  toolbar?: boolean;
+  findPlaceholder?: string;
+  /** Sidebar to open with. */
+  sidebar?: "thumbnails" | "outline" | null;
+  onState?: (state: PdfViewerState) => void;
 }
 
 interface PageSlot {
@@ -156,6 +199,8 @@ export class PdfViewer {
     this.searchBar = this.el.querySelector(".pdf-findbar")!;
     this.searchInput = this.el.querySelector(".pdf-find-input")!;
     this.searchCount = this.el.querySelector(".pdf-find-count")!;
+    if (opts.toolbar === false) this.toolbar.remove();
+    if (opts.findPlaceholder) this.searchInput.placeholder = opts.findPlaceholder;
     this.wire();
     void this.load();
   }
@@ -168,6 +213,50 @@ export class PdfViewer {
     this.el.remove();
   }
 
+  /* ---------------- for an outside toolbar ---------------- */
+
+  zoom(dir: 1 | -1): void {
+    const next = dir > 0 ? ZOOMS.find((z) => z > this.scale + 0.001) : [...ZOOMS].reverse().find((z) => z < this.scale - 0.001);
+    this.setScale(next ?? this.scale, true);
+  }
+
+  setDisplay(patch: { fit?: "width" | "height" | null; spread?: boolean; adapt?: boolean }): void {
+    if (patch.fit !== undefined) {
+      this.fit = patch.fit;
+      this.applyFit();
+    }
+    if (patch.spread !== undefined) this.setSpread(patch.spread);
+    if (patch.adapt !== undefined) {
+      this.darkAdapt = patch.adapt;
+      this.el.classList.toggle("mod-adapt-theme", this.darkAdapt);
+    }
+    this.emit();
+  }
+
+  toggleSearch(): void {
+    if (this.searchBar.hidden) this.openSearch();
+    else this.closeSearch();
+  }
+
+  private lastState = "";
+  private emit() {
+    if (!this.opts.onState || this.destroyed) return;
+    const state: PdfViewerState = {
+      page: this.currentPage(),
+      total: this.pages.length,
+      scale: this.scale,
+      fit: this.fit,
+      spread: this.spread,
+      adapt: this.darkAdapt,
+      sidebar: this.sidebar,
+      searching: !this.searchBar.hidden,
+    };
+    const key = JSON.stringify(state);
+    if (key === this.lastState) return;
+    this.lastState = key;
+    this.opts.onState(state);
+  }
+
   /** Scroll to a page (1-based). */
   goToPage(page: number, smooth = false): void {
     const slot = this.pages[Math.max(0, Math.min(this.pages.length - 1, page - 1))];
@@ -178,6 +267,7 @@ export class PdfViewer {
     this.jump = { page: slot.index + 1, top };
     this.container.scrollTo({ top, behavior: smooth ? "smooth" : "auto" });
     this.pageInput.value = String(slot.index + 1);
+    this.emit();
   }
 
   /* ---------------- loading & layout ---------------- */
@@ -198,8 +288,9 @@ export class PdfViewer {
       this.pageInput.max = String(doc.numPages);
       this.buildPages();
       this.applyFit();
-      this.showSelection(this.opts.page ?? 1, this.opts.selection);
+      if (this.opts.sidebar) this.setSidebar(this.opts.sidebar);
       this.goToPage(this.opts.page ?? 1);
+      this.showSelection(this.opts.page ?? 1, this.opts.selection);
     } catch (err) {
       this.container.innerHTML = `<div class="pdf-error">This PDF could not be opened.</div>`;
       console.warn(err);
@@ -229,7 +320,17 @@ export class PdfViewer {
       return { index, el, canvas, textEl, renderedScale: 0, rendering: false, text: null };
     });
     this.resizeObserver?.disconnect();
+    let hidden = !this.container.clientHeight;
     this.resizeObserver = new ResizeObserver(() => {
+      if (!this.container.clientHeight) return;
+      if (hidden) {
+        // Opened behind another tab: only now can it scroll to the page it was asked for.
+        hidden = false;
+        const page = this.jump?.page;
+        if (this.fit) this.applyFit();
+        if (page) this.goToPage(page);
+        return;
+      }
       if (this.fit) this.applyFit();
     });
     this.resizeObserver.observe(this.container);
@@ -244,7 +345,7 @@ export class PdfViewer {
   private applyFit() {
     if (!this.pageSizes.length) return;
     const first = this.pageSizes[0];
-    const availW = (this.container.clientWidth - 32 - (this.spread ? 12 : 0)) / (this.spread ? 2 : 1);
+    const availW = (this.container.clientWidth - 34 - (this.spread ? 12 : 0)) / (this.spread ? 2 : 1);
     const availH = this.container.clientHeight - 24;
     if (this.fit === "width" && availW > 0) this.setScale(availW / first.w, false);
     else if (this.fit === "height" && availH > 0) this.setScale(availH / first.h, false);
@@ -273,6 +374,7 @@ export class PdfViewer {
       if (jumped && jumped.page === page) this.goToPage(page);
       else this.container.scrollTop = slotBefore.el.offsetTop + Math.max(0, within) * slotBefore.el.offsetHeight;
     }
+    this.emit();
   }
 
   private isNearView(slot: PageSlot) {
@@ -349,6 +451,7 @@ export class PdfViewer {
     this.container.addEventListener("scroll", () => {
       if (document.activeElement !== this.pageInput) this.pageInput.value = String(this.currentPage());
       this.markActiveThumb();
+      this.emit();
     });
     this.el.addEventListener("keydown", (e) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "f") {
@@ -390,25 +493,24 @@ export class PdfViewer {
         ]);
         break;
       case "zoom-in":
-        this.setScale(ZOOMS.find((z) => z > this.scale + 0.001) ?? this.scale, true);
+        this.zoom(1);
         break;
       case "zoom-out":
-        this.setScale([...ZOOMS].reverse().find((z) => z < this.scale - 0.001) ?? this.scale, true);
+        this.zoom(-1);
         break;
       case "display":
         openMenu(at, [
-          { title: "Fit width", checked: this.fit === "width", onClick: () => ((this.fit = "width"), this.applyFit()) },
-          { title: "Fit height", checked: this.fit === "height", onClick: () => ((this.fit = "height"), this.applyFit()) },
+          { title: "Fit width", checked: this.fit === "width", onClick: () => this.setDisplay({ fit: "width" }) },
+          { title: "Fit height", checked: this.fit === "height", onClick: () => this.setDisplay({ fit: "height" }) },
           { separator: true },
-          { title: "Single page", checked: !this.spread, onClick: () => this.setSpread(false) },
-          { title: "Two pages", checked: this.spread, onClick: () => this.setSpread(true) },
+          { title: "Single page", checked: !this.spread, onClick: () => this.setDisplay({ spread: false }) },
+          { title: "Two pages", checked: this.spread, onClick: () => this.setDisplay({ spread: true }) },
           { separator: true },
-          { title: "Adapt to theme", checked: this.darkAdapt, onClick: () => this.el.classList.toggle("mod-adapt-theme", (this.darkAdapt = !this.darkAdapt)) },
+          { title: "Adapt to theme", checked: this.darkAdapt, onClick: () => this.setDisplay({ adapt: !this.darkAdapt }) },
         ]);
         break;
       case "search":
-        if (this.searchBar.hidden) this.openSearch();
-        else this.closeSearch();
+        this.toggleSearch();
         break;
       case "match-case":
         this.search.matchCase = !this.search.matchCase;
@@ -432,7 +534,7 @@ export class PdfViewer {
 
   /* ---------------- sidebar ---------------- */
 
-  private setSidebar(mode: "thumbnails" | "outline" | null, reveal = false) {
+  setSidebar(mode: "thumbnails" | "outline" | null, reveal = false) {
     this.sidebar = mode;
     this.sidebarEl.hidden = !mode;
     this.sidebarEl.innerHTML = "";
@@ -440,6 +542,7 @@ export class PdfViewer {
     if (mode === "thumbnails") void this.buildThumbnails();
     if (mode === "outline") void this.buildOutline(reveal);
     if (this.fit) requestAnimationFrame(() => this.applyFit());
+    this.emit();
   }
 
   private async buildThumbnails() {
@@ -530,6 +633,7 @@ export class PdfViewer {
     this.searchBar.hidden = false;
     this.searchInput.focus();
     this.searchInput.select();
+    this.emit();
   }
 
   private closeSearch() {
@@ -539,6 +643,7 @@ export class PdfViewer {
     this.search.current = -1;
     this.searchCount.textContent = "";
     this.repaintAll();
+    this.emit();
   }
 
   private async runSearch() {
@@ -557,7 +662,7 @@ export class PdfViewer {
         });
       }
     }
-    this.searchCount.textContent = q ? (this.search.hits.length ? `${this.search.hits.length} matches` : "No results") : "";
+    this.searchCount.textContent = q ? (this.search.hits.length ? `0 / ${this.search.hits.length}` : "0 / 0") : "";
     if (this.search.hits.length) this.step(1);
     else this.repaintAll();
   }
@@ -567,7 +672,7 @@ export class PdfViewer {
     if (!n) return;
     this.search.current = (this.search.current + dir + n) % n;
     const hit = this.search.hits[this.search.current];
-    this.searchCount.textContent = `${this.search.current + 1} of ${n}`;
+    this.searchCount.textContent = `${this.search.current + 1} / ${n}`;
     this.goToPage(hit.page + 1);
     this.repaintAll();
   }
@@ -576,8 +681,12 @@ export class PdfViewer {
   showSelection(page: number, selection: string | null | undefined) {
     const m = selection ? /^(\d+),(\d+),(\d+),(\d+)$/.exec(selection) : null;
     this.linkSelection = m ? { page, from: Number(m[1]), fromOffset: Number(m[2]), to: Number(m[3]), toOffset: Number(m[4]) } : null;
+    this.revealSelection = !!m;
     this.repaintAll();
   }
+
+  /** The selected text is drawn after its page; scroll to it then, once, if it is out of view. */
+  private revealSelection = false;
 
   private repaintAll() {
     for (const slot of this.pages) this.paintHighlights(slot);
@@ -612,6 +721,13 @@ export class PdfViewer {
           mark.textContent = text.slice(start, end);
           span.replaceChildren(text.slice(0, start), mark, text.slice(end));
         });
+      const mark = this.revealSelection ? slot.textEl.querySelector(".mod-link-selection") : null;
+      if (mark) {
+        this.revealSelection = false;
+        const m = mark.getBoundingClientRect();
+        const box = this.container.getBoundingClientRect();
+        if (m.top < box.top || m.bottom > box.bottom) this.container.scrollTop += m.top - box.top - box.height / 3;
+      }
     }
     if (!this.search.query) return;
     const current = this.search.hits[this.search.current];

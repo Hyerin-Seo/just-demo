@@ -33,13 +33,21 @@ import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { setGhostSuggestion, setInlineDiff } from "@just-demo/editor";
 import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
+import {
+  SendToTargetPopover,
+  sendTextToSmartDefault,
+  type SendTargetRequest,
+} from "./SendToTargetMenu";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
-import { activeEditor, layout, settings, useStore, vault } from "../app/store";
+import { activeEditor, getWritingTab, layout, settings, useStore, vault } from "../app/store";
 import { DUMMY_CHAT_HISTORY, DUMMY_CITATIONS } from "./dummy-data";
 import { CommentsPaneBody } from "./CommentOverlay";
 import {
   addChatContextChip,
   consumePendingInlineChips,
+  focusSourcePassage,
+  getRightPanelView,
+  getVisibleSource,
   jenniUi,
   openCitationPopover,
   removeChatImageAttachment,
@@ -48,7 +56,44 @@ import {
   sendDummyChatMessage,
   startNewChat,
 } from "./store";
-import type { ChatMessage, ChatSegment, ContextChip } from "./types";
+import { isPdfSource } from "./pdf-summary";
+import { SourceSummaryPane } from "./SourceSummaryPane";
+import type { ChatMessage, ChatSegment, CitationItem, ContextChip } from "./types";
+
+const PANEL_TITLE = {
+  chat: "AI 채팅",
+  summary: "AI 요약",
+  figures: "그림 및 표",
+  review: "검토",
+  comments: "Comments",
+} as const;
+
+/** In-text citation of an answer: "(짧은 이름, 2026, p. 2)". */
+function sourceCite(item: CitationItem, page: number) {
+  if (isPdfSource(item)) return `(${item.title}, p. ${page})`;
+  const name = item.inlineLabel.replace(/^[[(]+|[\])]+$/g, "");
+  return `(${name.includes(String(item.year)) ? name : `${name}, ${item.year}`}, p. ${page})`;
+}
+
+function SummaryFeedback() {
+  const [vote, setVote] = useState<"up" | "down" | null>(null);
+  return (
+    <>
+      {(["up", "down"] as const).map((v) => (
+        <button
+          key={v}
+          type="button"
+          className={cx("jenni-panel-icon-btn", vote === v && "is-active")}
+          aria-label={v === "up" ? "요약이 도움이 됨" : "요약이 아쉬움"}
+          aria-pressed={vote === v}
+          onClick={() => setVote(vote === v ? null : v)}
+        >
+          {v === "up" ? <ThumbsUp size={15} /> : <ThumbsDown size={15} />}
+        </button>
+      ))}
+    </>
+  );
+}
 
 function sendTextToInlineDiff(text: string) {
   const view = activeEditor.api?.getEditorView();
@@ -81,6 +126,17 @@ function sendTextToInlineDiff(text: string) {
   notice("본문에 인라인 Diff를 표시했습니다 — [✓] 수락 / [✕] 거절");
 }
 
+/** Clicking a citation leaves the caret inside "(저자, 2015)": insert after its paragraph, not in the middle of it. */
+function cursorInsertPos(view: EditorView): number {
+  const head = view.state.selection.main.to;
+  const line = view.state.doc.lineAt(head);
+  const col = head - line.from;
+  for (const m of line.text.matchAll(/\([^()]*\d{4}[^()]*\)/g)) {
+    if (col > m.index && col < m.index + m[0].length) return line.to;
+  }
+  return head;
+}
+
 /**
  * Preview any AI Chat insertion as Jenni AI-style gray inline Ghost Text
  * at the target location (cursor or end of document) so the user can see
@@ -96,7 +152,7 @@ function insertTextIntoActiveEditor(text: string, where: "cursor" | "end" = "end
   const cleanText = text.trim();
   if (!cleanText) return;
 
-  const pos = where === "cursor" ? view.state.selection.main.to : view.state.doc.length;
+  const pos = where === "cursor" ? cursorInsertPos(view) : view.state.doc.length;
   const charBefore = pos > 0 ? view.state.sliceDoc(pos - 1, pos) : "";
   const prefix =
     where === "end"
@@ -133,7 +189,7 @@ function sectionToMarkdown(sec: NonNullable<ChatMessage["sections"]>[number]): s
     parts.push(
       sec.bullets
         .map((b) => {
-          const cit = b.citationId ? DUMMY_CITATIONS[b.citationId]?.inlineLabel : "";
+          const cit = b.sourceRef?.item.inlineLabel ?? (b.citationId ? DUMMY_CITATIONS[b.citationId]?.inlineLabel : "");
           return `- ${b.lead ? `**${b.lead}** ` : ""}${b.text}${cit ? ` ${cit}` : ""}`;
         })
         .join("\n"),
@@ -165,7 +221,7 @@ function messageToPlainText(msg: ChatMessage): string {
   for (const sec of msg.sections ?? []) {
     if (sec.heading) parts.push(`### ${sec.heading}`);
     for (const b of sec.bullets ?? []) {
-      const cit = b.citationId ? DUMMY_CITATIONS[b.citationId]?.inlineLabel : "";
+      const cit = b.sourceRef?.item.inlineLabel ?? (b.citationId ? DUMMY_CITATIONS[b.citationId]?.inlineLabel : "");
       parts.push(`- ${b.lead ? `**${b.lead}** ` : ""}${b.text}${cit ? ` ${cit}` : ""}`);
     }
     for (const p of sec.paragraphs ?? []) parts.push(p);
@@ -175,9 +231,31 @@ function messageToPlainText(msg: ChatMessage): string {
 
 export function RightAiPanel() {
   const j = useStore(jenniUi);
+  useSyncExternalStore(layout.subscribe, layout.getState);
+  const source = getVisibleSource();
+  const view = getRightPanelView();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [dragActive, setDragActive] = useState(false);
   const dragDepth = useRef(0);
+
+  useEffect(() => {
+    if (!historyOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t) return;
+      if (t.closest(".jenni-history-popover, .jenni-popover-anchor")) return;
+      setHistoryOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setHistoryOpen(false);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [historyOpen]);
 
   const canAcceptDrop = (dt: DataTransfer) =>
     dt.types.includes(DRAG_MIME) ||
@@ -314,12 +392,14 @@ export function RightAiPanel() {
             <ChevronsRight size={16} />
           </button>
           <span className="jenni-right-title">
-            {j.rightPanelMode === "review" ? "검토" : j.rightPanelMode === "comments" ? "Comments" : "AI 채팅"}
+            {PANEL_TITLE[view]}
           </span>
         </div>
 
         <div className="jenni-right-header-right">
-          {j.rightPanelMode === "review" || j.rightPanelMode === "comments" ? (
+          {view === "summary" && source ? (
+            <SummaryFeedback key={source.item.id} />
+          ) : view === "figures" ? null : view === "review" || view === "comments" ? (
             <button
               type="button"
               className="jenni-panel-text-btn"
@@ -392,12 +472,24 @@ export function RightAiPanel() {
         </div>
       </div>
 
-      {j.rightPanelMode === "review" ? (
+      {view === "review" ? (
         <ReviewPaneBody />
-      ) : j.rightPanelMode === "comments" ? (
+      ) : view === "comments" ? (
         <CommentsPaneBody />
       ) : (
-        <ChatPaneBody />
+        <>
+          {(view === "summary" || view === "figures") && source && (
+            <SourceSummaryPane
+              key={`${view}-${source.item.id}`}
+              view={view}
+              item={source.item}
+              activeSummaryId={source.summaryId}
+              onInsert={insertTextIntoActiveEditor}
+            />
+          )}
+          {/* Stays mounted under the summary so a half-written question and the scroll position survive the swap. */}
+          <ChatPaneBody hidden={view !== "chat"} />
+        </>
       )}
     </aside>
   );
@@ -539,12 +631,13 @@ function extractComposerPayload(root: HTMLElement): { plainText: string; segment
   return { plainText, segments: raw };
 }
 
-function ChatPaneBody() {
+function ChatPaneBody({ hidden }: { hidden: boolean }) {
   const j = useStore(jenniUi);
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
 
-  const activePath = layout.getActiveTab()?.view.path ?? null;
+  const source = getVisibleSource();
+  const activePath = getWritingTab()?.view.path ?? null;
   const activeFile = activePath ? vault.getFileByPath(activePath) : null;
 
   const [hasContent, setHasContent] = useState(false);
@@ -552,9 +645,38 @@ function ChatPaneBody() {
   const [mentionQuery, setMentionQuery] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
   const [chatSelection, setChatSelection] = useState<{ text: string; top: number; left: number } | null>(null);
+  const [sendMenu, setSendMenu] = useState<SendTargetRequest | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const composerRef = useRef<HTMLDivElement>(null);
   const savedRangeRef = useRef<Range | null>(null);
+
+  useEffect(() => {
+    if (!mentionOpen && !attachOpen) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (!t) return;
+      if (attachOpen && !t.closest(".jenni-attach-popover, .jenni-popover-anchor")) {
+        setAttachOpen(false);
+      }
+      if (mentionOpen && !t.closest(".jenni-mention-popover, .jenni-composer-wrap")) {
+        setMentionOpen(false);
+        setMentionQuery("");
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setAttachOpen(false);
+        setMentionOpen(false);
+        setMentionQuery("");
+      }
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [mentionOpen, attachOpen]);
 
   const vaultItems = useMemo(() => {
     const folders = vault
@@ -756,7 +878,7 @@ function ChatPaneBody() {
   };
 
   return (
-    <div className="jenni-chat-body">
+    <div className="jenni-chat-body" style={hidden ? { display: "none" } : undefined}>
       <div className="jenni-chat-scroll" ref={scrollRef}>
         {j.messages.length === 0 ? (
           <div className="jenni-chat-empty">
@@ -773,7 +895,13 @@ function ChatPaneBody() {
             </button>
           </div>
         ) : (
-          j.messages.map((msg) => <ChatMessageCard key={msg.id} msg={msg} />)
+          j.messages.map((msg) => (
+            <ChatMessageCard
+              key={msg.id}
+              msg={msg}
+              onOpenSendMenu={(req) => setSendMenu(req)}
+            />
+          ))
         )}
       </div>
 
@@ -784,18 +912,42 @@ function ChatPaneBody() {
           style={{ top: chatSelection.top, left: chatSelection.left }}
           onMouseDown={(e) => e.preventDefault()}
         >
-          <button
-            type="button"
-            className="jenni-chat-sel-primary"
-            onClick={() => {
-              insertTextIntoActiveEditor(chatSelection.text, "cursor");
-              window.getSelection()?.removeAllRanges();
-              setChatSelection(null);
-            }}
-          >
-            <Plus size={12} />
-            <span>커서에 삽입</span>
-          </button>
+          <div className="jenni-chat-sel-split">
+            <button
+              type="button"
+              className="jenni-chat-sel-primary"
+              title="현재 활성 문서에 바로 삽입"
+              onClick={() => {
+                sendTextToSmartDefault(chatSelection.text, "cursor");
+                window.getSelection()?.removeAllRanges();
+                setChatSelection(null);
+              }}
+            >
+              <Plus size={12} />
+              <span>삽입</span>
+            </button>
+            <button
+              type="button"
+              className="jenni-chat-sel-caret"
+              title="보낼 위치 선택 (문서 · 아웃라인 · 스캐폴드 · Notes · AI 채팅)"
+              aria-label="보낼 위치 선택"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                const text = chatSelection.text;
+                setSendMenu({
+                  text,
+                  top: r.bottom + 6,
+                  left: r.left - 80,
+                  onDone: () => {
+                    window.getSelection()?.removeAllRanges();
+                    setChatSelection(null);
+                  },
+                });
+              }}
+            >
+              <ChevronDown size={12} />
+            </button>
+          </div>
           <button
             type="button"
             className="jenni-chat-sel-btn"
@@ -816,17 +968,6 @@ function ChatPaneBody() {
           <button
             type="button"
             className="jenni-chat-sel-btn"
-            onClick={() => {
-              insertTextIntoActiveEditor(chatSelection.text, "end");
-              window.getSelection()?.removeAllRanges();
-              setChatSelection(null);
-            }}
-          >
-            문서 끝에
-          </button>
-          <button
-            type="button"
-            className="jenni-chat-sel-btn"
             aria-label="선택 복사"
             title="복사"
             onClick={() => {
@@ -840,6 +981,8 @@ function ChatPaneBody() {
           </button>
         </div>
       )}
+
+      <SendToTargetPopover request={sendMenu} onClose={() => setSendMenu(null)} />
 
       {/* Bottom Composer — pixel-matched to Jenni AI */}
       <div className="jenni-composer-wrap">
@@ -885,6 +1028,17 @@ function ChatPaneBody() {
                 >
                   <FileText size={13} /> 현재 문서 포함
                 </button>
+                {source && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      jenniUi.set({ includeSource: true });
+                      setAttachOpen(false);
+                    }}
+                  >
+                    <Quote size={13} /> 보고 있는 출처 포함
+                  </button>
+                )}
                 <button
                   type="button"
                   onClick={() => {
@@ -924,6 +1078,20 @@ function ChatPaneBody() {
                 type="button"
                 aria-label="현재 문서 컨텍스트 제거"
                 onClick={() => jenniUi.set({ includeCurrentDoc: false })}
+              >
+                <X size={11} />
+              </button>
+            </span>
+          )}
+
+          {source && j.includeSource && (
+            <span className="jenni-chip-context mod-source" title={source.item.title}>
+              <Quote size={12} />
+              <span>{source.item.narrativeLabel || source.item.title}</span>
+              <button
+                type="button"
+                aria-label="출처 컨텍스트 제거"
+                onClick={() => jenniUi.set({ includeSource: false })}
               >
                 <X size={11} />
               </button>
@@ -1036,7 +1204,13 @@ function ChipIcon({ kind }: { kind: ContextChip["kind"] }) {
   return <FileText size={12} />;
 }
 
-function ChatMessageCard({ msg }: { msg: ChatMessage }) {
+function ChatMessageCard({
+  msg,
+  onOpenSendMenu,
+}: {
+  msg: ChatMessage;
+  onOpenSendMenu: (req: SendTargetRequest) => void;
+}) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [sourceTab, setSourceTab] = useState<"refs" | "sources">("sources");
   const [copied, setCopied] = useState(false);
@@ -1114,9 +1288,17 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
               <button
                 type="button"
                 className="jenni-block-insert-btn"
-                title="이 섹션 커서에 삽입 (Shift+클릭: 문서 끝에 추가)"
-                aria-label="이 섹션 삽입"
-                onClick={(e) => insertTextIntoActiveEditor(sectionToMarkdown(sec), e.shiftKey ? "end" : "cursor")}
+                title="보낼 위치 선택 (Shift+클릭: 현재 문서에 바로 삽입)"
+                aria-label="이 섹션 보내기"
+                onClick={(e) => {
+                  const text = sectionToMarkdown(sec);
+                  if (e.shiftKey) {
+                    sendTextToSmartDefault(text, "cursor");
+                  } else {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onOpenSendMenu({ text, top: r.bottom + 6, left: r.left - 210 });
+                  }
+                }}
               >
                 <Plus size={12} />
               </button>
@@ -1127,7 +1309,8 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
             <ul className="jenni-msg-bullets">
               {sec.bullets.map((b, bi) => {
                 const cit = b.citationId ? DUMMY_CITATIONS[b.citationId] : null;
-                const bulletMd = `- ${b.lead ? `**${b.lead}** ` : ""}${b.text}${cit ? ` ${cit.inlineLabel}` : ""}`;
+                const ref = b.sourceRef;
+                const bulletMd = `- ${b.lead ? `**${b.lead}** ` : ""}${b.text}${cit ? ` ${cit.inlineLabel}` : ref ? ` ${ref.item.inlineLabel}` : ""}`;
                 return (
                   <li key={bi} className="jenni-chat-block mod-bullet">
                     <span className="jenni-chat-block-content">
@@ -1148,13 +1331,33 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
                           </button>
                         </>
                       )}
+                      {ref && (
+                        <>
+                          {" "}
+                          <button
+                            type="button"
+                            className="jenni-inline-citation"
+                            title="원문에서 이 부분 보기"
+                            onClick={() => focusSourcePassage(ref.item, ref.passageId, ref.page, ref.summaryId)}
+                          >
+                            <Quote size={11} aria-hidden="true" /> {sourceCite(ref.item, ref.page)}
+                          </button>
+                        </>
+                      )}
                     </span>
                     <button
                       type="button"
                       className="jenni-block-insert-btn"
-                      title="이 항목 커서에 삽입 (Shift+클릭: 문서 끝에 추가)"
-                      aria-label="이 항목 삽입"
-                      onClick={(e) => insertTextIntoActiveEditor(bulletMd, e.shiftKey ? "end" : "cursor")}
+                      title="보낼 위치 선택 (Shift+클릭: 현재 문서에 바로 삽입)"
+                      aria-label="이 항목 보내기"
+                      onClick={(e) => {
+                        if (e.shiftKey) {
+                          sendTextToSmartDefault(bulletMd, "cursor");
+                        } else {
+                          const r = e.currentTarget.getBoundingClientRect();
+                          onOpenSendMenu({ text: bulletMd, top: r.bottom + 6, left: r.left - 210 });
+                        }
+                      }}
                     >
                       <Plus size={12} />
                     </button>
@@ -1170,9 +1373,16 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
               <button
                 type="button"
                 className="jenni-block-insert-btn"
-                title="이 문단 커서에 삽입 (Shift+클릭: 문서 끝에 추가)"
-                aria-label="이 문단 삽입"
-                onClick={(e) => insertTextIntoActiveEditor(p, e.shiftKey ? "end" : "cursor")}
+                title="보낼 위치 선택 (Shift+클릭: 현재 문서에 바로 삽입)"
+                aria-label="이 문단 보내기"
+                onClick={(e) => {
+                  if (e.shiftKey) {
+                    sendTextToSmartDefault(p, "cursor");
+                  } else {
+                    const r = e.currentTarget.getBoundingClientRect();
+                    onOpenSendMenu({ text: p, top: r.bottom + 6, left: r.left - 210 });
+                  }
+                }}
               >
                 <Plus size={12} />
               </button>
@@ -1204,14 +1414,33 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
             <GitCompare size={13} />
             <span>Diff 적용</span>
           </button>
-          <button
-            type="button"
-            className="jenni-msg-action-btn"
-            onClick={() => insertTextIntoActiveEditor(messageToPlainText(msg))}
-          >
-            <Plus size={13} />
-            <span>문서에 추가</span>
-          </button>
+          <div className="jenni-split-add">
+            <button
+              type="button"
+              className="jenni-msg-action-btn is-split-main"
+              title="현재 활성 문서에 바로 추가"
+              onClick={() => sendTextToSmartDefault(messageToPlainText(msg), "end")}
+            >
+              <Plus size={13} />
+              <span>추가</span>
+            </button>
+            <button
+              type="button"
+              className="jenni-msg-action-btn is-split-caret"
+              title="보낼 위치 선택 (문서 · 아웃라인 · 스캐폴드 · Notes · AI 채팅)"
+              aria-label="보낼 위치 선택"
+              onClick={(e) => {
+                const r = e.currentTarget.getBoundingClientRect();
+                onOpenSendMenu({
+                  text: messageToPlainText(msg),
+                  top: r.bottom + 6,
+                  left: r.left - 160,
+                });
+              }}
+            >
+              <ChevronDown size={12} />
+            </button>
+          </div>
           <button type="button" className="jenni-msg-action-btn" onClick={handleCopy}>
             {copied ? <Check size={13} /> : <Copy size={13} />}
             <span>{copied ? "복사됨" : "복사"}</span>
@@ -1246,9 +1475,15 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
             onClick={() => setSourcesExpanded((v) => !v)}
           >
             <div className="jenni-sources-avatars" aria-hidden="true">
-              <span className="jenni-src-dot mod-a">C</span>
-              <span className="jenni-src-dot mod-b">d</span>
-              <span className="jenni-src-dot mod-c">h</span>
+              {msg.sources.count === 1 ? (
+                <FileText size={16} />
+              ) : (
+                <>
+                  <span className="jenni-src-dot mod-a">C</span>
+                  <span className="jenni-src-dot mod-b">d</span>
+                  <span className="jenni-src-dot mod-c">h</span>
+                </>
+              )}
             </div>
             <div className="jenni-sources-meta">
               <div className="jenni-sources-count">{msg.sources.count}개의 출처</div>
@@ -1288,7 +1523,7 @@ function ChatMessageCard({ msg }: { msg: ChatMessage }) {
                   >
                     <div className="jenni-source-row-title">{item.title}</div>
                     <div className="jenni-source-row-sub">
-                      {item.authors} · {item.venue} ({item.year})
+                      {item.authors} · {item.venue} {item.year ? `(${item.year})` : ""}
                     </div>
                   </button>
                 ))}

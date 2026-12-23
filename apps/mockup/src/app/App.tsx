@@ -4,7 +4,7 @@ import { Workspace, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
 import { installHoverPreview } from "@just-demo/editor";
-import { currentVault, explorer, layout, openExternalUrl, openLinkText, settings, useStore, vault, viewFor } from "./store";
+import { currentVault, explorer, layout, openLinkText, settings, useStore, vault, viewFor, webViewFor } from "./store";
 import { commands, installHotkeys, openCommandPalette, openQuickSwitcher } from "./commands";
 import { CUSTOM_CODE_BLOCKS, CUSTOM_EMBED_TYPES, LeafView } from "./views";
 import { mountOutlineEmbed } from "../outline/outline-embed";
@@ -17,7 +17,8 @@ import { FloatingAiChatBar } from "../jenni/FloatingAiChatBar";
 import { JenniModalHost } from "../jenni/Modals";
 import { CommentPopoverHost } from "../jenni/CommentOverlay";
 import { commentsStore } from "../jenni/comments-store";
-import { jenniUi } from "../jenni/store";
+import { jenniUi, openWebBeside, watchReadingLayout } from "../jenni/store";
+import { matchLibraryOrMediaForFile } from "../jenni/doc-library-store";
 
 function titleOf(view: ViewState): string {
   if (view.type === "webviewer") return String(view.title || view.url || "Web Viewer");
@@ -74,6 +75,10 @@ export function App() {
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => installHotkeys(), []);
+  useEffect(() => {
+    const off = watchReadingLayout();
+    return () => void off();
+  }, []);
   // Safety net: clear stuck drag cursor classes if a dragged tab/file unmounts before dragend fires.
   useEffect(() => {
     const clearGrab = () => document.body.classList.remove("is-grabbing");
@@ -113,6 +118,10 @@ export function App() {
         customEmbedTypes: CUSTOM_EMBED_TYPES,
         customCodeBlocks: CUSTOM_CODE_BLOCKS,
         mountCustomEmbed: mountOutlineEmbed,
+        shouldPreview: (_linktext, sourcePath, file) => {
+          if (jenniUi.get().activeCitation) return false;
+          return !matchLibraryOrMediaForFile(file.path, sourcePath).isLibraryOrMedia;
+        },
       }),
     [],
   );
@@ -154,7 +163,11 @@ export function App() {
       if (!anchor.closest(".workspace-split.mod-root, .jenni-right-panel, .jenni-popover")) return;
       e.preventDefault();
       e.stopPropagation();
-      openExternalUrl(anchor.href, anchor.textContent?.trim(), e.ctrlKey || e.metaKey ? "tab" : "split");
+      const label = anchor.textContent?.trim();
+      const view = webViewFor(anchor.href, label);
+      if (!view) return;
+      if (e.ctrlKey || e.metaKey) layout.open(view, "tab");
+      else openWebBeside(anchor.href, label);
     };
     document.addEventListener("click", onExternalLinkClick, true);
     return () => document.removeEventListener("click", onExternalLinkClick, true);
@@ -294,7 +307,7 @@ export function App() {
           </div>
 
           {s.rightOpen && (
-            <div className="workspace-split mod-horizontal mod-sidedock mod-right-split jenni-right-split" style={{ width: s.rightWidth }}>
+            <div className={cx("workspace-split mod-horizontal mod-sidedock mod-right-split jenni-right-split", s.readingRestore && "is-reading")} style={{ width: s.rightWidth }}>
               <SidebarResizer side="right" />
               <RightAiPanel />
             </div>

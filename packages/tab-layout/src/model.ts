@@ -577,6 +577,16 @@ export class LayoutModel {
     });
   }
 
+  /** One-click swap of two adjacent split panes (Left ↔ Right or Top ↕ Bottom). */
+  swapSplit(splitId: string, index: number) {
+    this.mutate((d) => {
+      const split = findSplit(d.root, splitId);
+      if (!split || index < 0 || index >= split.children.length - 1) return;
+      [split.children[index], split.children[index + 1]] = [split.children[index + 1], split.children[index]];
+      [split.sizes[index], split.sizes[index + 1]] = [split.sizes[index + 1], split.sizes[index]];
+    });
+  }
+
   /* ---------- keep tabs in sync with the vault ---------- */
   /** A file or folder moved: update every tab and history entry that pointed inside it. */
   renamePath(oldPath: string, newPath: string) {

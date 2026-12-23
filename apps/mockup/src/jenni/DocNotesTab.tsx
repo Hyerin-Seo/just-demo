@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { ChevronDown, ChevronRight, Plus, Sparkles, Trash2 } from "lucide-react";
+import { useState, type ReactNode } from "react";
+import { ChevronDown, ChevronRight, MessageSquarePlus, Plus, Trash2 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
 import { useStore } from "../app/store";
 import { addChatContextChip } from "./store";
@@ -18,7 +18,15 @@ import {
  * - Collapsible entity/criteria/memo accordion groups
  * - Each card can be edited inline, attached to AI Chat, or updated bidirectionally by AI Chat
  */
-export function DocNotesTab({ path, query }: { path: string; query: string }) {
+export function DocNotesTab({
+  path,
+  query,
+  slotSection,
+}: {
+  path: string;
+  query: string;
+  slotSection?: ReactNode;
+}) {
   useStore(docNotesStore);
   const state = getDocNotes(path);
   const [overviewOpen, setOverviewOpen] = useState(true);
@@ -58,6 +66,9 @@ export function DocNotesTab({ path, query }: { path: string; query: string }) {
           />
         )}
       </section>
+
+      {/* Slot Memos (Type.ai accordion section directly under Overview) */}
+      {slotSection}
 
       {/* Structured accordion groups (Entities / Criteria / Memos) */}
       {state.groups.map((grp) => {
@@ -140,7 +151,7 @@ export function DocNotesTab({ path, query }: { path: string; query: string }) {
                               notice(`"${card.title}" 메모를 AI 채팅에 첨부했습니다`);
                             }}
                           >
-                            <Sparkles size={11} />
+                            <MessageSquarePlus size={11} />
                           </button>
                           <button
                             type="button"

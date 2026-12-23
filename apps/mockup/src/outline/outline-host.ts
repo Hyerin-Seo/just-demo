@@ -7,9 +7,11 @@ import { outlineNodesToMarkdown, type DroppedItem, type OutlineFileHost, type Ou
 import { renderMarkdown, embedFor, importAttachments, mountEmbeds, renderPdfCover, searchForEmbed } from "@just-demo/editor";
 import { dragManager, notice, openConfirm, openSuggest } from "@just-demo/ui";
 import { dirname, type TFile } from "@just-demo/vault";
-import { layout, openExternalUrl, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
+import { openWebBeside } from "../jenni/store";
+import { layout, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
 import { addChatContextChip } from "../jenni/store";
 import { openNewCommentPopover } from "../jenni/comments-store";
+import { migrateOutlineLibraryToDoc } from "../jenni/doc-library-store";
 import { buildNodeLink, createSiblingFile } from "./outline-document";
 import { attachWikilinkSuggest } from "./outline-suggest";
 import {
@@ -182,6 +184,13 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
               onInsert: (prepared) => {
                 const next = insertNodesIntoTree(getRoots(), prepared, targetId, position);
                 onCommitRoots(next);
+                const destPath = sourcePath();
+                if (destPath.endsWith(".md") && payload.sourcePath && payload.sourcePath !== destPath) {
+                  const migrated = migrateOutlineLibraryToDoc(payload.sourcePath, destPath, payload.nodes);
+                  if (migrated > 0) {
+                    notice(`아웃라인 라이브러리 자료 ${migrated}건을 이 문서로 이식했습니다`);
+                  }
+                }
               },
             });
           }
@@ -216,7 +225,7 @@ function createMockupFiles(getFile: () => TFile | null): OutlineFileHost {
     },
     open: (target, options) => {
       if (isWebTarget(target)) {
-        openExternalUrl(target);
+        openWebBeside(target);
         return;
       }
       const f = resolveFile(target);
@@ -230,7 +239,7 @@ function createMockupFiles(getFile: () => TFile | null): OutlineFileHost {
       const hash = target.indexOf("#");
       const subpath = hash !== -1 ? target.slice(hash) : page ? `#page=${page}` : "";
       if (subpath) openLinkText(`${vault.generateLinkText(f, sourcePath(), true)}${subpath}`, sourcePath(), true);
-      else openFile(f.path, "split", { focus: false });
+      else openFile(f.path, "split", { focus: false, state: { beside: true } });
     },
     hoverPreview: (_event, targetEl, target) => {
       if (isWebTarget(target)) return;

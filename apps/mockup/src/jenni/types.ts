@@ -13,19 +13,35 @@ export interface CitationItem {
   venue: string;
   year: number;
   page?: string;
-  type: "논문" | "단행본" | "보고서" | "볼트 자료";
+  type:
+    | "논문"
+    | "단행본"
+    | "보고서"
+    | "볼트 자료"
+    | "PDF"
+    | "이미지"
+    | "동영상"
+    | "웹 링크"
+    | "문서"
+    | "하이라이트";
   citedBy?: number;
   impactFactor?: string;
   openAccess?: boolean;
+  /** True only for real academic citations (controls CITED BY / OPEN ACCESS badges) */
+  isAcademic?: boolean;
   abstract: string;
   /** Exact quoted passage highlighted inside the Split Source Reader */
   citedQuote?: string;
   /** 1-based page number containing the cited passage */
   citedPage?: number;
   totalPages?: number;
-  /** Optional vault file path for image/PDF thumbnail previews */
+  /** Optional vault file path for image/PDF/video previews */
   vaultPath?: string;
-  previewKind?: "image" | "pdf";
+  previewKind?: "image" | "pdf" | "video" | "web" | "highlight";
+  /** Origin tag when previewKind === "highlight" */
+  highlightOrigin?: "user" | "ai" | "comment";
+  /** Parent source label (e.g. filename · p.2 or domain) for highlights */
+  sourceRef?: string;
   url?: string;
   saved?: boolean;
 }
@@ -43,6 +59,8 @@ export interface ChatMessageSection {
     lead?: string;
     text: string;
     citationId?: string;
+    /** Points at a passage of an open source; clicking it highlights that passage. */
+    sourceRef?: { item: CitationItem; page: number; passageId: string; summaryId: string };
   }>;
 }
 

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import { Maximize2, Minimize2, Network, RotateCcw, X } from "lucide-react";
+import { ChevronDown, ChevronRight, Maximize2, Minimize2, Network, RotateCcw, X } from "lucide-react";
 import { cx } from "@just-demo/ui";
 import { openFile, vault } from "../app/store";
 
@@ -545,10 +545,39 @@ export function InteractiveGraphWidget({ path }: { path: string }) {
   const [mode, setMode] = useState<"local" | "global">("local");
   const [expanded, setExpanded] = useState(false);
   const [resetNonce, setResetNonce] = useState(0);
+  const [collapsed, setCollapsed] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem("vibe:graph-collapsed-v1") === "1";
+    } catch {
+      return false;
+    }
+  });
+
+  const toggleCollapsed = () => {
+    setCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem("vibe:graph-collapsed-v1", next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  };
 
   return (
-    <section className="ob-graph-section" aria-label="Interactive Graph">
-      <div className="ob-rail-heading">INTERACTIVE GRAPH</div>
+    <section className={cx("ob-graph-section", collapsed && "is-collapsed")} aria-label="Interactive Graph">
+      <button
+        type="button"
+        className="ob-rail-heading ob-graph-toggle"
+        aria-expanded={!collapsed}
+        onClick={toggleCollapsed}
+        title={collapsed ? "인터랙티브 그래프 펼치기" : "인터랙티브 그래프 접기"}
+      >
+        <span>Interactive Graph</span>
+        {collapsed ? <ChevronRight size={13} /> : <ChevronDown size={13} />}
+      </button>
+      {!collapsed && (
       <div className="ob-graph-card">
         <div className="ob-graph-controls">
           <button
@@ -577,6 +606,7 @@ export function InteractiveGraphWidget({ path }: { path: string }) {
           {mode === "global" ? "Global graph" : "Interactive graph"}
         </div>
       </div>
+      )}
 
       {expanded && (
         <div className="jenni-modal-backdrop" onClick={() => setExpanded(false)}>
@@ -584,7 +614,7 @@ export function InteractiveGraphWidget({ path }: { path: string }) {
             <div className="ob-graph-modal-head">
               <div className="ob-graph-modal-title">
                 <Network size={15} />
-                <span>INTERACTIVE GRAPH</span>
+                <span>Interactive Graph</span>
                 <div className="ob-graph-mode-pills">
                   <button
                     type="button"

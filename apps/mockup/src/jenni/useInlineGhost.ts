@@ -206,10 +206,20 @@ export function triggerGhostAtCursor(customText?: string) {
   const view = activeEditor.api?.getEditorView();
   if (!view) return;
   const sel = view.state.selection.main;
-  const pos = sel.to;
-  const line = view.state.doc.lineAt(pos);
+  let pos = sel.to;
+  let line = view.state.doc.lineAt(pos);
+  // If cursor landed at the very start of a heading right below a blank/numbered slot (e.g. "4."), snap back to that slot line.
+  if (pos === line.from && /^#{1,6}\s/.test(line.text) && line.number > 1) {
+    const prev = view.state.doc.line(line.number - 1);
+    if (/^(?:\s*|(?:[-*+]|\d+[.)])\s*)$/.test(prev.text)) {
+      line = prev;
+      pos = prev.to;
+    }
+  }
   const base = buildSuggestionForCursor(view.state.doc.toString(), pos, line.number);
-  const next: GhostSuggestionData = customText ? { ...base, text: customText } : base;
+  const rawText = customText ?? base.text;
+  const needsSpace = line.text.length > 0 && !line.text.endsWith(" ") && !rawText.startsWith(" ");
+  const next: GhostSuggestionData = { ...base, pos, text: (needsSpace ? " " : "") + rawText };
   view.dispatch({
     selection: EditorSelection.cursor(pos),
     effects: setGhostSuggestion.of(next),

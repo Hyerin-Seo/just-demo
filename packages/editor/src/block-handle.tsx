@@ -592,6 +592,15 @@ class BlockHandle {
         ],
       },
       { separator: true },
+      {
+        title: "빈칸 채우기",
+        icon: <Type />,
+        onClick: () => {
+          const line = this.view.state.doc.line(Math.max(1, Math.min(b.to + 1, this.view.state.doc.lines)));
+          this.view.dispatch({ selection: EditorSelection.cursor(line.to) });
+          window.dispatchEvent(new CustomEvent("jenni:open-slot-fill", { detail: { lineNo: line.number } }));
+        },
+      },
       { title: "코멘트 남기기", icon: <MessageSquarePlus />, onClick: () => this.commentOnBlock(b) },
       { title: "AI 채팅", icon: <MessageCircle />, onClick: emitBlockAction("ai-chat") },
       { title: "AI 편집", icon: <WandSparkles />, onClick: emitBlockAction("ai-edit") },
@@ -658,30 +667,52 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
   if (!m) return null;
   const indent = m[1];
   const from = ctx.pos - m[2].length;
+  const fillOption: Completion & { glyph: string } = {
+    label: "빈칸 채우기",
+    type: "slash",
+    glyph: "✎",
+    boost: SLASH_ITEMS.length + 10,
+    section: "작성",
+    apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
+      const slashStart = to - m[2].length - 1;
+      view.dispatch({
+        changes: { from: slashStart, to, insert: "" },
+        selection: EditorSelection.cursor(slashStart),
+        userEvent: "input.complete",
+      });
+      const lineNo = view.state.doc.lineAt(slashStart).number;
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent("jenni:open-slot-fill", { detail: { lineNo } }));
+      });
+    },
+  };
   return {
     from,
     validFor: /^[^\s/]*$/,
-    options: SLASH_ITEMS.map(
-      (it, i): Completion & { glyph: string } => ({
-        label: it.label,
-        type: "slash",
-        glyph: it.glyph,
-        boost: SLASH_ITEMS.length - i, // keep Jenni's order when nothing is typed
-        section: "블록",
-        apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
-          const text = it.insert
-            .split("\n")
-            .map((l) => indent + l)
-            .join("\n");
-          const at = text.indexOf("‸");
-          view.dispatch({
-            changes: { from: line.from, to, insert: text.replace("‸", "") },
-            selection: EditorSelection.cursor(line.from + at),
-            userEvent: "input.complete",
-          });
-        },
-      }),
-    ),
+    options: [
+      fillOption,
+      ...SLASH_ITEMS.map(
+        (it, i): Completion & { glyph: string } => ({
+          label: it.label,
+          type: "slash",
+          glyph: it.glyph,
+          boost: SLASH_ITEMS.length - i, // keep Jenni's order when nothing is typed
+          section: "블록",
+          apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
+            const text = it.insert
+              .split("\n")
+              .map((l) => indent + l)
+              .join("\n");
+            const at = text.indexOf("‸");
+            view.dispatch({
+              changes: { from: line.from, to, insert: text.replace("‸", "") },
+              selection: EditorSelection.cursor(line.from + at),
+              userEvent: "input.complete",
+            });
+          },
+        }),
+      ),
+    ],
   };
 }
 

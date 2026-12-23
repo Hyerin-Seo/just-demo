@@ -1,5 +1,6 @@
 import { createStore } from "../app/store";
 import { createVibeDocsSeedThreads } from "./vibe-docs-report";
+import { createParisSeedThreads } from "./paris-travel-seed";
 
 export type CommentAuthorRole = "user" | "research" | "reference" | "resource";
 
@@ -273,28 +274,28 @@ function createInitialSeedThreads(): CommentThread[] {
 }
 
 function loadThreads(): CommentThread[] {
-  const vibeSeeds = createVibeDocsSeedThreads();
+  const extraSeeds = [...createVibeDocsSeedThreads(), ...createParisSeedThreads()];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
-      const seeded = [...createInitialSeedThreads(), ...vibeSeeds];
+      const seeded = [...createInitialSeedThreads(), ...extraSeeds];
       saveThreads(seeded);
       return seeded;
     }
     const parsed = JSON.parse(raw);
     if (Array.isArray(parsed) && parsed.length > 0) {
       const existingIds = new Set((parsed as CommentThread[]).map((t) => t.id));
-      const missingVibe = vibeSeeds.filter((t) => !existingIds.has(t.id));
-      if (missingVibe.length > 0) {
-        const merged = [...(parsed as CommentThread[]), ...missingVibe];
+      const missingSeeds = extraSeeds.filter((t) => !existingIds.has(t.id));
+      if (missingSeeds.length > 0) {
+        const merged = [...(parsed as CommentThread[]), ...missingSeeds];
         saveThreads(merged);
         return merged;
       }
       return parsed as CommentThread[];
     }
-    return [...createInitialSeedThreads(), ...vibeSeeds];
+    return [...createInitialSeedThreads(), ...extraSeeds];
   } catch {
-    return [...createInitialSeedThreads(), ...vibeSeeds];
+    return [...createInitialSeedThreads(), ...extraSeeds];
   }
 }
 

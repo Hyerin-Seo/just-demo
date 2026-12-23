@@ -25,6 +25,7 @@ import { closeSuggest, isMac, notice, openConfirm, openSuggest } from "@just-dem
 import {
   activeEditor,
   createNewNote,
+  emptyTrash,
   explorer,
   layout,
   openFile,
@@ -278,6 +279,14 @@ export function commands(): Command[] {
       run: () => exportOutline(layout.getActiveTab()!.view.path!),
     },
     { id: "tags", name: "Tags: Show tags", run: () => settings.set({ leftOpen: true, leftTab: "tags" }) },
+    {
+      id: "empty-trash",
+      name: "휴지통 비우기 (Empty trash)",
+      run: () => {
+        const count = emptyTrash();
+        notice(count > 0 ? `휴지통에서 ${count}개 항목을 영구 삭제했습니다.` : "휴지통이 이미 비어 있습니다.");
+      },
+    },
     { id: "bold", name: "Toggle bold", hotkeys: ["Mod+B"], when: hasEditor, run: editorCmd(toggleBold) },
     { id: "italic", name: "Toggle italics", hotkeys: ["Mod+I"], when: hasEditor, run: editorCmd(toggleItalic) },
     { id: "strike", name: "Toggle strikethrough", when: hasEditor, run: editorCmd(toggleStrikethrough) },

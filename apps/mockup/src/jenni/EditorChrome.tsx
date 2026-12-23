@@ -7,15 +7,14 @@ import {
   MessageSquarePlus,
   Plus,
   ShieldCheck,
-  Sparkles,
   X,
-  Zap,
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
-import { activeEditor, layout, openFile, settings, ui, useStore, vault } from "../app/store";
+import { activeEditor, getWritingTab, layout, openFile, settings, ui, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
 import { openNewCommentPopover } from "./comments-store";
+import { findSlotForLine, slotMemoStore } from "./slot-memo-store";
 import { triggerGhostAtCursor } from "./useInlineGhost";
 
 /**
@@ -49,11 +48,10 @@ export function EditorPromptTrigger() {
       <button
         type="button"
         className="jenni-inline-suggest-btn"
-        title="현재 커서 위치에서 AI 이어쓰기 제안 (Alt+\)"
-        onClick={() => triggerGhostAtCursor()}
+        title="현재 커서 줄에 재료·메모를 모아 빈칸 채우기 (Alt+\)"
+        onClick={() => window.dispatchEvent(new CustomEvent("jenni:open-slot-fill"))}
       >
-        <Sparkles size={13} />
-        <span>AI 이어쓰기</span>
+        <span>빈칸 채우기</span>
       </button>
     </div>
   );
@@ -68,7 +66,7 @@ export function PromptDrawerPanel() {
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
 
-  const activePath = layout.getActiveTab()?.view.path ?? "";
+  const activePath = getWritingTab()?.view.path ?? "";
   const activeFile = activePath ? vault.getFileByPath(activePath) : null;
   const headings = useMemo(() => {
     if (!activeFile || activeFile.extension !== "md") {
@@ -87,7 +85,6 @@ export function PromptDrawerPanel() {
     <aside className="jenni-prompt-dock" aria-label="문서 프롬프트 패널">
       <div className="jenni-modal-header">
         <div className="jenni-modal-title-row">
-          <Sparkles size={15} className="jenni-accent-icon" />
           <span>문서 프롬프트</span>
         </div>
         <button
@@ -163,7 +160,7 @@ export function PromptDrawerPanel() {
                           notice(`"${h}" 섹션 인라인 제안을 띄웠습니다`);
                         }}
                       >
-                        <Sparkles size={12} /> 생성
+                        생성
                       </button>
                     </div>
                   </div>
@@ -183,6 +180,7 @@ export function PromptDrawerPanel() {
  */
 export function EditorSelectionBar({ containerRef }: { containerRef: React.RefObject<HTMLDivElement | null> }) {
   const j = useStore(jenniUi);
+  useStore(slotMemoStore);
   const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -259,7 +257,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
     };
 
     const attachActiveSelectionToChat = (fallbackText?: string) => {
-      const path = layout.getActiveTab()?.view.path ?? "";
+      const path = getWritingTab()?.view.path ?? "";
       const file = path ? vault.getFileByPath(path) : null;
       const view = activeEditor.api?.getEditorView();
       let lineRange: string | undefined;
@@ -282,7 +280,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
     };
 
     const openSelectionComment = (fallbackText?: string, anchor?: { top: number; left: number }) => {
-      const path = layout.getActiveTab()?.view.path ?? "";
+      const path = getWritingTab()?.view.path ?? "";
       const view = activeEditor.api?.getEditorView();
       let from: number | undefined;
       let to: number | undefined;
@@ -352,7 +350,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
   if (!bar) return null;
 
   const quoteSelectionToChat = (fallbackText?: string) => {
-    const path = layout.getActiveTab()?.view.path ?? "";
+    const path = getWritingTab()?.view.path ?? "";
     const file = path ? vault.getFileByPath(path) : null;
     const view = activeEditor.api?.getEditorView();
     let lineRange: string | undefined;
@@ -387,7 +385,6 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         title="선택 영역을 AI 채팅창에 인용 첨부 (Ctrl+L)"
         onClick={() => quoteSelectionToChat(bar.text)}
       >
-        <Sparkles size={13} />
         <span>AI 편집</span>
       </button>
       <button
@@ -395,7 +392,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         className="jenni-sel-btn"
         title="선택 영역에 코멘트 남기기 (Ctrl+Shift+M)"
         onClick={() => {
-          const path = layout.getActiveTab()?.view.path ?? "";
+          const path = getWritingTab()?.view.path ?? "";
           const view = activeEditor.api?.getEditorView();
           let from: number | undefined;
           let to: number | undefined;
@@ -440,18 +437,45 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         <ShieldCheck size={13} />
         <span>검토</span>
       </button>
-      <button
-        type="button"
-        className="jenni-sel-btn"
-        title="선택한 문장 뒤로 AI 회색 미리보기 이어쓰기 (Alt+\)"
-        onClick={() => {
-          jenniUi.set({ selectionBar: null });
-          triggerGhostAtCursor();
-        }}
-      >
-        <Zap size={13} />
-        <span>AI 이어쓰기</span>
-      </button>
+      {(() => {
+        const activePath = getWritingTab()?.view.path ?? "";
+        const view = activeEditor.api?.getEditorView();
+        const lineNo = view ? view.state.doc.lineAt(view.state.selection.main.from).number : 0;
+        const matchedSlot = activePath ? findSlotForLine(activePath, lineNo, bar.text) : null;
+        if (matchedSlot) {
+          return (
+            <button
+              type="button"
+              className="jenni-sel-btn"
+              title="좌측 Notes 탭에서 이 문장의 아웃라인 메모를 열어 수정·재생성"
+              onClick={() => {
+                jenniUi.set({ selectionBar: null });
+                slotMemoStore.set({ activeSlotId: matchedSlot.id });
+                window.dispatchEvent(
+                  new CustomEvent("jenni:open-note-detail", {
+                    detail: { slotId: matchedSlot.id, path: activePath },
+                  }),
+                );
+              }}
+            >
+              <span>메모 열기</span>
+            </button>
+          );
+        }
+        return (
+          <button
+            type="button"
+            className="jenni-sel-btn"
+            title="이 위치에 재료·메모를 모아 빈칸 채우기 (Alt+\)"
+            onClick={() => {
+              jenniUi.set({ selectionBar: null });
+              window.dispatchEvent(new CustomEvent("jenni:open-slot-fill"));
+            }}
+          >
+            <span>빈칸 채우기</span>
+          </button>
+        );
+      })()}
       <span className="jenni-sel-count">{bar.words}단어</span>
     </div>
   );
@@ -465,7 +489,7 @@ export function EditorReferencesSection() {
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
 
-  const activePath = layout.getActiveTab()?.view.path ?? "";
+  const activePath = getWritingTab()?.view.path ?? "";
   const activeFile = activePath ? vault.getFileByPath(activePath) : null;
   const backlinks = activeFile ? vault.getBacklinks(activeFile) : [];
 

@@ -50,6 +50,13 @@ export function outlineNodesToMarkdown(nodes: OutlineNode[], depth = 0): string 
         lines.push(`${indent}  ${nl}`);
       }
     }
+    if (n.file?.target?.trim()) {
+      const target = n.file.target.trim();
+      const link = /^https?:\/\//i.test(target)
+        ? `[${target}](${target})`
+        : `[[${target}]]`;
+      lines.push(`${indent}  ${link}`);
+    }
     if (n.children.length > 0) {
       const childMd = outlineNodesToMarkdown(n.children, depth + 1);
       if (childMd) lines.push(childMd);

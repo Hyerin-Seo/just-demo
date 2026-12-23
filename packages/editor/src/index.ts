@@ -11,7 +11,7 @@ export { installHoverPreview, type HoverPreviewOptions } from "./hover-preview";
 export * from "./embeds";
 export * from "./embed-mount";
 export * from "./attachments";
-export { PdfViewer, dataUrlToBytes, renderPdfCover, type PdfViewerOptions } from "./pdf-viewer";
+export { PdfViewer, dataUrlToBytes, readPdfText, renderPdfCover, type PdfTextItem, type PdfViewerOptions, type PdfViewerState } from "./pdf-viewer";
 export { htmlToMarkdown } from "./html-to-markdown";
 export * from "./blocks";
 export { blockHandles, slashCompletion } from "./block-handle";

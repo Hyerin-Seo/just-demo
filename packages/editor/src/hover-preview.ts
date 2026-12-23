@@ -1,4 +1,4 @@
-import type { Vault } from "@just-demo/vault";
+import type { TFile, Vault } from "@just-demo/vault";
 import { embedFor, searchForEmbed } from "./MarkdownView";
 import { escapeHtml, renderMarkdown } from "./render";
 import { findSection } from "./embeds";
@@ -14,6 +14,8 @@ export interface HoverPreviewOptions {
   customEmbedTypes?: string[];
   customCodeBlocks?: string[];
   mountCustomEmbed?: (el: HTMLElement, info: CustomEmbedInfo, sourcePath: string) => (() => void) | void;
+  /** Optional predicate to skip Page Preview for links handled by a dedicated modal (e.g. Library/media items). */
+  shouldPreview?: (linktext: string, sourcePath: string, file: TFile) => boolean;
 }
 
 interface Candidate {
@@ -72,6 +74,7 @@ export function installHoverPreview(vault: Vault, opts: HoverPreviewOptions): ()
     const sub = hash === -1 ? "" : cand.linktext.slice(hash + 1);
     const file = vault.getFileByPath(target) ?? (target ? vault.resolveLink(target, cand.sourcePath) : vault.getFileByPath(cand.sourcePath));
     if (!file) return;
+    if (opts.shouldPreview && !opts.shouldPreview(cand.linktext, cand.sourcePath, file)) return;
     if (shown?.cand.el === cand.el) return;
     hide();
     const pop = document.createElement("div");
@@ -196,15 +199,22 @@ export function installHoverPreview(vault: Vault, opts: HoverPreviewOptions): ()
     if (shown && !shown.el.contains(e.target as Node)) hide();
   };
 
+  const onForceHide = () => {
+    clearTimeout(showTimer);
+    hide();
+  };
+
   document.addEventListener("mouseover", onOver);
   document.addEventListener("mouseout", onOut);
   document.addEventListener("keydown", onKey);
   document.addEventListener("mousedown", onDown, true);
+  window.addEventListener("hover-preview:hide", onForceHide);
   return () => {
     hide();
     document.removeEventListener("mouseover", onOver);
     document.removeEventListener("mouseout", onOut);
     document.removeEventListener("keydown", onKey);
     document.removeEventListener("mousedown", onDown, true);
+    window.removeEventListener("hover-preview:hide", onForceHide);
   };
 }

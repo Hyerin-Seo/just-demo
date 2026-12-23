@@ -3,27 +3,31 @@ import {
   BookOpen,
   ExternalLink,
   FileText,
+  Film,
   Globe,
+  Highlighter,
   Image as ImageIcon,
   ListTree,
-  MessageSquarePlus,
+  MoreHorizontal,
   Navigation,
   Plus,
-  Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
-import { setLibraryHighlight } from "@just-demo/editor";
+import { importAttachments, setLibraryHighlight } from "@just-demo/editor";
+import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
 import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
-import { activeEditor, openExternalUrl, openFile, useStore, vault } from "../app/store";
+import { activeEditor, settings, useStore, vault } from "../app/store";
+import { readOutlineText, writeOutlineText } from "../outline/outline-document";
 import { DUMMY_CITATIONS } from "./dummy-data";
-import { CitationCardView } from "./CitationCardView";
-import { addChatContextChip, openCitationPopover } from "./store";
+import { openFileBeside, openPdfSource, openSourceReader, openWebBeside } from "./store";
 import type { CitationItem } from "./types";
 import {
   addDocLibraryItem,
   docLibraryStore,
   removeDocLibraryItem,
+  setAllDocLibraryAiSelect,
   toggleDocLibraryAiSelect,
   type DocLibraryItem,
   type DocLibraryKind,
@@ -41,12 +45,20 @@ interface EnrichedLibItem extends DocLibraryItem {
 }
 
 function KindIcon({ kind }: { kind: DocLibraryKind }) {
+  if (kind === "highlight") return <Highlighter size={13} className="gb-library-icon" />;
   if (kind === "citation") return <BookOpen size={13} className="gb-library-icon" />;
   if (kind === "web") return <Globe size={13} className="gb-library-icon" />;
   if (kind === "image") return <ImageIcon size={13} className="gb-library-icon" />;
+  if (kind === "video") return <Film size={13} className="gb-library-icon" />;
   if (kind === "outline") return <ListTree size={13} className="gb-library-icon" />;
   return <FileText size={13} className="gb-library-icon" />;
 }
+
+const ORIGIN_LABEL: Record<NonNullable<DocLibraryItem["origin"]>, string> = {
+  user: "내 밑줄",
+  ai: "AI",
+  comment: "코멘트",
+};
 
 function findOccurrences(haystack: string, needle: string): { positions: number[]; lines: number[] } {
   const positions: number[] = [];
@@ -67,77 +79,149 @@ export function DocLibraryTab({
   path,
   query,
   cursorLine,
+  addTriggerNonce = 0,
 }: {
   path: string;
   query: string;
   cursorLine: number;
+  addTriggerNonce?: number;
 }) {
   const libState = useStore(docLibraryStore);
   const storedItems = libState.byDoc[path] ?? [];
 
-  const activeFile = path ? vault.getFileByPath(path) : null;
-  const activeMdText = activeFile && activeFile.extension === "md" ? vault.read(activeFile) : "";
+  const [vaultRev, setVaultRev] = useState(0);
+  useEffect(
+    () =>
+      vault.subscribe((ev) => {
+        if ((ev.type === "modify" && ev.file.path === path) || ev.type === "rename" || ev.type === "delete") {
+          setVaultRev((n) => n + 1);
+        }
+      }),
+    [path],
+  );
 
-  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const activeFile = path ? vault.getFileByPath(path) : null;
+  const activeMdText = useMemo(() => {
+    void vaultRev;
+    if (!activeFile) return "";
+    if (activeFile.extension === "md") return vault.read(activeFile);
+    if (activeFile.extension === "outline") {
+      const { project } = readOutlineText(vault.read(activeFile), activeFile.basename);
+      if (!project) return "";
+      const chunks: string[] = [];
+      const walk = (nodes: OutlineNode[]) => {
+        for (const n of nodes) {
+          if (n.text) chunks.push(n.text);
+          if (n.note) chunks.push(n.note);
+          if (n.file?.target) {
+            chunks.push(`[[${n.file.target}]]`);
+            const bare = n.file.target.split("/").pop();
+            if (bare) chunks.push(`[[${bare}]]`);
+          }
+          if (n.children.length) walk(n.children);
+        }
+      };
+      walk(project.rootNodes);
+      return chunks.join("\n");
+    }
+    return "";
+  }, [activeFile, path, libState, vaultRev]);
+
+  const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
   const [clickedMatchKey, setClickedMatchKey] = useState<string | null>(null);
-  const [addMode, setAddMode] = useState<null | "menu" | "vault" | "url">(null);
+  const [addMode, setAddMode] = useState<null | "menu" | "vault" | "url" | "highlight">(null);
   const [vaultPickQuery, setVaultPickQuery] = useState("");
   const [urlTitle, setUrlTitle] = useState("");
   const [urlHref, setUrlHref] = useState("");
   const [urlExcerpt, setUrlExcerpt] = useState("");
+  const [hlText, setHlText] = useState("");
+  const [hlSourceRef, setHlSourceRef] = useState("");
   const [dropActive, setDropActive] = useState(false);
-  const [hoverPreview, setHoverPreview] = useState<{
-    citation: CitationItem;
-    top: number;
-    left: number;
-  } | null>(null);
-  const hoverCloseTimer = useRef<number | null>(null);
+  const localFileInputRef = useRef<HTMLInputElement>(null);
 
-  const cancelHoverClose = () => {
-    if (hoverCloseTimer.current !== null) {
-      window.clearTimeout(hoverCloseTimer.current);
-      hoverCloseTimer.current = null;
+  useEffect(() => {
+    if (addTriggerNonce > 0) {
+      setAddMode((m) => (m ? null : "menu"));
     }
-  };
+  }, [addTriggerNonce]);
 
-  const scheduleHoverClose = () => {
-    cancelHoverClose();
-    hoverCloseTimer.current = window.setTimeout(() => {
-      setHoverPreview(null);
-      hoverCloseTimer.current = null;
-    }, 160);
-  };
-
-  useEffect(() => () => cancelHoverClose(), []);
+  useEffect(() => {
+    if (!menuOpenId) return;
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && !t.closest(".dl-more-wrap")) setMenuOpenId(null);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpenId(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpenId]);
 
   const toCitationItem = (item: EnrichedLibItem): CitationItem => {
     if (item.citationId && DUMMY_CITATIONS[item.citationId]) {
       const base = DUMMY_CITATIONS[item.citationId];
       return {
         ...base,
+        isAcademic: true,
         vaultPath: item.path ?? base.vaultPath,
         previewKind: item.kind === "pdf" ? "pdf" : item.kind === "image" ? "image" : base.previewKind,
       };
     }
     const yearMatch = /\b(19|20)\d{2}\b/.exec(item.meta) ?? /\b(19|20)\d{2}\b/.exec(item.title);
-    const year = yearMatch ? Number(yearMatch[0]) : 2026;
+    const year = yearMatch ? Number(yearMatch[0]) : 0;
     const isImg = item.kind === "image" || /\.(png|jpe?g|gif|webp|svg)$/i.test(item.path ?? item.title);
     const isPdf = item.kind === "pdf" || /\.pdf$/i.test(item.path ?? item.title);
-    const kindType: CitationItem["type"] =
-      isPdf ? "논문" : item.kind === "citation" ? "논문" : "볼트 자료";
+    const isVideo = item.kind === "video" || /\.(mp4|webm|mov|m4v|ogv)$/i.test(item.path ?? item.title);
+    const isWeb = item.kind === "web" || Boolean(item.url && !item.path && item.kind !== "highlight");
+    const isHighlight = item.kind === "highlight";
+    const isAcademic = item.kind === "citation";
+
+    const kindType: CitationItem["type"] = isHighlight
+      ? "하이라이트"
+      : isAcademic
+        ? "논문"
+        : isPdf
+          ? "PDF"
+          : isImg
+            ? "이미지"
+            : isVideo
+              ? "동영상"
+              : isWeb
+                ? "웹 링크"
+                : "문서";
+
     return {
       id: item.citationId ?? item.id,
       inlineLabel: item.insertText,
       narrativeLabel: item.title,
       title: item.title,
-      authors: item.meta.split("·")[0]?.trim() || "볼트 문서",
+      authors: item.sourceRef || item.meta.split("·")[0]?.trim() || "소스",
       venue: item.meta,
       year,
       type: kindType,
-      openAccess: true,
-      abstract: item.excerpt || `${item.title} — 볼트 라이브러리 자료입니다.`,
+      isAcademic,
+      openAccess: isAcademic,
+      abstract: item.excerpt || `${item.title}`,
+      citedPage: item.page,
       vaultPath: item.path,
-      previewKind: isImg ? "image" : isPdf ? "pdf" : undefined,
+      previewKind: isHighlight
+        ? "highlight"
+        : isImg
+          ? "image"
+          : isVideo
+            ? "video"
+            : isPdf
+              ? "pdf"
+              : isWeb
+                ? "web"
+                : undefined,
+      highlightOrigin: item.origin,
+      sourceRef: item.sourceRef,
       url: item.url,
     };
   };
@@ -154,18 +238,27 @@ export function DocLibraryTab({
     return () => window.removeEventListener("jenni:editor-citation-click", onCitClick);
   }, []);
 
-  // Partition stored items + any live citations/wikilinks found in `.md` into Used vs Collected
-  const { usedItems, collectedItems } = useMemo(() => {
+  // Partition into NotebookLM 2-section Source Vault:
+  // 1) `sourceItems`: Full sources (PDF, 이미지, 동영상, 웹 링크, 볼트 문서/아웃라인)
+  // 2) `highlightItems`: Highlights & clips (내 밑줄, AI 발췌, 코멘트 근거, 인용문)
+  const { sourceItems, highlightItems, allEnriched } = useMemo(() => {
     const q = query.trim().toLowerCase();
-    const used: EnrichedLibItem[] = [];
-    const collected: EnrichedLibItem[] = [];
+    const sources: EnrichedLibItem[] = [];
+    const highlights: EnrichedLibItem[] = [];
     const matchedNeedles = new Set<string>();
 
+    const pushToBucket = (enriched: EnrichedLibItem) => {
+      if (enriched.kind === "highlight" || enriched.kind === "citation") {
+        highlights.push(enriched);
+      } else {
+        sources.push(enriched);
+      }
+    };
+
     for (const item of storedItems) {
-      // Try exact insertText first, then fallback to title (e.g. basename inside [[...]])
       let occ = findOccurrences(activeMdText, item.insertText);
       let matchText = item.insertText;
-      if (occ.positions.length === 0 && item.kind !== "citation") {
+      if (occ.positions.length === 0 && item.kind !== "citation" && item.kind !== "highlight") {
         const bare = item.title.replace(/\.md$/i, "");
         const alt = findOccurrences(activeMdText, `[[${bare}`);
         if (alt.positions.length > 0) {
@@ -185,14 +278,20 @@ export function DocLibraryTab({
         !q ||
         item.title.toLowerCase().includes(q) ||
         item.meta.toLowerCase().includes(q) ||
-        item.excerpt.toLowerCase().includes(q);
+        item.excerpt.toLowerCase().includes(q) ||
+        (item.sourceRef?.toLowerCase().includes(q) ?? false);
 
-      if (!item.isCandidate && occ.positions.length > 0) {
+      if (occ.positions.length > 0) {
         matchedNeedles.add(matchText.toLowerCase());
-        if (passesQuery) used.push(enriched);
-      } else if (passesQuery) {
-        collected.push(enriched);
+        matchedNeedles.add(item.insertText.toLowerCase());
+        matchedNeedles.add(item.title.toLowerCase());
+        if (item.path) {
+          matchedNeedles.add(item.path.toLowerCase());
+          const pathBare = item.path.split("/").pop();
+          if (pathBare) matchedNeedles.add(pathBare.toLowerCase());
+        }
       }
+      if (passesQuery) pushToBucket(enriched);
     }
 
     // Also auto-discover any citations or wikilinks in `.md` not yet in storedItems
@@ -236,8 +335,16 @@ export function DocLibraryTab({
       while ((m = linkRe.exec(activeMdText)) !== null) {
         const raw = m[0];
         const target = m[1].trim();
-        if (matchedNeedles.has(raw.toLowerCase()) || matchedNeedles.has(target.toLowerCase())) continue;
         const resolved = vault.resolveLink(target, path);
+        if (
+          matchedNeedles.has(raw.toLowerCase()) ||
+          matchedNeedles.has(target.toLowerCase()) ||
+          (resolved &&
+            (matchedNeedles.has(resolved.path.toLowerCase()) ||
+              matchedNeedles.has(resolved.name.toLowerCase())))
+        ) {
+          continue;
+        }
         const key = resolved?.path ?? target;
         const existing = discovered.get(key);
         const line = activeMdText.slice(0, m.index).split("\n").length;
@@ -251,9 +358,11 @@ export function DocLibraryTab({
               ? "pdf"
               : ["png", "jpg", "jpeg", "svg", "webp", "gif"].includes(ext)
                 ? "image"
-                : ext === "outline"
-                  ? "outline"
-                  : "note";
+                : ["mp4", "webm", "mov", "m4v", "ogv"].includes(ext)
+                  ? "video"
+                  : ext === "outline"
+                    ? "outline"
+                    : "note";
           const bodyPreview =
             resolved && resolved.extension === "md"
               ? vault.read(resolved).replace(/^---[\s\S]*?---\n?/, "").replace(/[#>*_`]/g, "").trim().slice(0, 140)
@@ -281,23 +390,27 @@ export function DocLibraryTab({
           item.title.toLowerCase().includes(q) ||
           item.meta.toLowerCase().includes(q) ||
           item.excerpt.toLowerCase().includes(q);
-        if (passes) used.push(item);
+        if (passes) pushToBucket(item);
       }
     }
 
-    return { usedItems: used, collectedItems: collected };
+    return {
+      sourceItems: sources,
+      highlightItems: highlights,
+      allEnriched: [...sources, ...highlights],
+    };
   }, [storedItems, activeMdText, path, query]);
 
   // Active item driven by editor cursor line OR clicked citation (본문 → Library)
   const activeCrossId = useMemo(() => {
-    const byLine = usedItems.find((it) => it.lines.includes(cursorLine));
+    const byLine = allEnriched.find((it) => it.lines.includes(cursorLine));
     if (byLine) return byLine.id;
     if (clickedMatchKey) {
-      const byClick = usedItems.find((it) => it.matchText.toLowerCase() === clickedMatchKey);
+      const byClick = allEnriched.find((it) => it.matchText.toLowerCase() === clickedMatchKey);
       if (byClick) return byClick.id;
     }
     return null;
-  }, [usedItems, cursorLine, clickedMatchKey]);
+  }, [allEnriched, cursorLine, clickedMatchKey]);
 
   const selectedAiItems = useMemo(
     () => storedItems.filter((it) => it.selectedForAi),
@@ -329,6 +442,29 @@ export function DocLibraryTab({
   };
 
   const insertAtCursor = (item: DocLibraryItem) => {
+    if (activeFile && activeFile.extension === "outline") {
+      const { project } = readOutlineText(vault.read(activeFile), activeFile.basename);
+      if (project) {
+        const now = Date.now();
+        const newNode: OutlineNode = {
+          id: generateNodeId(),
+          text: item.kind === "web" || item.kind === "citation" ? item.insertText : item.title,
+          ...(item.path ? { file: { target: item.path } } : {}),
+          children: [],
+          createdAt: now,
+          updatedAt: now,
+        };
+        vault.modify(
+          activeFile,
+          writeOutlineText(
+            { ...project, rootNodes: [...project.rootNodes, newNode], updatedAt: now },
+            activeFile.basename,
+          ),
+        );
+        notice(`"${item.title}"을(를) 아웃라인에 추가했습니다`);
+        return;
+      }
+    }
     const view = activeEditor.api?.getEditorView();
     if (!view) {
       notice("열려 있는 마크다운 편집기가 없습니다");
@@ -345,16 +481,28 @@ export function DocLibraryTab({
     notice(`"${item.title}"을(를) 본문에 삽입했습니다`);
   };
 
-  const sendToAiChat = (items: DocLibraryItem[]) => {
-    for (const item of items) {
-      addChatContextChip({
-        kind: item.kind === "pdf" ? "pdf" : item.kind === "citation" || item.kind === "web" ? "quote" : "vault-file",
-        label: item.title,
-        path: item.path,
-        detail: `${item.title}\n${item.excerpt}`,
-      });
+  const openItemSource = (item: EnrichedLibItem) => {
+    if (item.url) {
+      openWebBeside(item.url, item.title);
+      return;
     }
-    notice(`자료 ${items.length}개를 AI 채팅 입력창에 첨부했습니다`);
+    if (item.path && (item.kind === "pdf" || /\.pdf$/i.test(item.path))) {
+      openPdfSource(item.path, item.page);
+      return;
+    }
+    if (item.path) {
+      openFileBeside(item.path);
+      return;
+    }
+    if (item.citationId) {
+      openSourceReader(toCitationItem(item));
+      return;
+    }
+    if (item.positions.length > 0) {
+      jumpToOccurrence(item);
+      return;
+    }
+    notice(item.excerpt ? `"${item.excerpt.slice(0, 72)}…"` : `"${item.title}"`);
   };
 
   const addVaultFileToLibrary = (filePath: string) => {
@@ -362,8 +510,9 @@ export function DocLibraryTab({
     if (!f) return;
     const ext = f.extension.toLowerCase();
     const isImg = ["png", "jpg", "jpeg", "svg", "webp", "gif"].includes(ext);
+    const isVid = ["mp4", "webm", "mov", "ogv", "m4v"].includes(ext);
     const kind: DocLibraryKind =
-      ext === "pdf" ? "pdf" : isImg ? "image" : ext === "outline" ? "outline" : "note";
+      ext === "pdf" ? "pdf" : isImg ? "image" : isVid ? "video" : ext === "outline" ? "outline" : "note";
     const excerpt =
       ext === "md"
         ? vault.read(f).replace(/^---[\s\S]*?---\n?/, "").replace(/[#>*_`]/g, "").trim().slice(0, 140) ||
@@ -372,7 +521,7 @@ export function DocLibraryTab({
     addDocLibraryItem(path, {
       kind,
       title: ext === "md" ? f.basename : f.name,
-      insertText: isImg ? `![[${f.name}]]` : `[[${ext === "md" ? f.basename : f.name}]]`,
+      insertText: isImg || isVid ? `![[${f.name}]]` : `[[${ext === "md" ? f.basename : f.name}]]`,
       meta: `볼트 ${ext.toUpperCase()} · ${f.path}`,
       excerpt,
       path: f.path,
@@ -413,134 +562,114 @@ export function DocLibraryTab({
       .slice(0, 12);
   }, [path, storedItems, vaultPickQuery]);
 
-  const renderItem = (item: EnrichedLibItem, section: "used" | "collected") => {
-    const isExpanded = expandedId === item.id;
+  const renderItem = (item: EnrichedLibItem) => {
     const isCrossActive = activeCrossId === item.id;
+    const isMenuOpen = menuOpenId === item.id;
     return (
       <div
         key={item.id}
         className={cx(
           "dl-card",
-          isExpanded && "is-expanded",
           isCrossActive && "is-cross-active",
+          isMenuOpen && "is-menu-open",
         )}
-        onMouseEnter={(e) => {
-          if (section === "used") setEditorCrossHighlight(item.matchText);
-          cancelHoverClose();
-          const rect = e.currentTarget.getBoundingClientRect();
-          setHoverPreview({
-            citation: toCitationItem(item),
-            top: Math.min(window.innerHeight - 360, Math.max(56, rect.top - 16)),
-            left: Math.min(window.innerWidth - 400, rect.right + 10),
-          });
+        onMouseEnter={() => {
+          if (item.positions.length > 0) setEditorCrossHighlight(item.matchText);
         }}
         onMouseLeave={() => {
-          if (section === "used") setEditorCrossHighlight(null);
-          scheduleHoverClose();
+          if (item.positions.length > 0) setEditorCrossHighlight(null);
         }}
       >
         <div
           className="dl-card-row"
-          onClick={() => {
-            setExpandedId((prev) => (prev === item.id ? null : item.id));
-            if (section === "used") jumpToOccurrence(item);
-          }}
+          title={item.excerpt ? `${item.title}\n${item.excerpt}` : item.title}
+          onClick={() => openItemSource(item)}
         >
           {!item.ephemeral && (
             <input
               type="checkbox"
               className="dl-checkbox"
               checked={item.selectedForAi}
-              title="AI 컨텍스트에 포함"
+              title={item.selectedForAi ? "RAG 근거 활성 (클릭해 제외)" : "RAG 근거 비활성 (클릭해 포함)"}
               onClick={(e) => e.stopPropagation()}
               onChange={() => toggleDocLibraryAiSelect(path, item.id)}
             />
           )}
           <KindIcon kind={item.kind} />
-          <span className="dl-card-title" title={item.title}>
-            {item.title}
+          <span className="dl-card-title">{item.title}</span>
+
+          <span className="dl-row-meta-slot">
+            {item.positions.length > 0 ? (
+              <span className="gb-lib-use-count" title={`본문 ${item.positions.length}곳에서 사용됨`}>
+                {item.positions.length}
+              </span>
+            ) : item.kind === "highlight" && item.origin ? (
+              <span className="dl-origin-pill">{ORIGIN_LABEL[item.origin]}</span>
+            ) : null}
           </span>
-          {section === "used" ? (
-            <span className="gb-lib-use-count" title={`본문 ${item.positions.length}곳에서 사용됨`}>
-              {item.positions.length}
-            </span>
-          ) : (
+
+          <div className="dl-row-hover-acts" onClick={(e) => e.stopPropagation()}>
             <button
               type="button"
-              className="gb-lib-insert-btn is-always-hover"
+              className="dl-row-ico-btn"
               title="본문 커서 위치에 삽입"
-              onClick={(e) => {
-                e.stopPropagation();
-                insertAtCursor(item);
-              }}
+              onClick={() => insertAtCursor(item)}
             >
               <Plus size={12} />
             </button>
-          )}
-        </div>
-
-        {isExpanded && (
-          <div className="dl-card-detail">
-            <div className="dl-card-meta">{item.meta}</div>
-            <div className="dl-card-excerpt">{item.excerpt}</div>
-            <div className="dl-card-actions">
-              {section === "used" ? (
-                <button
-                  type="button"
-                  className="dl-action-btn"
-                  onClick={() => jumpToOccurrence(item)}
-                >
-                  <Navigation size={11} />
-                  <span>{item.positions.length > 1 ? "다음 위치" : "본문 이동"}</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  className="dl-action-btn is-primary"
-                  onClick={() => insertAtCursor(item)}
-                >
-                  <Plus size={11} />
-                  <span>본문에 삽입</span>
-                </button>
-              )}
+            <div className="dl-more-wrap">
               <button
                 type="button"
-                className="dl-action-btn"
-                onClick={() => sendToAiChat([item])}
+                className={cx("dl-row-ico-btn", isMenuOpen && "is-active")}
+                title="더보기"
+                onClick={() => setMenuOpenId((cur) => (cur === item.id ? null : item.id))}
               >
-                <MessageSquarePlus size={11} />
-                <span>AI 첨부</span>
+                <MoreHorizontal size={12} />
               </button>
-              {(item.path || item.citationId || item.url) && (
-                <button
-                  type="button"
-                  className="dl-action-btn"
-                  title="원본 / 상세 보기"
-                  onClick={(e) => {
-                    if (item.path) openFile(item.path, "tab");
-                    else if (item.url) openExternalUrl(item.url, item.title);
-                    else if (item.citationId && DUMMY_CITATIONS[item.citationId]) {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      openCitationPopover(DUMMY_CITATIONS[item.citationId], { top: r.top - 120, left: r.right + 12 });
-                    }
-                  }}
-                >
-                  <ExternalLink size={11} />
-                </button>
-              )}
-              {!item.ephemeral && (
-                <button
-                  type="button"
-                  className="dl-action-btn is-danger"
-                  title="이 문서 라이브러리에서 제거"
-                  onClick={() => removeDocLibraryItem(path, item.id)}
-                >
-                  <Trash2 size={11} />
-                </button>
+              {isMenuOpen && (
+                <div className="dl-more-pop">
+                  <button
+                    type="button"
+                    className="dl-more-opt"
+                    onClick={() => {
+                      setMenuOpenId(null);
+                      openItemSource(item);
+                    }}
+                  >
+                    <ExternalLink size={12} />
+                    <span>원본 열기</span>
+                  </button>
+                  {item.positions.length > 0 && (
+                    <button
+                      type="button"
+                      className="dl-more-opt"
+                      onClick={() => {
+                        setMenuOpenId(null);
+                        jumpToOccurrence(item);
+                      }}
+                    >
+                      <Navigation size={12} />
+                      <span>본문 위치 이동</span>
+                    </button>
+                  )}
+                  {!item.ephemeral && (
+                    <button
+                      type="button"
+                      className="dl-more-opt is-danger"
+                      onClick={() => {
+                        setMenuOpenId(null);
+                        removeDocLibraryItem(path, item.id);
+                      }}
+                    >
+                      <Trash2 size={12} />
+                      <span>라이브러리에서 제거</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           </div>
-        )}
+        </div>
       </div>
     );
   };
@@ -558,40 +687,80 @@ export function DocLibraryTab({
       onDrop={handleDrop}
       onMouseLeave={() => setEditorCrossHighlight(null)}
     >
-      {/* Top action bar: + 자료 추가 & AI context sync */}
-      <div className="dl-top-actions">
-        <button
-          type="button"
-          className="dl-add-btn"
-          onClick={() => setAddMode((m) => (m ? null : "menu"))}
-        >
-          <Plus size={12} />
-          <span>자료 추가</span>
-        </button>
+      {/* Hidden local file uploader (PDF, 이미지, 동영상, 문서 등 전문 업로드) */}
+      <input
+        ref={localFileInputRef}
+        type="file"
+        multiple
+        style={{ display: "none" }}
+        onChange={async (e) => {
+          const files = e.target.files ? Array.from(e.target.files) : [];
+          e.target.value = "";
+          if (files.length === 0) return;
+          try {
+            const created = await importAttachments(vault, files, {
+              sourcePath: path,
+              attachmentFolderPath: settings.get().attachmentFolderPath,
+            });
+            for (const f of created) addVaultFileToLibrary(f.path);
+            notice(`로컬 파일 ${created.length}건을 라이브러리에 추가했습니다`);
+          } catch {
+            /* ignore */
+          }
+        }}
+      />
 
-        {selectedAiItems.length > 0 && (
+      {/* Live RAG status & bulk toggle row (`+` add button now lives in the unified top sub-header) */}
+      {storedItems.length > 0 && (
+        <div className="dl-top-actions is-rag-only">
           <button
             type="button"
-            className="dl-ai-sync-btn"
-            title="체크된 자료들을 AI 채팅 입력창에 한 번에 첨부"
-            onClick={() => sendToAiChat(selectedAiItems)}
+            className="nlm-src-all-btn"
+            title={
+              selectedAiItems.length === storedItems.length
+                ? "모든 소스를 RAG 근거에서 해제"
+                : "모든 소스를 RAG 근거에 포함"
+            }
+            onClick={() =>
+              setAllDocLibraryAiSelect(path, selectedAiItems.length < storedItems.length)
+            }
           >
-            <Sparkles size={11} />
-            <span>AI에 {selectedAiItems.length}개 넘기기</span>
+            <span className="nlm-src-all-cnt">
+              RAG {selectedAiItems.length}/{storedItems.length}
+            </span>
+            <span className="nlm-src-all-dot">·</span>
+            <span>
+              {selectedAiItems.length === storedItems.length ? "모두 해제" : "모두 선택"}
+            </span>
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Inline Add Drawer (Vault picker or URL) */}
+      {/* Inline Add Drawer (Vault file / Local upload / Web URL / Highlight clip) */}
       {addMode === "menu" && (
         <div className="dl-add-box">
           <button type="button" className="dl-add-option" onClick={() => setAddMode("vault")}>
             <FileText size={12} />
-            <span>볼트에서 자료 가져오기</span>
+            <span>볼트에서 파일 가져오기</span>
+          </button>
+          <button
+            type="button"
+            className="dl-add-option"
+            onClick={() => {
+              setAddMode(null);
+              localFileInputRef.current?.click();
+            }}
+          >
+            <Upload size={12} />
+            <span>로컬 파일 업로드 (PDF · 이미지 · 영상 · 문서)</span>
           </button>
           <button type="button" className="dl-add-option" onClick={() => setAddMode("url")}>
             <Globe size={12} />
-            <span>웹 리서치 URL 추가</span>
+            <span>웹 링크 · 원문 스크랩</span>
+          </button>
+          <button type="button" className="dl-add-option" onClick={() => setAddMode("highlight")}>
+            <Highlighter size={12} />
+            <span>하이라이트 · 발췌 직접 추가</span>
           </button>
         </div>
       )}
@@ -690,45 +859,81 @@ export function DocLibraryTab({
         </div>
       )}
 
-      {/* Scrollable 2-section Document Library */}
+      {addMode === "highlight" && (
+        <div className="dl-add-box">
+          <div className="dl-add-box-head">
+            <span>하이라이트 · 발췌 추가</span>
+            <button type="button" onClick={() => setAddMode(null)}>
+              <X size={12} />
+            </button>
+          </div>
+          <textarea
+            rows={3}
+            className="dl-mini-input"
+            placeholder="밑줄 친 문장이나 핵심 발췌 내용을 붙여넣으세요..."
+            autoFocus
+            value={hlText}
+            onChange={(e) => setHlText(e.target.value)}
+          />
+          <input
+            type="text"
+            className="dl-mini-input"
+            placeholder="출처 (예: 파리 가이드.pdf p.2, 인터뷰 메모)"
+            value={hlSourceRef}
+            onChange={(e) => setHlSourceRef(e.target.value)}
+          />
+          <button
+            type="button"
+            className="dl-action-btn is-primary"
+            disabled={!hlText.trim()}
+            onClick={() => {
+              const snippet = hlText.trim();
+              if (!snippet) return;
+              const src = hlSourceRef.trim() || "직접 발췌";
+              const shortTitle = snippet.length > 42 ? `${snippet.slice(0, 40)}…` : snippet;
+              addDocLibraryItem(path, {
+                kind: "highlight",
+                origin: "user",
+                title: shortTitle,
+                insertText: `> ${snippet}${hlSourceRef.trim() ? ` (${hlSourceRef.trim()})` : ""}`,
+                meta: `내 밑줄 · ${src}`,
+                sourceRef: src,
+                excerpt: snippet,
+                selectedForAi: true,
+              });
+              setHlText("");
+              setHlSourceRef("");
+              setAddMode(null);
+              notice("하이라이트를 라이브러리에 저장했습니다");
+            }}
+          >
+            저장
+          </button>
+        </div>
+      )}
+
+      {/* Scrollable 2-section NotebookLM Source Vault (원본 소스 / 하이라이트 · 발췌) */}
       <div className="dl-scroll">
         <div className="gb-lib-section-head">
-          <span>이 문서에 쓰임</span>
-          <span className="gb-lib-section-count">{usedItems.length}</span>
+          <span>원본 소스</span>
+          <span className="gb-lib-section-count">{sourceItems.length}</span>
         </div>
-        {usedItems.length === 0 ? (
-          <div className="gb-lib-empty">아직 본문에 인용·연결된 자료가 없습니다</div>
+        {sourceItems.length === 0 ? (
+          <div className="gb-lib-empty">PDF · 이미지 · 영상 · 웹 링크를 끌어오거나 + 자료 추가를 눌러보세요</div>
         ) : (
-          <div className="dl-list">{usedItems.map((it) => renderItem(it, "used"))}</div>
+          <div className="dl-list">{sourceItems.map((it) => renderItem(it))}</div>
         )}
 
         <div className="gb-lib-section-head mod-archive">
-          <span>수집함 · 후보</span>
-          <span className="gb-lib-section-count">{collectedItems.length}</span>
+          <span>하이라이트 · 발췌</span>
+          <span className="gb-lib-section-count">{highlightItems.length}</span>
         </div>
-        {collectedItems.length === 0 ? (
-          <div className="gb-lib-empty">좌측 파일 탐색기에서 자료를 끌어오거나 + 자료 추가를 눌러보세요</div>
+        {highlightItems.length === 0 ? (
+          <div className="gb-lib-empty">밑줄 친 발췌 · AI 대화 조각 · 코멘트 근거가 여기에 모입니다</div>
         ) : (
-          <div className="dl-list">{collectedItems.map((it) => renderItem(it, "collected"))}</div>
+          <div className="dl-list">{highlightItems.map((it) => renderItem(it))}</div>
         )}
       </div>
-
-      {/* Jenni-style floating Citation Preview Card on Library row hover */}
-      {hoverPreview && (
-        <div
-          className="jn-lib-hover-card"
-          style={{ top: hoverPreview.top, left: hoverPreview.left }}
-          onMouseEnter={cancelHoverClose}
-          onMouseLeave={scheduleHoverClose}
-        >
-          <CitationCardView
-            key={hoverPreview.citation.id}
-            item={hoverPreview.citation}
-            variant="list"
-            onAfterInsert={() => setHoverPreview(null)}
-          />
-        </div>
-      )}
     </div>
   );
 }

@@ -62,6 +62,29 @@ export function parseMarkdownSections(md: string): ParsedMarkdownDoc {
   };
 }
 
+const MEDIA_EXT_RE = /\.(?:png|jpe?g|gif|webp|svg|pdf|mp4|webm|mov|m4v|ogv|mp3|wav|ogg|m4a)$/i;
+const EMBED_OR_MEDIA_LINK_RE = /(!?)\[\[([^\]|#\n]+)(?:#[^\]|\n]+)?(?:\|[^\]\n]+)?\]\]/g;
+
+function extractFirstAttachedTarget(body: string): string | undefined {
+  EMBED_OR_MEDIA_LINK_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = EMBED_OR_MEDIA_LINK_RE.exec(body)) !== null) {
+    const isEmbed = m[1] === "!";
+    const target = m[2]?.trim();
+    if (!target) continue;
+    if (isEmbed || MEDIA_EXT_RE.test(target)) return target;
+  }
+  return undefined;
+}
+
+function bodyContainsTarget(body: string, target: string): boolean {
+  const bare = target.split("/").pop() ?? target;
+  return (
+    body.includes(`[[${target}`) ||
+    (bare.length > 0 && body.includes(`[[${bare}`))
+  );
+}
+
 /**
  * Convert Markdown headings into a nested `@vibe/outliner` tree,
  * reusing existing node IDs when possible so focus/selection and body bindings stay stable.
@@ -115,9 +138,11 @@ export function markdownToScaffold(
     const id = takeId(sec.title, `sc-${i}-${Date.now().toString(36)}`);
     bodyById.set(id, sec.body);
 
+    const embedTarget = extractFirstAttachedTarget(sec.body);
     const node: OutlineNode = {
       id,
       text: sec.title,
+      ...(embedTarget ? { file: { target: embedTarget } } : {}),
       createdAt: now,
       updatedAt: now,
       children: [],
@@ -170,11 +195,40 @@ export function scaffoldToMarkdown(
         const hashes = "#".repeat(level);
         const rawBody = bodyById.get(node.id);
         if (rawBody !== undefined) {
+          let body = rawBody;
+          if (node.file?.target?.trim()) {
+            const target = node.file.target.trim();
+            if (!bodyContainsTarget(body, target)) {
+              const link = /^https?:\/\//i.test(target)
+                ? `[${target}](${target})`
+                : `[[${target}]]`;
+              const trimmed = body.replace(/\s+$/, "");
+              body = trimmed ? `${trimmed}\n\n${link}\n\n` : `${link}\n\n`;
+              bodyById.set(node.id, body);
+            }
+          }
           // Ensure a clean trailing blank line between sections without piling up extra newlines.
-          const normalizedBody = rawBody.length === 0 ? "\n\n" : rawBody.endsWith("\n") ? rawBody : rawBody + "\n";
+          const normalizedBody = body.length === 0 ? "\n\n" : body.endsWith("\n") ? body : body + "\n";
           chunks.push(`${hashes} ${title}\n${normalizedBody}`);
         } else {
-          chunks.push(`${hashes} ${title}\n\n\n`);
+          const initialLines: string[] = [];
+          if (node.note?.trim()) {
+            initialLines.push(node.note.trim());
+          }
+          if (node.file?.target?.trim()) {
+            const target = node.file.target.trim();
+            const link = /^https?:\/\//i.test(target)
+              ? `[${target}](${target})`
+              : `[[${target}]]`;
+            initialLines.push(link);
+          }
+          if (initialLines.length > 0) {
+            const body = `${initialLines.join("\n\n")}\n\n`;
+            bodyById.set(node.id, body);
+            chunks.push(`${hashes} ${title}\n${body}`);
+          } else {
+            chunks.push(`${hashes} ${title}\n\n\n`);
+          }
         }
       }
       if (node.children.length > 0) {

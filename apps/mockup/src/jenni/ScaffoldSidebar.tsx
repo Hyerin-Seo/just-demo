@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { EditorView } from "@codemirror/view";
 import { ChevronRight, Plus, Search, X } from "lucide-react";
 import { getPath, type OutlineNode } from "@vibe/outliner/core";
 import { setSectionZoom } from "@just-demo/editor";
@@ -8,8 +9,8 @@ import {
   OutlineTree,
   createOutlineEditorStore,
 } from "@vibe/outliner/editor";
-import { cx, notice } from "@just-demo/ui";
-import { activeEditor, createStore, layout, ui, useStore, vault } from "../app/store";
+import { cx } from "@just-demo/ui";
+import { activeEditor, createStore, layout, settings, ui, useStore, vault } from "../app/store";
 import { createMockupHost } from "../outline/outline-host";
 import {
   getSavedScaffoldMirrorSeed,
@@ -18,9 +19,11 @@ import {
   saveScaffoldMirrorIds,
 } from "../outline/mirror-registry";
 import { jenniUi } from "./store";
+import { slotMemoStore, type SlotMemoRecord } from "./slot-memo-store";
 import { markdownToScaffold, scaffoldToMarkdown } from "./scaffold-sync";
 import { InteractiveGraphWidget } from "./InteractiveGraph";
 import { DocLibraryTab } from "./DocLibraryTab";
+import { JenniNotesTab, requestZoomToNote } from "./JenniNotesTab";
 import "../outline/outliner.css";
 
 export interface SectionZoomCrumb {
@@ -30,12 +33,18 @@ export interface SectionZoomCrumb {
 
 export interface ActiveSectionZoom {
   path: string;
+  fromLine: number;
+  toLine: number;
   crumbs: SectionZoomCrumb[];
   zoomTo: (nodeId: string | null) => void;
 }
 
-export const sectionZoomStore = createStore<{ active: ActiveSectionZoom | null }>({
+export const sectionZoomStore = createStore<{
+  active: ActiveSectionZoom | null;
+  zoomNodeByPath: Record<string, string | null>;
+}>({
   active: null,
+  zoomNodeByPath: {},
 });
 
 /** Obsidian Zoom Plugin-style breadcrumb bar shown at the top of the Markdown editor when zoomed into a section. */
@@ -132,22 +141,170 @@ function useScaffoldPortalRoot(): () => HTMLElement {
  *   • Double-click a bullet → enter inline edit mode
  *   • Drag / Tab / Shift+Tab → real-time two-way sync with Markdown sections & heading levels
  */
+const SCAFFOLD_WIDTH_KEY = "vibe:scaffold-width-v1";
+const DEFAULT_SCAFFOLD_WIDTH = 248;
+const MIN_SCAFFOLD_WIDTH = 248;
+const MAX_SCAFFOLD_WIDTH = 460;
+
+function loadScaffoldWidth(): number {
+  try {
+    const raw = window.localStorage.getItem(SCAFFOLD_WIDTH_KEY);
+    const n = raw ? Number(raw) : NaN;
+    if (Number.isFinite(n) && n >= MIN_SCAFFOLD_WIDTH && n <= MAX_SCAFFOLD_WIDTH) return n;
+  } catch {
+    /* ignore */
+  }
+  return DEFAULT_SCAFFOLD_WIDTH;
+}
+
+const scaffoldTabStateByPath = new Map<
+  string,
+  { tab: "outline" | "library" | "notes"; focusedNoteId: string | null }
+>();
+
 export function ScaffoldSidebar({
   path,
   open = true,
+  hideOutline = false,
   onClose,
 }: {
   path: string;
   open?: boolean;
+  /** True for `.outline` tabs where the outliner itself IS the scaffold (shows Library | Notes only). */
+  hideOutline?: boolean;
   onClose?: () => void;
 }) {
   const { cursorLine } = useStore(ui);
   const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
   void layoutState;
 
-  const [tab, setTab] = useState<"outline" | "library">("outline");
+  const normalizeTab = useCallback(
+    (t: "outline" | "library" | "notes" | undefined): "outline" | "library" | "notes" => {
+      if (hideOutline) return t === "notes" ? "notes" : "library";
+      return t ?? "outline";
+    },
+    [hideOutline],
+  );
+
+  const savedSidebar = scaffoldTabStateByPath.get(path);
+  const [tab, setTabState] = useState<"outline" | "library" | "notes">(() =>
+    normalizeTab(savedSidebar?.tab),
+  );
+  const [focusedNoteId, setFocusedNoteIdState] = useState<string | null>(savedSidebar?.focusedNoteId ?? null);
+  const [libAddNonce, setLibAddNonce] = useState(0);
+  const [noteAddNonce, setNoteAddNonce] = useState(0);
+
+  const setTab = useCallback(
+    (next: "outline" | "library" | "notes") => {
+      const safe = normalizeTab(next);
+      setTabState(safe);
+      const cur = scaffoldTabStateByPath.get(path);
+      scaffoldTabStateByPath.set(path, { tab: safe, focusedNoteId: cur?.focusedNoteId ?? null });
+    },
+    [path, normalizeTab],
+  );
+
+  const setFocusedNoteId = useCallback(
+    (next: string | null) => {
+      setFocusedNoteIdState(next);
+      const cur = scaffoldTabStateByPath.get(path);
+      scaffoldTabStateByPath.set(path, { tab: cur?.tab ?? tab, focusedNoteId: next });
+    },
+    [path, tab],
+  );
+
+  useEffect(() => {
+    const saved = scaffoldTabStateByPath.get(path);
+    setTabState(normalizeTab(saved?.tab));
+    setFocusedNoteIdState(saved?.focusedNoteId ?? null);
+  }, [path, normalizeTab]);
+
+  useEffect(() => {
+    const onOpenDetail = (e: Event) => {
+      const d = (e as CustomEvent<{ slotId?: string; path?: string; zoom?: boolean }>).detail;
+      if (!d?.slotId) return;
+      if (d.path && d.path !== path) return;
+      // Fold far-left file explorer first when space is tight so the Notes sidebar opens cleanly.
+      if (settings.get().leftOpen && (window.innerWidth < 1600 || layout.getGroups().length > 1)) {
+        settings.set({ leftOpen: false });
+      }
+      // Always force-open this tab's inner sidebar when user explicitly clicks "메모 보기".
+      for (const g of layout.getGroups()) {
+        for (const t of g.tabs) {
+          if (t.view.path === path && t.view.scaffoldOpen === false) {
+            layout.updateViewState(t.id, { scaffoldOpen: true });
+          }
+        }
+      }
+      if (d.zoom) {
+        requestZoomToNote(path, d.slotId);
+      }
+      setTab("notes");
+      setFocusedNoteId(d.slotId);
+    };
+    window.addEventListener("jenni:open-note-detail", onOpenDetail);
+    return () => window.removeEventListener("jenni:open-note-detail", onOpenDetail);
+  }, [path, setTab, setFocusedNoteId]);
   const [query, setQuery] = useState("");
   const treeHostRef = useRef<HTMLDivElement>(null);
+  const asideRef = useRef<HTMLElement>(null);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(loadScaffoldWidth);
+  const [resizing, setResizing] = useState(false);
+
+  const computeMaxWidth = useCallback(() => {
+    const thirdViewport = Math.floor(window.innerWidth / 3);
+    const parentW = asideRef.current?.parentElement?.clientWidth ?? window.innerWidth;
+    // Always preserve comfortable writing space inside the editor pane even when split + AI chat are open
+    const maxFromPane = Math.max(MIN_SCAFFOLD_WIDTH, parentW - 300);
+    return Math.max(
+      MIN_SCAFFOLD_WIDTH,
+      Math.min(MAX_SCAFFOLD_WIDTH, thirdViewport, maxFromPane),
+    );
+  }, []);
+
+  // Auto-clamp if window resizes or split pane narrows
+  useEffect(() => {
+    const clampNow = () => {
+      const maxW = computeMaxWidth();
+      setSidebarWidth((w) => (w > maxW ? maxW : w));
+    };
+    clampNow();
+    window.addEventListener("resize", clampNow);
+    return () => window.removeEventListener("resize", clampNow);
+  }, [computeMaxWidth, layoutState]);
+
+  const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const startX = e.clientX;
+    const startW = sidebarWidth;
+    setResizing(true);
+    document.body.style.cursor = "col-resize";
+    document.body.style.userSelect = "none";
+
+    const onMove = (ev: MouseEvent) => {
+      const maxW = computeMaxWidth();
+      const next = Math.max(MIN_SCAFFOLD_WIDTH, Math.min(maxW, Math.round(startW + (ev.clientX - startX))));
+      setSidebarWidth(next);
+    };
+    const onUp = () => {
+      setResizing(false);
+      document.body.style.cursor = "";
+      document.body.style.userSelect = "";
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setSidebarWidth((cur) => {
+        try {
+          window.localStorage.setItem(SCAFFOLD_WIDTH_KEY, String(cur));
+        } catch {
+          /* ignore */
+        }
+        return cur;
+      });
+    };
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const loadFromVault = (filePath: string, prev?: OutlineNode[]) => {
     const f = filePath ? vault.getFileByPath(filePath) : null;
@@ -244,13 +401,14 @@ export function ScaffoldSidebar({
 
   // Register this Scaffold with the Workflowy Mirror registry so `.outline` ↔ Scaffold mirrors stay live-synced.
   useEffect(() => {
+    if (hideOutline) return;
     return registerScaffoldMirrorBinding({
       path,
       getRoots: () => nodesRef.current,
       applyRoots: (next) => syncScaffoldToVault(next, true),
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path]);
+  }, [path, hideOutline]);
 
   const getPortalRoot = useScaffoldPortalRoot();
 
@@ -260,6 +418,10 @@ export function ScaffoldSidebar({
       commitRoots: (next) => syncScaffoldToVault(next),
       setDefaultView: () => {},
     });
+    const savedZoomNode = sectionZoomStore.get().zoomNodeByPath[path] ?? null;
+    if (savedZoomNode) {
+      editorStore.getState().setZoom(savedZoomNode);
+    }
     const outlineHost = createMockupHost({
       getFile: () => vault.getFileByPath(path),
       getPortalRoot,
@@ -289,9 +451,20 @@ export function ScaffoldSidebar({
     useCallback((fn: () => void) => editor.subscribe(fn), [editor]),
     () => editor.getState().activeRootId,
   );
+  const prevZoomRootRef = useRef<string | null>(sectionZoomStore.get().zoomNodeByPath[path] ?? null);
 
   useEffect(() => {
     const view = activeEditor.api?.getEditorView();
+    const zoomChanged = prevZoomRootRef.current !== (activeRootId ?? null);
+    prevZoomRootRef.current = activeRootId ?? null;
+
+    const prevMap = sectionZoomStore.get().zoomNodeByPath;
+    if ((prevMap[path] ?? null) !== (activeRootId ?? null)) {
+      sectionZoomStore.set({
+        zoomNodeByPath: { ...prevMap, [path]: activeRootId ?? null },
+      });
+    }
+
     if (!activeRootId) {
       if (view) view.dispatch({ effects: setSectionZoom.of(null) });
       if (sectionZoomStore.get().active?.path === path) {
@@ -316,7 +489,7 @@ export function ScaffoldSidebar({
       }
     }
 
-    const applyZoomToEditor = () => {
+    const applyZoomToEditor = (scrollToTop: boolean) => {
       const v = activeEditor.api?.getEditorView();
       if (!v) return;
       const doc = v.state.doc;
@@ -324,19 +497,28 @@ export function ScaffoldSidebar({
       const toLine = Math.max(fromLine, Math.min(endLine ?? doc.lines, doc.lines));
       v.dispatch({
         effects: setSectionZoom.of({ fromLine, toLine }),
-        selection: { anchor: doc.line(fromLine).from },
-        scrollIntoView: true,
+        ...(scrollToTop ? { selection: { anchor: doc.line(fromLine).from } } : {}),
       });
+      if (scrollToTop) {
+        const scroller = v.dom.closest<HTMLElement>(".view-scroller");
+        if (scroller) scroller.scrollTop = 0;
+        v.scrollDOM.scrollTop = 0;
+      }
     };
 
-    applyZoomToEditor();
-    const timer = window.setTimeout(applyZoomToEditor, 80);
+    applyZoomToEditor(zoomChanged);
+    const timer = window.setTimeout(() => applyZoomToEditor(zoomChanged), 100);
 
     const trail = getPath(nodes, activeRootId);
     const docLabel = activeFile?.basename ?? path;
+    const totalLines = activeEditor.api?.getEditorView()?.state.doc.lines ?? Number.MAX_SAFE_INTEGER;
+    const fromLine = Math.max(1, startHeading.line);
+    const toLine = Math.max(fromLine, endLine ?? totalLines);
     sectionZoomStore.set({
       active: {
         path,
+        fromLine,
+        toLine,
         crumbs: [
           { id: null, label: docLabel },
           ...trail.map((n) => ({ id: n.id, label: n.text || "제목 없음" })),
@@ -348,17 +530,6 @@ export function ScaffoldSidebar({
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeRootId, path, nodes]);
-
-  // Clear zoom when unmounting or switching files
-  useEffect(() => {
-    return () => {
-      const v = activeEditor.api?.getEditorView();
-      if (v) v.dispatch({ effects: setSectionZoom.of(null) });
-      if (sectionZoomStore.get().active?.path === path) {
-        sectionZoomStore.set({ active: null });
-      }
-    };
-  }, [path]);
 
   // Reflect active heading highlight cleanly on the rendered outliner row without mutating outliner internals.
   useEffect(() => {
@@ -443,26 +614,74 @@ export function ScaffoldSidebar({
     syncScaffoldToVault(next);
   };
 
+  const sMemos = useStore(slotMemoStore);
+  const totalPageSlots = useMemo(
+    () => sMemos.slots.filter((sl) => sl.pagePath === path && !sl.resolved).length,
+    [sMemos.slots, path],
+  );
+
+  const jumpToSlotLine = (slot: SlotMemoRecord) => {
+    const view = activeEditor.api?.getEditorView();
+    if (!view) return;
+    let targetLine = slot.lineNo;
+    const full = view.state.doc.toString();
+    const latestRev = [...slot.revisions].reverse().find((r) => r.draftText.trim().length > 0);
+    const latestDraft = latestRev?.draftText ?? "";
+    const needle = (latestDraft || slot.anchorSnippet || "").slice(0, 20).trim();
+    if (needle.length >= 6) {
+      const idx = full.indexOf(needle);
+      if (idx >= 0) targetLine = view.state.doc.lineAt(idx).number;
+    }
+    const clamped = Math.max(1, Math.min(targetLine, view.state.doc.lines));
+    const line = view.state.doc.line(clamped);
+    view.dispatch({
+      selection: { anchor: line.to },
+      effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+    });
+    window.dispatchEvent(
+      new CustomEvent("jenni:highlight-slot-line", {
+        detail: { path, lineNo: clamped, slotId: slot.id },
+      }),
+    );
+    return clamped;
+  };
+
   if (!open) return null;
 
+  const effectiveWidth = Math.min(sidebarWidth, computeMaxWidth());
+
   return (
-    <aside className="gb-scaffold-sidebar" aria-label="스캐폴드 및 그래프 사이드바">
-      {/* Top tabs: Outline | Library */}
+    <aside
+      ref={asideRef}
+      className={cx("gb-scaffold-sidebar", resizing && "is-resizing")}
+      style={{ width: effectiveWidth, flexBasis: effectiveWidth }}
+      aria-label="스캐폴드 및 그래프 사이드바"
+    >
+      {/* Top tabs: Outline (md only) | Library | Notes */}
       <div className="gb-scaffold-tabs">
         <div className="gb-scaffold-tab-group">
-          <button
-            type="button"
-            className={cx("gb-scaffold-tab", tab === "outline" && "is-active")}
-            onClick={() => setTab("outline")}
-          >
-            Outline
-          </button>
+          {!hideOutline && (
+            <button
+              type="button"
+              className={cx("gb-scaffold-tab", tab === "outline" && "is-active")}
+              onClick={() => setTab("outline")}
+            >
+              Outline
+            </button>
+          )}
           <button
             type="button"
             className={cx("gb-scaffold-tab", tab === "library" && "is-active")}
             onClick={() => setTab("library")}
           >
             Library
+          </button>
+          <button
+            type="button"
+            className={cx("gb-scaffold-tab", tab === "notes" && "is-active")}
+            onClick={() => setTab("notes")}
+          >
+            Notes{totalPageSlots > 0 ? ` (${totalPageSlots})` : ""}
           </button>
         </div>
         <button
@@ -477,48 +696,60 @@ export function ScaffoldSidebar({
       </div>
 
       {/* Interactive Graph placed directly above Scaffold inside Outline tab */}
-      {tab === "outline" && (
+      {!hideOutline && tab === "outline" && (
         <div className="gb-scaffold-graph-wrap">
           <InteractiveGraphWidget path={path} />
         </div>
       )}
 
-      {/* Sub-header row: Scaffold / Vault Library + add button */}
+      {/* Unified Sub-header row across all 3 tabs: Scaffold / Library / Notes + right-aligned `+` */}
       <div className="gb-scaffold-subhead">
         <span className="gb-scaffold-subhead-label">
-          {tab === "outline" ? "Scaffold" : "Vault Library"}
+          {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Section Notes"}
         </span>
-        {tab === "outline" && (
-          <button
-            type="button"
-            className="jenni-panel-icon-btn"
-            aria-label="새 섹션 추가"
-            title="새 섹션 추가"
-            onClick={addRootSection}
-          >
-            <Plus size={14} />
-          </button>
-        )}
+        <button
+          type="button"
+          className="jenni-panel-icon-btn"
+          aria-label={
+            tab === "outline" ? "새 섹션 추가" : tab === "library" ? "자료 추가" : "현재 커서 위치에 새 메모 추가"
+          }
+          title={
+            tab === "outline"
+              ? "새 섹션 추가"
+              : tab === "library"
+                ? "자료 추가 (볼트 · 로컬 파일 · 웹 링크 · 하이라이트)"
+                : "현재 커서 위치에 새 메모 추가 (Alt+\\)"
+          }
+          onClick={() => {
+            if (tab === "outline") addRootSection();
+            else if (tab === "library") setLibAddNonce((n) => n + 1);
+            else setNoteAddNonce((n) => n + 1);
+          }}
+        >
+          <Plus size={14} />
+        </button>
       </div>
 
-      {/* Compact search box */}
-      <div className="gb-scaffold-search">
-        <Search size={13} className="gb-scaffold-search-icon" />
-        <input
-          type="text"
-          placeholder={tab === "outline" ? "Find sections..." : "Find files..."}
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-        />
-        {query && (
-          <button type="button" className="gb-scaffold-search-clear" onClick={() => setQuery("")}>
-            <X size={11} />
-          </button>
-        )}
-      </div>
+      {/* Compact search box (Outline & Library) */}
+      {tab !== "notes" && (
+        <div className="gb-scaffold-search">
+          <Search size={13} className="gb-scaffold-search-icon" />
+          <input
+            type="text"
+            placeholder={tab === "outline" ? "Find sections..." : "Find files..."}
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {query && (
+            <button type="button" className="gb-scaffold-search-clear" onClick={() => setQuery("")}>
+              <X size={11} />
+            </button>
+          )}
+        </div>
+      )}
 
       {/* Main Body */}
-      {tab === "outline" ? (
+      {!hideOutline && tab === "outline" ? (
         <div
           ref={treeHostRef}
           className="gb-scaffold-tree-scroll"
@@ -539,9 +770,32 @@ export function ScaffoldSidebar({
             </OutlineEditorProvider>
           </div>
         </div>
+      ) : tab === "notes" ? (
+        <JenniNotesTab
+          path={path}
+          focusedNoteId={focusedNoteId}
+          createNoteNonce={noteAddNonce}
+          onSelectNoteId={setFocusedNoteId}
+          onJumpToSlot={jumpToSlotLine}
+        />
       ) : (
-        <DocLibraryTab path={path} query={query} cursorLine={cursorLine} />
+        <DocLibraryTab path={path} query={query} cursorLine={cursorLine} addTriggerNonce={libAddNonce} />
       )}
+      <div
+        className="gb-scaffold-resizer"
+        role="separator"
+        aria-orientation="vertical"
+        title="드래그해 너비 조절 (더블클릭: 기본 너비)"
+        onMouseDown={startResize}
+        onDoubleClick={() => {
+          setSidebarWidth(DEFAULT_SCAFFOLD_WIDTH);
+          try {
+            window.localStorage.setItem(SCAFFOLD_WIDTH_KEY, String(DEFAULT_SCAFFOLD_WIDTH));
+          } catch {
+            /* ignore */
+          }
+        }}
+      />
     </aside>
   );
 }

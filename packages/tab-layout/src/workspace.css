@@ -45,6 +45,38 @@
   box-shadow: 0 0 0 1px var(--divider-color-hover);
   transition: background-color 120ms ease-in 120ms;
 }
+.workspace-split-swap-btn {
+  position: absolute;
+  z-index: 6;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid var(--background-modifier-border);
+  background: var(--background-primary);
+  color: var(--text-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.08);
+  transition: background-color 0.12s ease, color 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+}
+.workspace-split-swap-btn.mod-row {
+  top: 9px;
+  left: 50%;
+  transform: translateX(-50%);
+}
+.workspace-split-swap-btn.mod-col {
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.workspace-split-swap-btn:hover {
+  background: var(--background-modifier-hover);
+  border-color: var(--text-faint);
+  color: var(--text-normal);
+}
 body.is-resizing-col,
 body.is-resizing-col * {
   cursor: col-resize !important;

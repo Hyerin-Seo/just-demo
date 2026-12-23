@@ -13,6 +13,13 @@ import {
   VIBE_DOCS_REPORT_CONTENT,
   VIBE_DOCS_REPORT_PATH,
 } from "../jenni/vibe-docs-report";
+import {
+  PARIS_BINARY_ASSETS,
+  PARIS_BLOG_PATH,
+  PARIS_BLOG_STARTER_CONTENT,
+  PARIS_OUTLINE_CONTENT,
+  PARIS_OUTLINE_PATH,
+} from "../jenni/paris-travel-seed";
 import { outlineIndexText, retargetOutlineFiles } from "../outline/outline-document";
 import { DEMO_VAULT_ID, resolveCurrentVault, vaultKeyPrefix } from "./vaults";
 import { getPreloadedVaultSnapshot, idbDeleteVaultSnapshot, persistVaultToIdb } from "./vault-idb";
@@ -85,6 +92,8 @@ export interface Settings {
   attachmentFolderPath: string;
   /** Outliner settings: how big an attached file looks, per kind (image, pdf…). */
   outlineFileDisplay: Record<string, "title" | "small" | "large">;
+  /** While a source is open beside the document: what was folded away, to bring back when it closes. */
+  readingRestore: { leftOpen: boolean; scaffoldTabIds: string[] } | null;
 }
 
 const prefersDark = typeof matchMedia !== "undefined" && matchMedia("(prefers-color-scheme: dark)").matches;
@@ -104,6 +113,7 @@ export const settings = createStore<Settings>(
     autoConvertHtml: true,
     attachmentFolderPath: "/",
     outlineFileDisplay: {},
+    readingRestore: null,
   },
   "settings",
 );
@@ -155,32 +165,83 @@ explorer.subscribe(() => save("explorer", explorer.persisted()));
 
 export const layout = new LayoutModel(load<LayoutState>("layout"));
 layout.subscribe(() => save("layout", layout.serialize()));
-// Ensure the Jenni writing demo note exists in the demo vault and opens by default on first visit.
-if (currentVault.id === DEMO_VAULT_ID && !vault.getFileByPath(DEMO_ARTICLE_PATH)) {
-  vault.create(DEMO_ARTICLE_PATH, DEMO_ARTICLE_CONTENT);
-  layout.open(viewFor(vault.getFileByPath(DEMO_ARTICLE_PATH)!), "tab");
-}
-// Ensure the Obsidian Developer Docs sample pages exist so Interactive Graph + Hover Preview work immediately.
-if (currentVault.id === DEMO_VAULT_ID && !vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH)) {
-  for (const [docPath, docContent] of OBSIDIAN_DOCS_FILES) {
-    if (!vault.getFileByPath(docPath)) vault.create(docPath, docContent);
+/** Permanently delete all files/folders in `.trash`. Returns how many top-level items were removed. */
+export function emptyTrash(): number {
+  const items = vault.listTrash();
+  for (const entry of items) {
+    vault.delete(entry, { recursive: true });
   }
-  const docsHome = vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH);
-  if (docsHome) layout.open(viewFor(docsHome), "tab");
+  return items.length;
 }
-// Ensure the VibeDocStudio Docs implementation report + master .outline scaffold exist in the demo vault.
-if (currentVault.id === DEMO_VAULT_ID) {
-  if (!vault.getFileByPath(VIBE_DOCS_OUTLINE_PATH)) {
-    vault.create(VIBE_DOCS_OUTLINE_PATH, VIBE_DOCS_OUTLINE_CONTENT);
+
+// One-time seed helper: prevents deleted demo files from respawning on reload.
+function runSeedOnce(flag: string, fn: () => void) {
+  if (load<boolean>(flag)) return;
+  fn();
+  save(flag, true);
+}
+
+const isReturningVault = Boolean(initialSnapshot || load("layout"));
+
+// Ensure the Jenni writing demo note exists on first visit (never respawn if user deleted it).
+runSeedOnce("seed-demo-article", () => {
+  if (currentVault.id === DEMO_VAULT_ID && !isReturningVault && !vault.getFileByPath(DEMO_ARTICLE_PATH)) {
+    vault.create(DEMO_ARTICLE_PATH, DEMO_ARTICLE_CONTENT);
+    layout.open(viewFor(vault.getFileByPath(DEMO_ARTICLE_PATH)!), "tab");
   }
-  if (!vault.getFileByPath(VIBE_DOCS_REPORT_PATH)) {
-    vault.create(VIBE_DOCS_REPORT_PATH, VIBE_DOCS_REPORT_CONTENT);
-    const reportFile = vault.getFileByPath(VIBE_DOCS_REPORT_PATH);
-    if (reportFile) {
-      layout.open(viewFor(reportFile), "tab");
-      explorer.reveal(VIBE_DOCS_REPORT_PATH);
+});
+// Ensure the Obsidian Developer Docs sample pages exist on first visit (never respawn if user deleted them).
+runSeedOnce("seed-obsidian-docs", () => {
+  if (currentVault.id === DEMO_VAULT_ID && !isReturningVault && !vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH)) {
+    for (const [docPath, docContent] of OBSIDIAN_DOCS_FILES) {
+      if (!vault.getFileByPath(docPath)) vault.create(docPath, docContent);
+    }
+    const docsHome = vault.getFileByPath(OBSIDIAN_DOCS_HOME_PATH);
+    if (docsHome) layout.open(viewFor(docsHome), "tab");
+  }
+});
+// Ensure the VibeDocStudio Docs implementation report + master .outline scaffold exist once.
+runSeedOnce("seed-vibe-docs", () => {
+  if (currentVault.id === DEMO_VAULT_ID && !isReturningVault) {
+    if (!vault.getFileByPath(VIBE_DOCS_OUTLINE_PATH)) {
+      vault.create(VIBE_DOCS_OUTLINE_PATH, VIBE_DOCS_OUTLINE_CONTENT);
+    }
+    if (!vault.getFileByPath(VIBE_DOCS_REPORT_PATH)) {
+      vault.create(VIBE_DOCS_REPORT_PATH, VIBE_DOCS_REPORT_CONTENT);
+      const reportFile = vault.getFileByPath(VIBE_DOCS_REPORT_PATH);
+      if (reportFile) {
+        layout.open(viewFor(reportFile), "tab");
+        explorer.reveal(VIBE_DOCS_REPORT_PATH);
+      }
     }
   }
+});
+// Ensure the Paris travel blog demo outline, media assets (images, PDF, MP4), and starter note exist once.
+runSeedOnce("seed-paris-travel", () => {
+  if (currentVault.id !== DEMO_VAULT_ID) return;
+  for (const [assetPath, assetData] of PARIS_BINARY_ASSETS) {
+    if (!vault.getFileByPath(assetPath)) {
+      vault.create(assetPath, assetData);
+    }
+  }
+  const existingParisOutline = vault.getFileByPath(PARIS_OUTLINE_PATH);
+  if (!existingParisOutline) {
+    vault.create(PARIS_OUTLINE_PATH, PARIS_OUTLINE_CONTENT);
+  } else {
+    const raw = vault.read(existingParisOutline);
+    if (raw.includes("핵심 아이디어와 생각의 흐름을 여기에 작성하세요")) {
+      vault.modify(existingParisOutline, PARIS_OUTLINE_CONTENT);
+    }
+  }
+  if (!vault.getFileByPath(PARIS_BLOG_PATH)) {
+    vault.create(PARIS_BLOG_PATH, PARIS_BLOG_STARTER_CONTENT);
+  }
+});
+
+// One-time cleanup of accumulated `.trash` entries from previously respawning demo files.
+if (!load<boolean>("trash-emptied-20261223")) {
+  emptyTrash();
+  save("trash-emptied-20261223", true);
 }
 if (!load("layout")) {
   const demo = vault.getFileByPath(DEMO_ARTICLE_PATH) ?? vault.getFileByPath("Welcome.md");
@@ -217,7 +278,19 @@ function memoryStorage() {
 /** Wipe local changes and reload the original demo vault. */
 export async function resetDemo() {
   stopPersist();
-  for (const k of ["vault", "layout", "explorer", "recent"]) storage?.removeItem(KEY + k);
+  for (const k of [
+    "vault",
+    "layout",
+    "explorer",
+    "recent",
+    "seed-demo-article",
+    "seed-obsidian-docs",
+    "seed-vibe-docs",
+    "seed-paris-travel",
+    "trash-emptied-20261223",
+  ]) {
+    storage?.removeItem(KEY + k);
+  }
   await idbDeleteVaultSnapshot(KEY + "vault");
   location.reload();
 }
@@ -250,8 +323,32 @@ function setRecent(list: string[]) {
 
 export type OpenHow = "current" | "tab" | "split" | "split-down";
 
-/** Open an external URL inside an Obsidian-style Web Viewer split tab. */
-export function openExternalUrl(url: string, label?: string, how: "split" | "tab" = "split"): string | null {
+/** Something shown next to the document (a source, web page or file), not the document being written. */
+export const isReferenceView = (v: ViewState) => v.type === "source-reader" || v.beside === true;
+
+export const visibleTabs = () => {
+  const activeGroupId = layout.getActiveGroup().id;
+  return [...layout.getGroups()]
+    .sort((a, b) => Number(b.id === activeGroupId) - Number(a.id === activeGroupId))
+    .flatMap((g) => g.tabs.filter((t) => t.id === g.activeTabId));
+};
+
+/** The document being written, even while the source next to it has the focus or covers it. */
+export function getWritingTab() {
+  const docs = visibleTabs().filter((t) => !isReferenceView(t.view));
+  const isEditableDoc = (t: (typeof docs)[number]) => t.view.type === "markdown" || t.view.type === "outline";
+  const active = layout.getActiveTab();
+  if (active && isEditableDoc(active) && !isReferenceView(active.view)) return active;
+  return (
+    docs.find(isEditableDoc) ??
+    docs[0] ??
+    layout.getGroups().flatMap((g) => g.tabs).find((t) => isEditableDoc(t) && !isReferenceView(t.view)) ??
+    null
+  );
+}
+
+/** View state of an external URL in the Obsidian-style Web Viewer. */
+export function webViewFor(url: string, label?: string): ViewState | null {
   const trimmed = url.trim();
   if (!trimmed) return null;
   const normalized = /^https?:\/\//i.test(trimmed) ? trimmed : `https://${trimmed}`;
@@ -263,20 +360,43 @@ export function openExternalUrl(url: string, label?: string, how: "split" | "tab
       title = normalized;
     }
   }
-  const tabId = layout.open(
-    { type: "webviewer", url: normalized, title },
-    how === "split" ? "split-right" : "tab",
-  );
-  return tabId;
+  return { type: "webviewer", url: normalized, title };
 }
 
 export function openFile(path: string, how: OpenHow = "current", opts: { focus?: boolean; line?: number; state?: Record<string, unknown> } = {}): string | null {
   const file = vault.getFileByPath(path);
   if (!file) return null;
+  // Obsidian rule: always open in the currently active split group (left or right).
   const active = layout.getActiveTab();
   const keepMode = how === "current" && active && !active.pinned && typeof active.view.mode === "string" ? (active.view.mode as ViewMode) : undefined;
-  const mode = how === "split" ? "split-right" : how === "split-down" ? "split-down" : how;
-  const tabId = layout.open({ ...viewFor(file, keepMode), ...opts.state }, mode);
+  const view = { ...viewFor(file, keepMode), ...opts.state };
+  let tabId: string;
+  if (how === "split") {
+    const groups = layout.getGroups();
+    if (groups.length >= 2) {
+      // Reuse an existing split group instead of proliferating 3rd/4th columns.
+      const writing = getWritingTab();
+      const writingGroupId = writing ? groups.find((g) => g.tabs.some((t) => t.id === writing.id))?.id : undefined;
+      const activeGroupId = layout.getActiveGroup().id;
+      const targetGroup =
+        groups.find((g) => g.id !== (writingGroupId ?? activeGroupId)) ??
+        groups.find((g) => g.id !== activeGroupId) ??
+        groups[1];
+      const existing = targetGroup.tabs.find((t) => t.view.path === path);
+      if (existing) {
+        layout.updateViewState(existing.id, view);
+        layout.activateTab(existing.id);
+        tabId = existing.id;
+      } else {
+        tabId = layout.openAt(view, targetGroup.id, "center");
+      }
+    } else {
+      tabId = layout.open(view, "split-right");
+    }
+  } else {
+    const mode = how === "split-down" ? "split-down" : how;
+    tabId = layout.open(view, mode);
+  }
   setRecent([path, ...ui.get().recent]);
   if (opts.line !== undefined) requestReveal(tabId, opts.line);
   if (opts.focus !== false) requestFocus(tabId);
