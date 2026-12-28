@@ -5,7 +5,7 @@
  * - 끌어 놓기와 여러 불릿 선택의 상태도 여기서 한 번만 만들어 모든 행에 내려준다.
  */
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { type NodeId, flattenTree } from '../../core';
 import { useEditorStore, useEditorWindow, useOutlineHost, useOutlineRoots } from '../session/context';
 import { OutlineRow, type OutlineRowHandlers } from './OutlineRow';
@@ -20,7 +20,8 @@ import { getCaretCharacterOffsetWithin } from '../model/useKeyOrchestrator';
 import { useFileAttach } from '../attachments/useFileAttach';
 import { Plus } from 'lucide-react';
 
-export const OutlineTree: React.FC = () => {
+/** 받는 값이 없으므로, 바깥 화면이 다시 그려져도 불릿이나 편집 상태가 바뀔 때만 다시 그린다. */
+export const OutlineTree: React.FC = React.memo(function OutlineTree() {
   const rootNodes = useOutlineRoots();
   const activeRootId = useEditorStore((s) => s.activeRootId);
   const selectedNodeIds = useEditorStore((s) => s.selectedNodeIds);
@@ -45,6 +46,9 @@ export const OutlineTree: React.FC = () => {
     () => flattenedNodes.filter((n) => n.node.nodeType !== 'divider'),
     [flattenedNodes]
   );
+  const navigableRef = useRef(navigableNodes);
+  navigableRef.current = navigableNodes;
+  const getNavigableNodes = useCallback(() => navigableRef.current, []);
 
   const { handleMouseDown } = useRowSelection(flattenedNodes);
 
@@ -187,7 +191,7 @@ export const OutlineTree: React.FC = () => {
             <OutlineRow
               key={item.id}
               item={item}
-              navigableNodes={navigableNodes}
+              getNavigableNodes={getNavigableNodes}
               isSelected={selectedSet.has(item.id)}
               isDragging={item.path.some((id) => draggingSet.has(id))}
               dropPosition={dropTarget?.targetId === item.id ? dropTarget.position : null}
@@ -233,4 +237,4 @@ export const OutlineTree: React.FC = () => {
       )}
     </div>
   );
-};
+});

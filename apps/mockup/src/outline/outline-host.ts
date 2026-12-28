@@ -203,9 +203,6 @@ function createMockupFiles(getFile: () => TFile | null): OutlineFileHost {
   const sourcePath = () => getFile()?.path ?? "";
   const resolveFile = (target: string): TFile | null => vault.resolveLink(target.split("#")[0], sourcePath());
   const toTarget = (f: TFile) => vault.generateLinkText(f, sourcePath(), true);
-  const listeners = new Set<() => void>();
-  settings.subscribe(() => listeners.forEach((l) => l()));
-
   const importFiles = async (files: File[]): Promise<string[]> => {
     const created = await importAttachments(vault, files, {
       sourcePath: sourcePath(),
@@ -298,8 +295,15 @@ function createMockupFiles(getFile: () => TFile | null): OutlineFileHost {
     },
     displayOf: (kindId) => settings.get().outlineFileDisplay[kindId] ?? "small",
     subscribeDisplay: (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
+      const offSettings = settings.subscribe(listener);
+      // An attached file that appears, disappears, moves or gets new contents looks different too.
+      const offVault = vault.subscribe((e) => {
+        if (e.type !== "modify" || !DOC_EXTENSIONS.includes(e.file.extension)) listener();
+      });
+      return () => {
+        offSettings();
+        offVault();
+      };
     },
     thumbnail: async (target, width) => {
       const f = isWebTarget(target) ? null : resolveFile(target);

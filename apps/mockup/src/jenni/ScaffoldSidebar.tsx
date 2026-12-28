@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { EditorView } from "@codemirror/view";
 import { ChevronRight, Plus, Search, X } from "lucide-react";
 import { getPath, type OutlineNode } from "@vibe/outliner/core";
@@ -10,7 +10,7 @@ import {
   createOutlineEditorStore,
 } from "@vibe/outliner/editor";
 import { cx } from "@just-demo/ui";
-import { activeEditor, createStore, layout, settings, ui, useStore, vault } from "../app/store";
+import { activeEditor, createStore, layout, settings, ui, useStore, vault, useLayoutState } from "../app/store";
 import { createMockupHost } from "../outline/outline-host";
 import {
   getSavedScaffoldMirrorSeed,
@@ -162,7 +162,9 @@ const scaffoldTabStateByPath = new Map<
   { tab: "outline" | "library" | "notes"; focusedNoteId: string | null }
 >();
 
-export function ScaffoldSidebar({
+const NO_HEADINGS: ReturnType<typeof vault.getHeadings> = [];
+
+export const ScaffoldSidebar = memo(function ScaffoldSidebar({
   path,
   open = true,
   hideOutline = false,
@@ -174,8 +176,7 @@ export function ScaffoldSidebar({
   hideOutline?: boolean;
   onClose?: () => void;
 }) {
-  const { cursorLine } = useStore(ui);
-  const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
+  const layoutState = useLayoutState();
   void layoutState;
 
   const normalizeTab = useCallback(
@@ -262,16 +263,24 @@ export function ScaffoldSidebar({
     );
   }, []);
 
-  // Auto-clamp if window resizes or split pane narrows
+  // Auto-clamp if window resizes or split pane narrows. The observer reports after layout is done,
+  // so reading the width does not force one.
   useEffect(() => {
+    const parent = asideRef.current?.parentElement;
+    if (!parent) return;
     const clampNow = () => {
+      if (!parent.clientWidth) return; // hidden tab
       const maxW = computeMaxWidth();
       setSidebarWidth((w) => (w > maxW ? maxW : w));
     };
-    clampNow();
+    const ro = new ResizeObserver(clampNow);
+    ro.observe(parent);
     window.addEventListener("resize", clampNow);
-    return () => window.removeEventListener("resize", clampNow);
-  }, [computeMaxWidth, layoutState]);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener("resize", clampNow);
+    };
+  }, [computeMaxWidth, open]);
 
   const startResize = (e: React.MouseEvent<HTMLDivElement>) => {
     e.preventDefault();
@@ -434,17 +443,19 @@ export function ScaffoldSidebar({
 
   // Map each flattened scaffold node ID to its corresponding Markdown heading line for click-to-navigate + active highlight.
   const activeFile = path ? vault.getFileByPath(path) : null;
-  const headings = activeFile && activeFile.extension === "md" ? vault.getHeadings(activeFile) : [];
+  const headings = activeFile && activeFile.extension === "md" ? vault.getHeadings(activeFile) : NO_HEADINGS;
   const flatNodeIds = useMemo(() => flattenIds(nodes), [nodes]);
 
-  const activeNodeId = useMemo(() => {
-    if (!headings.length || !flatNodeIds.length) return null;
+  // Which heading the cursor is under: the sidebar is drawn again when this changes, not on every line.
+  const activeHeadingIdx = useStore(ui, ({ cursorLine }) => {
+    const list = activeFile && activeFile.extension === "md" ? vault.getHeadings(activeFile) : NO_HEADINGS;
     let idx = 0;
-    headings.forEach((h, i) => {
+    list.forEach((h, i) => {
       if (h.line <= cursorLine) idx = i;
     });
-    return flatNodeIds[idx] ?? null;
-  }, [headings, flatNodeIds, cursorLine]);
+    return idx;
+  });
+  const activeNodeId = headings.length ? (flatNodeIds[activeHeadingIdx] ?? null) : null;
 
   // Sync Scaffold zoom (activeRootId) with CodeMirror 6 section hoisting + Obsidian Zoom breadcrumb bar.
   const activeRootId = useSyncExternalStore(
@@ -547,7 +558,7 @@ export function ScaffoldSidebar({
   const scrollToNodeHeading = (nodeId: string) => {
     const idx = flatNodeIds.indexOf(nodeId);
     if (idx === -1) return;
-    const h = headings[idx];
+    const h = activeFile && vault.getHeadings(activeFile)[idx];
     if (h) activeEditor.api?.scrollToLine(h.line);
   };
 
@@ -681,7 +692,7 @@ export function ScaffoldSidebar({
             className={cx("gb-scaffold-tab", tab === "notes" && "is-active")}
             onClick={() => setTab("notes")}
           >
-            Notes{totalPageSlots > 0 ? ` (${totalPageSlots})` : ""}
+            Context{totalPageSlots > 0 ? ` (${totalPageSlots})` : ""}
           </button>
         </div>
         <button
@@ -705,7 +716,7 @@ export function ScaffoldSidebar({
       {/* Unified Sub-header row across all 3 tabs: Scaffold / Library / Notes + right-aligned `+` */}
       <div className="gb-scaffold-subhead">
         <span className="gb-scaffold-subhead-label">
-          {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Section Notes"}
+          {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Section Context"}
         </span>
         <button
           type="button"
@@ -779,7 +790,7 @@ export function ScaffoldSidebar({
           onJumpToSlot={jumpToSlotLine}
         />
       ) : (
-        <DocLibraryTab path={path} query={query} cursorLine={cursorLine} addTriggerNonce={libAddNonce} />
+        <DocLibraryTab path={path} query={query} addTriggerNonce={libAddNonce} />
       )}
       <div
         className="gb-scaffold-resizer"
@@ -798,4 +809,4 @@ export function ScaffoldSidebar({
       />
     </aside>
   );
-}
+});

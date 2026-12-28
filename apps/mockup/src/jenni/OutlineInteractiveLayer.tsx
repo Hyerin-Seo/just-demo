@@ -27,6 +27,7 @@ import {
   type CommentThread,
 } from "./comments-store";
 import type { CitationItem } from "./types";
+import { keepIfSame, markRows, useTabVisible } from "./useTracking";
 
 const CITATION_RE = /\(([^()]{2,60}?,\s*\d{4}(?:\s*,\s*p\.?\s*\d+)?)\)/g;
 
@@ -96,6 +97,7 @@ export function OutlineInteractiveLayer({
   } | null>(null);
   const hoveredRowElRef = useRef<HTMLElement | null>(null);
   const hoveredRightRef = useRef<number>(0);
+  const tabVisible = useTabVisible();
   const [pins, setPins] = useState<Array<{ thread: CommentThread; top: number; right: number }>>([]);
   const [noteBadges, setNoteBadges] = useState<
     Array<{ slot: SlotMemoRecord; num: number; nodeId: string; top: number; right: number }>
@@ -208,16 +210,14 @@ export function OutlineInteractiveLayer({
 
   // Sync numbered Note badges (`①`, `②`) + soft gray highlight for active Notes in `.outline`
   useEffect(() => {
+    if (!tabVisible) return;
     const syncNoteBadges = () => {
       const shell = shellRef.current;
       if (!shell) return;
       const shellRect = shell.getBoundingClientRect();
       const scrollTop = shell.scrollTop;
 
-      for (const el of shell.querySelectorAll<HTMLElement>(".ol-note-row-hl")) {
-        el.classList.remove("ol-note-row-hl");
-      }
-
+      const marked = new Set<HTMLElement>();
       const activeId = notePop?.slotId ?? sMemos.activeSlotId;
       const nextBadges: Array<{
         slot: SlotMemoRecord;
@@ -232,7 +232,7 @@ export function OutlineInteractiveLayer({
         if (!rowEl) return;
         const nodeId = rowEl.dataset.nodeId ?? "";
         if (activeId === slot.id) {
-          rowEl.classList.add("ol-note-row-hl");
+          marked.add(rowEl);
         }
         const r = rowEl.getBoundingClientRect();
         const hasPin = pageThreads.some((t) => t.nodeId === nodeId);
@@ -241,7 +241,11 @@ export function OutlineInteractiveLayer({
         nextBadges.push({ slot, num: idx + 1, nodeId, top, right });
       });
 
-      setNoteBadges(nextBadges);
+      for (const el of shell.querySelectorAll<HTMLElement>(".ol-note-row-hl")) {
+        if (!marked.has(el)) el.classList.remove("ol-note-row-hl");
+      }
+      for (const el of marked) if (!el.classList.contains("ol-note-row-hl")) el.classList.add("ol-note-row-hl");
+      setNoteBadges((prev) => keepIfSame(prev, nextBadges));
     };
 
     syncNoteBadges();
@@ -254,7 +258,7 @@ export function OutlineInteractiveLayer({
       window.removeEventListener("resize", syncNoteBadges);
       window.clearInterval(id);
     };
-  }, [pageSlots, pageThreads, notePop?.slotId, sMemos.activeSlotId, shellRef, findRowElForSlot]);
+  }, [pageSlots, pageThreads, notePop?.slotId, sMemos.activeSlotId, shellRef, findRowElForSlot, tabVisible]);
 
   // Listen to Notes sidebar clicks (`jenni:open-inline-note` / `jenni:close-inline-note`) -> scroll & open popover!
   useEffect(() => {
@@ -317,16 +321,14 @@ export function OutlineInteractiveLayer({
 
   // 1) Sync warm-sand highlight classes on commented bullets + compute right-margin Figma pins
   useEffect(() => {
+    if (!tabVisible) return;
     const syncPinsAndHighlights = () => {
       const shell = shellRef.current;
       if (!shell) return;
       const shellRect = shell.getBoundingClientRect();
       const scrollTop = shell.scrollTop;
 
-      // Clear previous highlights
-      for (const el of shell.querySelectorAll<HTMLElement>(".ol-comment-row-hl")) {
-        el.classList.remove("ol-comment-row-hl", "is-active");
-      }
+      const marked = new Map<HTMLElement, boolean>();
 
       const nextPins: Array<{ thread: CommentThread; top: number; right: number }> = [];
       for (const t of pageThreads) {
@@ -337,15 +339,15 @@ export function OutlineInteractiveLayer({
           c.selectedThreadId === t.id ||
           c.activePopover?.threadId === t.id ||
           c.focusedThreadId === t.id;
-        rowEl.classList.add("ol-comment-row-hl");
-        if (isActive) rowEl.classList.add("is-active");
+        marked.set(rowEl, isActive || (marked.get(rowEl) ?? false));
 
         const r = rowEl.getBoundingClientRect();
         const top = Math.round(r.top - shellRect.top + scrollTop + 4);
         const right = Math.max(12, Math.round(shellRect.right - r.right - 34));
         nextPins.push({ thread: t, top, right });
       }
-      setPins(nextPins);
+      markRows(shell, "ol-comment-row-hl", marked);
+      setPins((prev) => keepIfSame(prev, nextPins));
     };
 
     syncPinsAndHighlights();
@@ -358,7 +360,7 @@ export function OutlineInteractiveLayer({
       window.removeEventListener("resize", syncPinsAndHighlights);
       window.clearInterval(id);
     };
-  }, [pageThreads, c.selectedThreadId, c.activePopover?.threadId, c.focusedThreadId, shellRef]);
+  }, [pageThreads, c.selectedThreadId, c.activePopover?.threadId, c.focusedThreadId, shellRef, tabVisible]);
 
   // 2) Hovering any bullet row shows the subtle right-edge `💬+` comment button
   useEffect(() => {
@@ -872,7 +874,7 @@ export function OutlineInteractiveLayer({
                 <button
                   type="button"
                   className="jenni-sel-btn"
-                  title="이 위치에 재료·메모를 모아 빈칸 채우기 (Alt+\)"
+                  title="이 위치에 메모 추가 (Alt+\)"
                   onClick={() => {
                     const shell = shellRef.current;
                     const rowEl = selBar.nodeId
@@ -882,7 +884,7 @@ export function OutlineInteractiveLayer({
                     if (rowEl) openNoteForRowEl(rowEl);
                   }}
                 >
-                  <span>빈칸 채우기</span>
+                  <span>메모</span>
                 </button>
               );
             })()}

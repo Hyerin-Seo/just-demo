@@ -52,6 +52,8 @@ export interface JenniUiState {
   ghost: GhostSuggestion;
   ghostRefineOpen: boolean;
   autoCompleteEnabled: boolean;
+  /** Experiment switch: v1 = Jenni auto-complete on pause (with ON/OFF toggle), v2 = inline "이어쓰기" button at empty line / sentence end */
+  noteFlowVariant: "v1" | "v2";
 }
 
 export const jenniUi = createStore<JenniUiState>({
@@ -82,6 +84,7 @@ export const jenniUi = createStore<JenniUiState>({
   ghost: DEFAULT_GHOST_SUGGESTION,
   ghostRefineOpen: false,
   autoCompleteEnabled: true,
+  noteFlowVariant: "v1",
 });
 
 export function openCitationPopover(idOrItem: string | CitationItem, rect?: { top: number; left: number }) {

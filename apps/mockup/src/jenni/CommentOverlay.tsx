@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   AtSign,
@@ -33,11 +33,12 @@ import { EditorView } from "@codemirror/view";
 import { setCommentHighlights, setGhostSuggestion, setInlineDiff, type CommentHighlightRange } from "@just-demo/editor";
 import { DRAG_MIME, cx, notice } from "@just-demo/ui";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
-import { activeEditor, getWritingTab, layout, openFile, settings, useStore, vault } from "../app/store";
+import { activeEditor, getWritingTab, layout, openFile, settings, useStore, vault, useLayoutState } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { jenniUi, openSourceReader } from "./store";
 import { sectionZoomStore } from "./ScaffoldSidebar";
 import type { CitationItem } from "./types";
+import { useTabVisible } from "./useTracking";
 import {
   addDocLibraryItem,
   docLibraryStore,
@@ -850,17 +851,6 @@ function GitBookReplyComposer({
             </div>
 
             <div className="gb-composer-actions">
-              {thread && (
-                <button
-                  type="button"
-                  className="fg-quiet-fill-btn"
-                  disabled={!hasAnyMaterial}
-                  title="프롬프트 없이 모인 메모·자료로 본문에 회색 AI 제안 띄우기"
-                  onClick={handleGhostFill}
-                >
-                  <span>빈칸 채우기</span>
-                </button>
-              )}
               <button
                 type="button"
                 className={cx("gb-submit-btn", value.trim() && "is-ready")}
@@ -925,7 +915,6 @@ function MentionReplyInput({
       sources.push({ kind: "source", id: `cit-${cit.id}`, name: cit.narrativeLabel, desc: `${cit.venue} · ${cit.year}` });
     }
     return [
-      { kind: "ghost", id: "ghost", name: "이어쓰기", desc: "이 줄에 회색 AI 제안 바로 띄우기" },
       ...MANAGER_MENTIONS.map((m) => ({
         kind: "manager" as const,
         id: `mgr-${m.role}`,
@@ -1384,6 +1373,7 @@ export function EditorCommentLayer({
 }) {
   const c = useStore(commentsStore);
   const zoom = useStore(sectionZoomStore);
+  const tabVisible = useTabVisible();
   const [pins, setPins] = useState<Array<{ thread: CommentThread; top: number; right: number }>>([]);
 
   const pageThreads = useMemo(
@@ -1433,11 +1423,12 @@ export function EditorCommentLayer({
 
   // Compute Figma teardrop pin positions along the right edge of THIS pane's editor text
   useEffect(() => {
+    if (!tabVisible) return;
     const compute = () => {
       const shell = shellRef.current;
       const view = getPaneView();
       if (!shell || !view || pageThreads.length === 0) {
-        setPins([]);
+        setPins((prev) => (prev.length ? [] : prev));
         return;
       }
       const mainEl = shell.querySelector<HTMLElement>(".jenni-md-main");
@@ -1493,7 +1484,7 @@ export function EditorCommentLayer({
       window.clearInterval(id);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [pageThreads, shellRef, zoom.active]);
+  }, [pageThreads, shellRef, zoom.active, tabVisible]);
 
   if (pins.length === 0) return null;
 
@@ -1806,7 +1797,7 @@ export function CommentPopoverHost() {
             value={draftText}
             onChange={setDraftText}
             onSubmit={submitDraft}
-            placeholder="메모나 댓글... (@로 이어쓰기 · 매니저 · 자료)"
+            placeholder="댓글 남기기... (@로 매니저 · 자료)"
             autoFocus
           />
         </div>
@@ -2003,19 +1994,6 @@ export function CommentPopoverHost() {
                         </span>
                       ))}
                     </div>
-                    <button
-                      type="button"
-                      className="fg-quiet-fill-btn is-compact"
-                      title="모인 메모·자료로 본문에 회색 AI 제안 띄우기"
-                      onClick={() => {
-                        const lineFrom = activeThread.lineFrom;
-                        const memo = activeThread.memo ?? "";
-                        closeCommentPopover();
-                        triggerGhostFromSlotMemo(lineFrom, memo, srcs);
-                      }}
-                    >
-                      <span>빈칸 채우기</span>
-                    </button>
                   </div>
                 )}
 
@@ -2068,7 +2046,7 @@ export function CommentPopoverHost() {
 
 export function CommentsPaneBody() {
   const c = useStore(commentsStore);
-  const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
+  const layoutState = useLayoutState();
   void layoutState;
 
   const activePath = getWritingTab()?.view.path ?? "";

@@ -35,7 +35,12 @@ export const FileBlock: React.FC<FileBlockProps> = ({ nodeId, file }) => {
   const kind = fileKindOf(file.target);
   const name = getTargetName(file.target);
   const canShowBlock = files !== undefined && kind.Block !== undefined;
-  const isMissing = files !== undefined && files.resolveUrl(file.target) === null;
+  // 파일이 생기거나 사라지면 호스트가 알려 준다.
+  const url = useSyncExternalStore(
+    files?.subscribeDisplay ?? noSubscription,
+    () => files?.resolveUrl(file.target) ?? null
+  );
+  const isMissing = files !== undefined && url === null;
 
   // 크기는 호스트의 설정이라, 설정이 바뀌면 다시 그려야 한다.
   const getKindDisplay = useCallback(

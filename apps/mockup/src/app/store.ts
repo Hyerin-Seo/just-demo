@@ -1,7 +1,7 @@
-import { useSyncExternalStore } from "react";
+import { useCallback, useContext, useRef, useSyncExternalStore } from "react";
 import { Vault, loadVault, normalizePath, type TFile } from "@just-demo/vault";
 import { ExplorerModel, type ExplorerPersisted } from "@just-demo/file-explorer";
-import { LayoutModel, type LayoutState, type ViewState } from "@just-demo/tab-layout";
+import { LayoutModel, TabVisibleContext, type LayoutState, type ViewState } from "@just-demo/tab-layout";
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, type DocStats, type MarkdownViewApi, type ViewMode } from "@just-demo/editor";
 import { notice } from "@just-demo/ui";
 import { buildSampleVault } from "../sample-vault";
@@ -67,9 +67,30 @@ export function createStore<T extends object>(initial: T, persistAs?: string) {
   return store;
 }
 
-export function useStore<T extends object>(store: { get: () => T; subscribe: (fn: () => void) => () => void }): T {
-  return useSyncExternalStore(store.subscribe, store.get);
+const noop = () => {};
+
+/**
+ * `useSyncExternalStore` that stands still inside a hidden tab and catches up when the tab is shown.
+ * `get` must return the same value until something changes; `subscribe` must be a stable function.
+ */
+export function useLive<T>(subscribe: (fn: () => void) => () => void, get: () => T): T {
+  const live = useContext(TabVisibleContext);
+  const last = useRef<{ value: T } | null>(null);
+  const sub = useCallback((fn: () => void) => (live ? subscribe(fn) : noop), [live, subscribe]);
+  const value = useSyncExternalStore(sub, () => (live || !last.current ? get() : last.current.value));
+  last.current = { value };
+  return value;
 }
+
+/** Follow a store, or with `select` only one value of it (the component is then drawn again only when that value changes). */
+export function useStore<T extends object>(store: { get: () => T; subscribe: (fn: () => void) => () => void }): T;
+export function useStore<T extends object, V>(store: { get: () => T; subscribe: (fn: () => void) => () => void }, select: (state: T) => V): V;
+export function useStore<T extends object, V>(store: { get: () => T; subscribe: (fn: () => void) => () => void }, select?: (state: T) => V): T | V {
+  return useLive<T | V>(store.subscribe, () => (select ? select(store.get()) : store.get()));
+}
+
+/** Follow the tab layout. */
+export const useLayoutState = (): LayoutState => useLive(layout.subscribe, layout.getState);
 
 /* ------------------------------------------------------------------ */
 /* settings / ui state                                                 */

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
   BookOpen,
@@ -39,7 +39,7 @@ import {
   type SendTargetRequest,
 } from "./SendToTargetMenu";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
-import { activeEditor, getWritingTab, layout, settings, useStore, vault } from "../app/store";
+import { activeEditor, getWritingTab, layout, settings, useStore, vault, useLayoutState } from "../app/store";
 import { DUMMY_CHAT_HISTORY, DUMMY_CITATIONS } from "./dummy-data";
 import { CommentsPaneBody } from "./CommentOverlay";
 import {
@@ -229,9 +229,9 @@ function messageToPlainText(msg: ChatMessage): string {
   return parts.join("\n\n");
 }
 
-export function RightAiPanel() {
+export const RightAiPanel = memo(function RightAiPanel() {
   const j = useStore(jenniUi);
-  useSyncExternalStore(layout.subscribe, layout.getState);
+  useLayoutState();
   const source = getVisibleSource();
   const view = getRightPanelView();
   const [historyOpen, setHistoryOpen] = useState(false);
@@ -493,7 +493,7 @@ export function RightAiPanel() {
       )}
     </aside>
   );
-}
+});
 
 /* ------------------------------------------------------------------ */
 /* Chat Body + Composer                                                */
@@ -633,7 +633,7 @@ function extractComposerPayload(root: HTMLElement): { plainText: string; segment
 
 function ChatPaneBody({ hidden }: { hidden: boolean }) {
   const j = useStore(jenniUi);
-  const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
+  const layoutState = useLayoutState();
   void layoutState;
 
   const source = getVisibleSource();
@@ -899,7 +899,7 @@ function ChatPaneBody({ hidden }: { hidden: boolean }) {
             <ChatMessageCard
               key={msg.id}
               msg={msg}
-              onOpenSendMenu={(req) => setSendMenu(req)}
+              onOpenSendMenu={setSendMenu}
             />
           ))
         )}
@@ -1204,7 +1204,7 @@ function ChipIcon({ kind }: { kind: ContextChip["kind"] }) {
   return <FileText size={12} />;
 }
 
-function ChatMessageCard({
+const ChatMessageCard = memo(function ChatMessageCard({
   msg,
   onOpenSendMenu,
 }: {
@@ -1551,7 +1551,7 @@ function ChatMessageCard({
       )}
     </div>
   );
-}
+});
 
 /* ------------------------------------------------------------------ */
 /* Review Panel Body (검토)                                            */

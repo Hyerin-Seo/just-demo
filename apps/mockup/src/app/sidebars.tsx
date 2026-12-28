@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { ChevronRight, Folder, Hash, ListTree, MessageSquare, Search as SearchIcon, X } from "lucide-react";
 import { FileExplorer } from "@just-demo/file-explorer";
 import { cx, notice, startFileDrag } from "@just-demo/ui";
@@ -39,10 +39,7 @@ function useVaultVersion() {
   );
 }
 function useActivePath(): string | null {
-  const st = useSyncExternalStore(layout.subscribe, layout.getState);
-  void st;
-  const t = layout.getActiveTab();
-  return t?.view.path ?? null;
+  return useSyncExternalStore(layout.subscribe, () => layout.getActiveTab()?.view.path ?? null);
 }
 
 /* ------------------------------------------------------------------ */
@@ -70,13 +67,13 @@ function SidebarTabs<T extends string>({ tabs, active, onChange }: { tabs: SideT
   );
 }
 
-export function LeftSidebar() {
-  const s = useStore(settings);
+export const LeftSidebar = memo(function LeftSidebar() {
+  const activeTab = useStore(settings, (s) => s.leftTab);
+  const confirmDelete = useStore(settings, (s) => s.confirmDelete);
   const activePath = useActivePath();
-  useVaultVersion();
   return (
     <SidebarTabs<Settings["leftTab"]>
-      active={s.leftTab}
+      active={activeTab}
       onChange={(leftTab) => settings.set({ leftTab })}
       tabs={[
         {
@@ -88,7 +85,7 @@ export function LeftSidebar() {
               vault={vault}
               model={explorer}
               activePath={activePath}
-              confirmDelete={s.confirmDelete}
+              confirmDelete={confirmDelete}
               onConfirmDeleteChange={(confirmDelete) => settings.set({ confirmDelete })}
               onOpen={(path, mode) => openFile(path, mode)}
               isSupported={(ext) => SUPPORTED.has(ext)}
@@ -125,7 +122,7 @@ export function LeftSidebar() {
       ]}
     />
   );
-}
+});
 
 /** What this mockup can open (others are dimmed, like Obsidian's unsupported files). */
 const SUPPORTED = new Set(["md", "pdf", "outline", ...IMAGE_EXTENSIONS, ...AUDIO_EXTENSIONS, ...VIDEO_EXTENSIONS]);

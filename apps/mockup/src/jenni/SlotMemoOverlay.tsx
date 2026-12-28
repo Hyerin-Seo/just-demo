@@ -1,15 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { X } from "lucide-react";
+import { ArrowRight, X } from "lucide-react";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { embedFor, renderPdfCover, setGhostSuggestion } from "@just-demo/editor";
+import { embedFor, ghostSuggestionField, renderPdfCover, setGhostSuggestion, setInlineDiff } from "@just-demo/editor";
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
-import { openFileBeside, openSourceReader, openWebBeside } from "./store";
+import { jenniUi, openFileBeside, openSourceReader, openWebBeside } from "./store";
 import { triggerGhostAtCursor } from "./useInlineGhost";
 import { InlineNotePopover } from "./InlineNotePopover";
+import { useTabVisible } from "./useTracking";
 import {
   appendSlotRevision,
   closeSlotMemoPopover,
@@ -31,8 +32,12 @@ interface ActiveCardState {
   lineHeight: number;
   screenTop: number;
   screenLeft: number;
+  screenWidth: number;
   slotId: string | null;
   portalHost: HTMLElement;
+  mode?: "note" | "rewrite";
+  selection?: { from: number; to: number; text: string };
+  includedSlotIds?: string[];
 }
 
 export function buildSlotDraft(
@@ -42,7 +47,8 @@ export function buildSlotDraft(
 ): { draftText: string; citation?: string; citationId?: string } {
   const cleanMemo = stripInlineRefTokens(memo)
     .split("\n")
-    .map((l) => l.replace(/^\s*[-*•]\s*/, "").trim())
+    .filter((l) => !/^\s*[-*•]\s*\[[xX]\]/.test(l))
+    .map((l) => l.replace(/^\s*[-*•]\s*(?:\[\s\]\s*)?/, "").trim())
     .filter(Boolean)
     .join(", ");
   const firstSource = sources[0];
@@ -71,7 +77,7 @@ export function previewDraftAsGhost(
   draftText: string,
   citation?: string,
   citationId?: string,
-  opts?: { silent?: boolean },
+  opts?: { silent?: boolean; sourceBadge?: string; sourceBadgeTitle?: string; sourceSlotId?: string; sourcePath?: string },
 ) {
   const view = activeEditor.api?.getEditorView();
   if (!view) return;
@@ -80,22 +86,57 @@ export function previewDraftAsGhost(
   const line = doc.line(clampedLine);
   const pos = line.to;
   const needsSpace = line.text.length > 0 && !line.text.endsWith(" ");
+  const curGhost = view.state.field(ghostSuggestionField, false);
+  const prevVariants =
+    curGhost && curGhost.pos === pos
+      ? curGhost.variants && curGhost.variants.length > 0
+        ? curGhost.variants
+        : [
+            {
+              text: curGhost.text,
+              citation: curGhost.citation,
+              citationId: curGhost.citationId,
+              sourceBadge: curGhost.sourceBadge,
+              sourceBadgeTitle: curGhost.sourceBadgeTitle,
+              sourceSlotId: curGhost.sourceSlotId,
+              sourcePath: curGhost.sourcePath,
+            },
+          ]
+      : [];
+  const nextText = (needsSpace ? " " : "") + draftText;
+  const nextVariant = {
+    text: nextText,
+    citation,
+    citationId,
+    sourceBadge: opts?.sourceBadge ?? "근거: Context 1건",
+    sourceBadgeTitle: opts?.sourceBadgeTitle,
+    sourceSlotId: opts?.sourceSlotId,
+    sourcePath: opts?.sourcePath,
+  };
+  const allVariants = [...prevVariants, nextVariant];
+
   view.dispatch({
     selection: EditorSelection.cursor(pos),
     effects: [
       setGhostSuggestion.of({
         pos,
-        text: (needsSpace ? " " : "") + draftText,
+        text: nextText,
         citation,
         citationId,
         authorLabel: "AI 제안",
+        sourceBadge: nextVariant.sourceBadge,
+        sourceBadgeTitle: nextVariant.sourceBadgeTitle,
+        sourceSlotId: nextVariant.sourceSlotId,
+        sourcePath: nextVariant.sourcePath,
+        variants: allVariants.length > 1 ? allVariants : undefined,
+        variantIndex: allVariants.length > 1 ? allVariants.length - 1 : undefined,
       }),
       EditorView.scrollIntoView(pos, { y: "center" }),
     ],
   });
   if (!opts?.silent) {
     view.focus();
-    notice("회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영");
+    notice("메모 근거로 회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영");
   }
 }
 
@@ -112,9 +153,18 @@ export function EditorSlotMemoLayer({
   shellRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const s = useStore(slotMemoStore);
+  const j = useStore(jenniUi);
   const [card, setCard] = useState<ActiveCardState | null>(null);
+  const [emptyHint, setEmptyHint] = useState<{
+    top: number;
+    left: number;
+    height: number;
+    isEmptyLine: boolean;
+    portalHost: HTMLElement;
+  } | null>(null);
   const [text, setText] = useState("");
   const [draftRefs, setDraftRefs] = useState<Record<string, InlinePromptRef>>({});
+  const tabVisible = useTabVisible();
   const [footnotes, setFootnotes] = useState<{
     portalHost: HTMLElement;
     groups: Array<{
@@ -125,6 +175,8 @@ export function EditorSlotMemoLayer({
     }>;
   } | null>(null);
   const [openInlineNoteId, setOpenInlineNoteId] = useState<string | null>(null);
+  const [scrollTick, setScrollTick] = useState(0);
+  const [hoveredSlotId, setHoveredSlotId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
   const [graySpanRects, setGraySpanRects] = useState<
     Array<{ top: number; left: number; width: number; height: number }>
@@ -151,7 +203,15 @@ export function EditorSlotMemoLayer({
     closeSlotMemoPopover();
   };
 
-  const openCardForLine = (lineNo: number, existingSlot?: SlotMemoRecord | null) => {
+  const openCardForLine = (
+    lineNo: number,
+    existingSlot?: SlotMemoRecord | null,
+    extra?: {
+      mode?: "note" | "rewrite";
+      selection?: { from: number; to: number; text: string };
+      includedSlotIds?: string[];
+    },
+  ) => {
     const shell = shellRef.current;
     const cmDom = shell?.querySelector<HTMLElement>(".cm-editor");
     const view = cmDom ? EditorView.findFromDOM(cmDom) : activeEditor.api?.getEditorView();
@@ -165,14 +225,11 @@ export function EditorSlotMemoLayer({
 
     const hostRect = view.scrollDOM.getBoundingClientRect();
     const contentRect = view.contentDOM.getBoundingClientRect();
-    const coords = view.coordsAtPos(line.to) ?? view.coordsAtPos(line.from);
-    const popW = 310;
-    const rawTop = coords
-      ? coords.bottom + 8
-      : hostRect.top + (lineTop - view.scrollDOM.scrollTop) + lineHeight + 8;
-    const rawLeft = coords ? Math.min(coords.left, contentRect.left + 80) : contentRect.left;
-    const screenTop = Math.max(56, Math.min(window.innerHeight - 220, Math.round(rawTop)));
-    const screenLeft = Math.max(16, Math.min(window.innerWidth - popW - 16, Math.round(rawLeft)));
+    const padL = parseFloat(window.getComputedStyle(view.contentDOM).paddingLeft) || 0;
+    const padR = parseFloat(window.getComputedStyle(view.contentDOM).paddingRight) || 0;
+    const colLeft = Math.round(contentRect.left - hostRect.left + view.scrollDOM.scrollLeft + padL);
+    const colWidth = Math.max(360, Math.round(contentRect.width - padL - padR));
+    const docTop = Math.round(lineTop + lineHeight + 12);
 
     setOpenInlineNoteId(null);
     setText(existingSlot?.memo ?? "");
@@ -182,10 +239,14 @@ export function EditorSlotMemoLayer({
       lineNo: clamped,
       lineTop,
       lineHeight,
-      screenTop,
-      screenLeft,
+      screenTop: docTop,
+      screenLeft: colLeft,
+      screenWidth: colWidth,
       slotId: existingSlot?.id ?? null,
       portalHost: view.scrollDOM,
+      mode: extra?.mode,
+      selection: extra?.selection,
+      includedSlotIds: extra?.includedSlotIds,
     });
     window.requestAnimationFrame(() => {
       const editable = cardRef.current?.querySelector<HTMLElement>('[contenteditable="true"]');
@@ -193,14 +254,24 @@ export function EditorSlotMemoLayer({
     });
   };
 
-  // Listen to `빈칸 채우기` button, Notes tab clicks, & `Alt+\` shortcut
+  // Listen to 메모/이어쓰기(V2) & Notes tab clicks (Alt+\ is handled cleanly in useInlineGhost.ts)
   useEffect(() => {
     const openAtCursor = (e?: Event) => {
       const container = shellRef.current;
       const view = activeEditor.api?.getEditorView();
       if (!container || !view || !container.contains(view.dom)) return;
 
-      const detail = (e as CustomEvent<{ lineNo?: number; slotId?: string }> | undefined)?.detail;
+      const detail = (
+        e as
+          | CustomEvent<{
+              lineNo?: number;
+              slotId?: string;
+              mode?: "note" | "rewrite";
+              selection?: { from: number; to: number; text: string };
+              includedSlotIds?: string[];
+            }>
+          | undefined
+      )?.detail;
       if (detail?.lineNo || detail?.slotId) {
         const existing = slotMemoStore
           .get()
@@ -218,13 +289,20 @@ export function EditorSlotMemoLayer({
         }
         const clamped = Math.max(1, Math.min(targetLine, view.state.doc.lines));
         const line = view.state.doc.line(clamped);
-        view.dispatch({
-          selection: EditorSelection.cursor(line.to),
-          effects: EditorView.scrollIntoView(line.from, { y: "center" }),
-        });
+        if (!detail.selection) {
+          view.dispatch({
+            selection: EditorSelection.cursor(line.to),
+            effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+          });
+        }
         // Wait for CM6 layout after scrollIntoView so lineBlockAt has exact measured height
         window.setTimeout(() => {
-          openCardForLine(clamped, existing ?? null);
+          const slotForCard = detail.mode === "note" || detail.mode === "rewrite" ? null : (existing ?? null);
+          openCardForLine(clamped, slotForCard, {
+            mode: detail.mode,
+            selection: detail.selection,
+            includedSlotIds: detail.includedSlotIds,
+          });
         }, 40);
         return;
       }
@@ -241,27 +319,32 @@ export function EditorSlotMemoLayer({
       }
 
       const existing = findSlotForLine(path, line.number, line.text);
-      openCardForLine(line.number, existing);
-    };
-
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey && (e.key === "\\" || e.code === "Backslash")) {
-        const container = shellRef.current;
-        const view = activeEditor.api?.getEditorView();
-        if (container && view && container.contains(view.dom)) {
-          e.preventDefault();
-          openAtCursor();
-        }
-      }
+      const slotForCard = detail?.mode === "note" || detail?.mode === "rewrite" ? null : existing;
+      openCardForLine(line.number, slotForCard, {
+        mode: detail?.mode,
+        selection: detail?.selection,
+        includedSlotIds: detail?.includedSlotIds,
+      });
     };
 
     window.addEventListener("jenni:open-slot-fill", openAtCursor);
-    window.addEventListener("keydown", onKeyDown);
     return () => {
       window.removeEventListener("jenni:open-slot-fill", openAtCursor);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [path, shellRef]);
+
+  // Keep card position synced with editor scroll so it never floats detached on screen
+  useEffect(() => {
+    if (!card) return;
+    const el = card.portalHost;
+    const onScroll = () => setScrollTick((t) => t + 1);
+    el.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll);
+    return () => {
+      el.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [card]);
 
   // Close unified card on outside click / Escape
   useEffect(() => {
@@ -285,8 +368,109 @@ export function EditorSlotMemoLayer({
     };
   }, [card, lightbox]);
 
+  // Show compact inline trigger right behind the cursor on empty lines ("이어쓰기") OR sentence ends (compact "→" icon)
+  useEffect(() => {
+    if (!tabVisible || card) {
+      setEmptyHint(null);
+      return;
+    }
+    const syncEmptyHint = () => {
+      const shell = shellRef.current;
+      const cmDom = shell?.querySelector<HTMLElement>(".cm-editor");
+      const view = cmDom ? EditorView.findFromDOM(cmDom) : null;
+      if (!view || !view.hasFocus) {
+        setEmptyHint(null);
+        return;
+      }
+      if (view.state.field(ghostSuggestionField, false)) {
+        setEmptyHint(null);
+        return;
+      }
+      const sel = view.state.selection.main;
+      if (!sel.empty) {
+        setEmptyHint(null);
+        return;
+      }
+      const line = view.state.doc.lineAt(sel.head);
+      // Show on empty lines OR at the very end of a non-heading text line
+      if (sel.head !== line.to) {
+        setEmptyHint(null);
+        return;
+      }
+      const trimmed = line.text.trim();
+      const isEmptyLine = trimmed === "";
+      if (!isEmptyLine && (/^#{1,6}\s/.test(trimmed) || /^```/.test(trimmed) || trimmed === "---")) {
+        setEmptyHint(null);
+        return;
+      }
+
+      const scrollRect = view.scrollDOM.getBoundingClientRect();
+      const scrollTop = view.scrollDOM.scrollTop;
+      const scrollLeft = view.scrollDOM.scrollLeft;
+
+      if (isEmptyLine) {
+        const lb = view.lineBlockAt(line.from);
+        const offsetTop = view.contentDOM.offsetTop || 0;
+        const contentRect = view.contentDOM.getBoundingClientRect();
+        const padLeft = parseFloat(window.getComputedStyle(view.contentDOM).paddingLeft) || 0;
+        const left = Math.max(0, Math.round(contentRect.left - scrollRect.left + padLeft + 6));
+        setEmptyHint({
+          top: Math.round(offsetTop + lb.top),
+          left,
+          height: Math.max(22, Math.round(lb.height)),
+          isEmptyLine: true,
+          portalHost: view.scrollDOM,
+        });
+      } else {
+        const coords = view.coordsAtPos(sel.head);
+        if (!coords) {
+          setEmptyHint(null);
+          return;
+        }
+        const top = Math.round(coords.top - scrollRect.top + scrollTop);
+        let left = Math.round(coords.right - scrollRect.left + scrollLeft + 8);
+        // If this line has inline footnotes, place the arrow 6px to the right of the last footnote badge
+        const fnGroupEl = view.scrollDOM.querySelector<HTMLElement>(
+          `.fg-note-footnote-group[data-footnote-line="${line.number}"]`,
+        );
+        if (fnGroupEl) {
+          const fnRect = fnGroupEl.getBoundingClientRect();
+          left = Math.max(left, Math.round(fnRect.right - scrollRect.left + scrollLeft + 6));
+        }
+        const height = Math.max(20, Math.round(coords.bottom - coords.top));
+        setEmptyHint({
+          top,
+          left,
+          height,
+          isEmptyLine: false,
+          portalHost: view.scrollDOM,
+        });
+      }
+    };
+
+    const rafSync = () => window.requestAnimationFrame(syncEmptyHint);
+    const shell = shellRef.current;
+    shell?.addEventListener("mouseup", rafSync);
+    shell?.addEventListener("keyup", rafSync);
+    shell?.addEventListener("focusin", rafSync);
+    shell?.addEventListener("focusout", rafSync);
+    document.addEventListener("selectionchange", rafSync);
+    window.addEventListener("jenni:ghost-accepted", rafSync);
+    rafSync();
+
+    return () => {
+      shell?.removeEventListener("mouseup", rafSync);
+      shell?.removeEventListener("keyup", rafSync);
+      shell?.removeEventListener("focusin", rafSync);
+      shell?.removeEventListener("focusout", rafSync);
+      document.removeEventListener("selectionchange", rafSync);
+      window.removeEventListener("jenni:ghost-accepted", rafSync);
+    };
+  }, [tabVisible, card, shellRef, path]);
+
   // Render clean iAsk-style superscript footnote markers `[1] [2]` inline at the end of each linked line
   useEffect(() => {
+    if (!tabVisible) return;
     const syncFootnotes = () => {
       const shell = shellRef.current;
       const cmDom = shell?.querySelector<HTMLElement>(".cm-editor");
@@ -343,7 +527,22 @@ export function EditorSlotMemoLayer({
         }
       }
 
-      setFootnotes({ portalHost: view.scrollDOM, groups });
+      setFootnotes((prev) => {
+        const same =
+          prev?.portalHost === view.scrollDOM &&
+          prev.groups.length === groups.length &&
+          prev.groups.every((p, i) => {
+            const n = groups[i];
+            return (
+              p.lineNo === n.lineNo &&
+              p.top === n.top &&
+              p.left === n.left &&
+              p.items.length === n.items.length &&
+              p.items.every((it, k) => it.slot === n.items[k].slot && it.num === n.items[k].num)
+            );
+          });
+        return same ? prev : { portalHost: view.scrollDOM, groups };
+      });
     };
 
     syncFootnotes();
@@ -357,17 +556,22 @@ export function EditorSlotMemoLayer({
       window.setTimeout(syncFootnotes, 90);
     };
 
-    scrollEl?.addEventListener("scroll", syncFootnotes, { passive: true });
-    window.addEventListener("resize", syncFootnotes);
+    const onScrollSync = () => {
+      syncFootnotes();
+      setScrollTick((t) => t + 1);
+    };
+
+    scrollEl?.addEventListener("scroll", onScrollSync, { passive: true });
+    window.addEventListener("resize", onScrollSync);
     window.addEventListener("jenni:highlight-slot-line", onJump);
     const id = window.setInterval(syncFootnotes, 1000);
     return () => {
-      scrollEl?.removeEventListener("scroll", syncFootnotes);
-      window.removeEventListener("resize", syncFootnotes);
+      scrollEl?.removeEventListener("scroll", onScrollSync);
+      window.removeEventListener("resize", onScrollSync);
       window.removeEventListener("jenni:highlight-slot-line", onJump);
       window.clearInterval(id);
     };
-  }, [pageSlots, path, shellRef]);
+  }, [pageSlots, path, shellRef, tabVisible]);
 
   // Listen for sidebar Note clicks (open inline popover) & zoom-in (close inline popover) — exact Comments parity
   useEffect(() => {
@@ -432,32 +636,44 @@ export function EditorSlotMemoLayer({
     const hostRect = footnotes.portalHost.getBoundingClientRect();
     const scrollTop = footnotes.portalHost.scrollTop;
     const scrollLeft = footnotes.portalHost.scrollLeft;
+    const cmContent = shellRef.current?.querySelector<HTMLElement>(".cm-content");
+    const contentRect = cmContent?.getBoundingClientRect();
+    const padL = cmContent ? parseFloat(window.getComputedStyle(cmContent).paddingLeft) || 0 : 0;
+    const padR = cmContent ? parseFloat(window.getComputedStyle(cmContent).paddingRight) || 0 : 0;
+    const colWidth = contentRect ? Math.max(360, Math.round(contentRect.width - padL - padR)) : 560;
+    const colLeft = contentRect
+      ? Math.round(contentRect.left - hostRect.left + scrollLeft + padL)
+      : 24;
     for (const g of footnotes.groups) {
       const found = g.items.find((it) => it.slot.id === openInlineNoteId);
       if (found) {
-        const popW = 310;
-        const fnScreenTop = hostRect.top + (g.top - scrollTop);
-        // If the footnote scrolled out of the editor viewport, hide the popover instead of pinning it to the screen edge
-        if (fnScreenTop < hostRect.top - 24 || fnScreenTop > hostRect.bottom + 12) {
-          return null;
+        // Document-space coordinates inside view.scrollDOM (scrolls natively with the sentence!)
+        let docBottom = g.top + 22;
+        const ghostEl = shellRef.current?.querySelector<HTMLElement>(".cm-ghost-inline");
+        if (ghostEl) {
+          const gr = ghostEl.getBoundingClientRect();
+          const ghostDocTop = gr.top - hostRect.top + scrollTop;
+          const ghostDocBottom = gr.bottom - hostRect.top + scrollTop;
+          if (ghostDocTop >= g.top - 36 && ghostDocTop <= g.top + 48) {
+            docBottom = Math.max(docBottom, ghostDocBottom);
+          }
         }
-        const top = Math.round(fnScreenTop + 24);
-        const rawLeft = hostRect.left + (g.left - scrollLeft) - 24;
-        const left = Math.max(16, Math.min(window.innerWidth - popW - 16, Math.round(rawLeft)));
         return {
           slot: found.slot,
           num: found.num,
           lineNo: g.lineNo,
-          top,
-          left,
+          top: Math.round(docBottom + 12),
+          left: colLeft,
+          width: colWidth,
+          portalHost: footnotes.portalHost,
         };
       }
     }
     return null;
-  }, [openInlineNoteId, footnotes]);
+  }, [openInlineNoteId, footnotes, shellRef]);
 
   // Highlight the exact sentence/phrase generated by the currently selected footnote/note in soft neutral gray
-  const highlightedSlotId = openInlineNoteId ?? s.activeSlotId;
+  const highlightedSlotId = hoveredSlotId ?? openInlineNoteId ?? s.activeSlotId;
   useEffect(() => {
     const computeGraySpan = () => {
       if (!highlightedSlotId) {
@@ -590,6 +806,7 @@ export function EditorSlotMemoLayer({
               <span
                 key={g.lineNo}
                 className="fg-note-footnote-group"
+                data-footnote-line={g.lineNo}
                 style={{ top: g.top, left: g.left }}
               >
                 {g.items.map(({ slot, num }) => {
@@ -602,6 +819,8 @@ export function EditorSlotMemoLayer({
                       className={cx("fg-note-footnote", isActive && "is-active")}
                       title={`노트 ${num}: ${slot.title} (클릭해 인라인 메모 열기)`}
                       aria-label={`노트 ${num}: ${slot.title}`}
+                      onMouseEnter={() => setHoveredSlotId(slot.id)}
+                      onMouseLeave={() => setHoveredSlotId((cur) => (cur === slot.id ? null : cur))}
                       onMouseDown={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
@@ -633,6 +852,8 @@ export function EditorSlotMemoLayer({
                 pagePath={path}
                 top={activeInlineAnchor.top}
                 left={activeInlineAnchor.left}
+                width={activeInlineAnchor.width}
+                portalHost={activeInlineAnchor.portalHost}
                 canResolve
                 onChange={(nextMemo, nextRefs) =>
                   updateSlotMemoFields(activeInlineAnchor.slot.id, {
@@ -670,7 +891,7 @@ export function EditorSlotMemoLayer({
                 onResolve={() => {
                   resolveSlotMemo(activeInlineAnchor.slot.id, true);
                   setOpenInlineNoteId(null);
-                  notice("메모를 완료 처리했습니다. Notes 완료 히스토리에서 다시 열 수 있어요.");
+                  notice("근거를 완료 처리했습니다. Context 완료 히스토리에서 다시 열 수 있어요.");
                 }}
                 onClose={() => setOpenInlineNoteId(null)}
                 onOpenLightbox={(src, name) => setLightbox({ src, name })}
@@ -707,9 +928,53 @@ export function EditorSlotMemoLayer({
       )
     : null;
 
+  const emptyHintPortal =
+    emptyHint && !card
+      ? createPortal(
+          <div
+            className="jenni-empty-line-hint"
+            style={{ top: emptyHint.top, left: emptyHint.left, height: emptyHint.height }}
+          >
+            <button
+              type="button"
+              className={cx("jenni-empty-line-hint-btn", !emptyHint.isEmptyLine && "is-tail")}
+              title="이어쓰기 (Alt+\)"
+              aria-label="이어쓰기"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                setEmptyHint(null);
+                triggerGhostAtCursor();
+              }}
+            >
+              {emptyHint.isEmptyLine ? (
+                <>
+                  <span>이어쓰기</span>
+                  <kbd className="jenni-empty-line-kbd">Alt+\</kbd>
+                </>
+              ) : (
+                <ArrowRight size={12} strokeWidth={2.2} />
+              )}
+            </button>
+            {emptyHint.isEmptyLine && (
+              <>
+                <span className="jenni-empty-line-hint-sep">·</span>
+                <span className="jenni-empty-line-hint-muted">&apos;/&apos; 명령어</span>
+              </>
+            )}
+          </div>,
+          emptyHint.portalHost,
+        )
+      : null;
+
   if (!card) {
     return (
       <>
+        {emptyHintPortal}
         {footnotePortal}
         {lightboxPortal}
       </>
@@ -758,7 +1023,8 @@ export function EditorSlotMemoLayer({
     if (!card) return;
     const cleanMemo = stripInlineRefTokens(currentMemo)
       .split("\n")
-      .map((l) => l.replace(/^\s*[-*•]\s*/, "").trim())
+      .filter((l) => !/^\s*[-*•]\s*\[[xX]\]/.test(l))
+      .map((l) => l.replace(/^\s*[-*•]\s*(?:\[\s\]\s*)?/, "").trim())
       .filter(Boolean)
       .join(" ");
     if (!cleanMemo && currentSources.length === 0 && !activeSlot) {
@@ -772,10 +1038,23 @@ export function EditorSlotMemoLayer({
       view && card.lineNo >= 1 && card.lineNo <= view.state.doc.lines
         ? view.state.doc.line(card.lineNo).text.trim()
         : "";
+    const includedSlots = (card.includedSlotIds ?? [])
+      .map((id) => pageSlots.find((sl) => sl.id === id))
+      .filter((sl): sl is SlotMemoRecord => Boolean(sl));
+    const combinedMemo = [
+      ...includedSlots.map((sl) => stripInlineRefTokens(sl.memo).trim()).filter(Boolean),
+      currentMemo.trim(),
+    ]
+      .filter(Boolean)
+      .join(" / ");
+    const combinedSources = [
+      ...new Set([...includedSlots.flatMap((sl) => sl.sources), ...currentSources]),
+    ];
+
     const isRefinement = Boolean(activeSlot && activeSlot.revisions.length > 0);
     const { draftText, citation, citationId } = buildSlotDraft(
-      currentMemo || slotTitle,
-      currentSources,
+      combinedMemo || slotTitle,
+      combinedSources,
       isRefinement,
     );
 
@@ -783,6 +1062,7 @@ export function EditorSlotMemoLayer({
       currentMemo.split("\n")[0]?.replace(/^\s*[-*•]\s*/, "").trim() ||
       (currentSources[0] ? `${currentSources[0]} 기반 생성` : slotTitle);
 
+    let savedSlotId = activeSlot?.id;
     if (activeSlot) {
       appendSlotRevision(activeSlot.id, {
         prompt: promptSeed,
@@ -801,6 +1081,7 @@ export function EditorSlotMemoLayer({
         draftText,
         citation,
       });
+      savedSlotId = saved.id;
       if (Object.keys(draftRefs).length > 0) {
         updateSlotMemoFields(saved.id, { inlineRefs: draftRefs });
       }
@@ -808,8 +1089,44 @@ export function EditorSlotMemoLayer({
     }
 
     const targetLine = card.lineNo;
+    const rewriteSelection = card.mode === "rewrite" ? card.selection : undefined;
     closeCard();
-    previewDraftAsGhost(targetLine, draftText, citation, citationId);
+
+    // V2 드래그 "메모로 고치기": 선택한 문장을 근거 메모 기반 인라인 Diff로 제안
+    if (rewriteSelection && view) {
+      const docLen = view.state.doc.length;
+      const from = Math.max(0, Math.min(rewriteSelection.from, docLen));
+      const to = Math.max(from, Math.min(rewriteSelection.to, docLen));
+      const original = view.state.sliceDoc(from, to) || rewriteSelection.text;
+      const replacement = citation ? `${draftText} ${citation}` : draftText;
+      view.dispatch({
+        effects: [
+          setInlineDiff.of({
+            from,
+            to,
+            original,
+            replacement,
+            onAccept: () => notice("메모 근거로 수정한 내용을 본문에 반영했습니다"),
+          }),
+          EditorView.scrollIntoView(from, { y: "center" }),
+        ],
+      });
+      view.focus();
+      const totalNotes = includedSlots.length + 1;
+      notice(
+        totalNotes > 1
+          ? `선택 블록의 기존 노트 ${includedSlots.length}건 + 새 메모를 함께 반영해 인라인 Diff를 띄웠습니다`
+          : "메모를 Notes에 저장하고 선택 문장에 인라인 Diff를 띄웠습니다",
+      );
+      return;
+    }
+
+    previewDraftAsGhost(targetLine, draftText, citation, citationId, {
+      sourceBadge: `근거: Context 1건${currentSources.length ? ` · 자료 ${currentSources.length}` : ""}`,
+      sourceBadgeTitle: cleanMemo ? `메모: ${cleanMemo} (클릭해서 열기)` : `${slotTitle} (클릭해서 열기)`,
+      sourceSlotId: savedSlotId,
+      sourcePath: path,
+    });
   };
 
   return (
@@ -835,6 +1152,8 @@ export function EditorSlotMemoLayer({
         pagePath={path}
         top={card.screenTop}
         left={card.screenLeft}
+        width={card.screenWidth}
+        portalHost={card.portalHost}
         canResolve={Boolean(activeSlot)}
         onChange={(nextMemo, nextRefs) => {
           if (activeSlot) {
@@ -865,7 +1184,7 @@ export function EditorSlotMemoLayer({
             ? () => {
                 resolveSlotMemo(activeSlot.id, true);
                 closeCard();
-                notice("메모를 완료 처리했습니다. Notes 완료 히스토리에서 다시 열 수 있어요.");
+                notice("근거를 완료 처리했습니다. Context 완료 히스토리에서 다시 열 수 있어요.");
               }
             : undefined
         }

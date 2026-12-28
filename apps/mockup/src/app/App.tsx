@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useRef, useState } from "react";
 import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, ShieldCheck, MessageCircle, Users, Globe } from "lucide-react";
-import { Workspace, type ViewState } from "@just-demo/tab-layout";
+import { Workspace, type ViewContext, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
 import { installHoverPreview } from "@just-demo/editor";
@@ -42,6 +42,8 @@ function iconOf(view: ViewState) {
   return <FileQuestion />;
 }
 
+const renderLeaf = (ctx: ViewContext) => <LeafView ctx={ctx} />;
+
 function SidebarResizer({ side }: { side: "left" | "right" }) {
   const onPointerDown = (e: React.PointerEvent) => {
     e.preventDefault();
@@ -66,12 +68,149 @@ function SidebarResizer({ side }: { side: "left" | "right" }) {
   return <div className={cx("workspace-leaf-resize-handle sidebar-resize-handle", `mod-${side}`)} onPointerDown={onPointerDown} />;
 }
 
+/* The app is split so that each part follows only what it shows: a popover or a panel switch
+   does not draw the documents, the file list or the chat again. */
+
+const Ribbon = memo(function Ribbon() {
+  const theme = useStore(settings, (s) => s.theme);
+  const leftOpen = useStore(settings, (s) => s.leftOpen);
+  const rightOpen = useStore(settings, (s) => s.rightOpen);
+  const mode = useStore(jenniUi, (j) => j.rightPanelMode);
+  const openCommentCount = useStore(commentsStore, (c) => c.threads.filter((t) => !t.resolved).length);
+  return (
+    <div className="workspace-ribbon side-dock-ribbon mod-left">
+      <button className="clickable-icon sidebar-toggle-button" aria-label={leftOpen ? "Collapse" : "Expand"} title={leftOpen ? "Collapse" : "Expand"} onClick={() => settings.set({ leftOpen: !leftOpen })}>
+        <PanelLeft />
+      </button>
+      <div className="side-dock-actions">
+        <button className="clickable-icon side-dock-ribbon-action" aria-label="Open quick switcher" title="Open quick switcher" onClick={openQuickSwitcher}>
+          <Files />
+        </button>
+        <button className="clickable-icon side-dock-ribbon-action" aria-label="새 아웃라인" title="새 아웃라인" onClick={() => createNewOutline()}>
+          <ListTree />
+        </button>
+        <button className="clickable-icon side-dock-ribbon-action" aria-label="Open command palette" title="Open command palette" onClick={openCommandPalette}>
+          <Command />
+        </button>
+        <button
+          className={cx("clickable-icon side-dock-ribbon-action gb-ribbon-comment-btn", rightOpen && mode === "comments" && "is-active")}
+          aria-label="코멘트"
+          title="코멘트 (Comments)"
+          onClick={() => {
+            if (rightOpen && mode === "comments") {
+              settings.set({ rightOpen: false });
+            } else {
+              settings.set({ rightOpen: true });
+              jenniUi.set({ rightPanelMode: "comments" });
+            }
+          }}
+        >
+          <MessageCircle />
+          {openCommentCount > 0 && <span className="gb-ribbon-badge">{openCommentCount}</span>}
+        </button>
+        <button
+          className={cx("clickable-icon side-dock-ribbon-action", rightOpen && mode === "review" && "is-active")}
+          aria-label="검토"
+          title="검토"
+          onClick={() => {
+            if (rightOpen && mode === "review") {
+              jenniUi.set({ rightPanelMode: "chat" });
+            } else {
+              settings.set({ rightOpen: true });
+              jenniUi.set({ rightPanelMode: "review" });
+            }
+          }}
+        >
+          <ShieldCheck />
+        </button>
+        <button
+          className="clickable-icon side-dock-ribbon-action"
+          aria-label="공유"
+          title="공유"
+          onClick={() => jenniUi.set({ shareModalOpen: true })}
+        >
+          <Users />
+        </button>
+      </div>
+      <div className="side-dock-settings">
+        <button className="clickable-icon side-dock-ribbon-action" aria-label="Toggle theme" title="Toggle light/dark" onClick={() => settings.set({ theme: theme === "dark" ? "light" : "dark" })}>
+          {theme === "dark" ? <Sun /> : <Moon />}
+        </button>
+      </div>
+    </div>
+  );
+});
+
+const tabMenuItems = (tab: { view: ViewState }): MenuItem[] => {
+  const p = tab.view.path;
+  if (!p) return [];
+  return [
+    {
+      title: "Reveal file in navigation",
+      icon: <PanelLeft />,
+      onClick: () => {
+        settings.set({ leftOpen: true, leftTab: "files" });
+        explorer.reveal(p);
+        explorer.clickSelect(p, {});
+      },
+    },
+  ];
+};
+
+const Documents = memo(function Documents() {
+  return (
+    <Workspace
+      model={layout}
+      renderView={renderLeaf}
+      getTitle={titleOf}
+      getIcon={iconOf}
+      tabMenuItems={tabMenuItems}
+      acceptExternalDrag={(types) => types.includes(DRAG_MIME)}
+      onExternalDrop={(dt, target) => {
+        let paths: string[] = [];
+        try {
+          paths = JSON.parse(dt.getData(DRAG_MIME));
+        } catch {
+          return;
+        }
+        const files = paths.map((p) => vault.getFileByPath(p)).filter((f): f is NonNullable<typeof f> => !!f);
+        if (!files.length) return;
+        // Dropped on the body of a tab (not its header strip): Obsidian opens the file in that tab.
+        if (target.zone === "center" && target.index === undefined) {
+          const g = layout.getGroups().find((gg) => gg.id === target.groupId);
+          const tab = g?.tabs.find((t) => t.id === g.activeTabId);
+          if (tab && !tab.pinned) {
+            layout.setTabView(tab.id, viewFor(files[0]));
+            layout.activateTab(tab.id);
+            files.shift();
+            if (!files.length) return;
+          }
+        }
+        let index = target.index;
+        let group = target.groupId;
+        let zone = target.zone;
+        for (const f of files) {
+          const id = layout.openAt(viewFor(f), group, zone, index);
+          // Following files go into the same (possibly newly created) group, after the first.
+          const g = layout.getGroups().find((gg) => gg.tabs.some((t) => t.id === id))!;
+          group = g.id;
+          zone = "center";
+          index = g.tabs.findIndex((t) => t.id === id) + 1;
+        }
+      }}
+    />
+  );
+});
+
 export function App() {
-  const s = useStore(settings);
-  const j = useStore(jenniUi);
-  const cmts = useStore(commentsStore);
-  const openCommentCount = cmts.threads.filter((t) => !t.resolved).length;
+  const theme = useStore(settings, (s) => s.theme);
+  const leftOpen = useStore(settings, (s) => s.leftOpen);
+  const rightOpen = useStore(settings, (s) => s.rightOpen);
+  const leftWidth = useStore(settings, (s) => s.leftWidth);
+  const rightWidth = useStore(settings, (s) => s.rightWidth);
+  const reading = useStore(settings, (s) => !!s.readingRestore);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const openSettings = useCallback(() => setSettingsOpen(true), []);
   const rootRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => installHotkeys(), []);
@@ -126,9 +265,9 @@ export function App() {
     [],
   );
   useEffect(() => {
-    document.body.classList.toggle("theme-dark", s.theme === "dark");
-    document.body.classList.toggle("theme-light", s.theme !== "dark");
-  }, [s.theme]);
+    document.body.classList.toggle("theme-dark", theme === "dark");
+    document.body.classList.toggle("theme-light", theme !== "dark");
+  }, [theme]);
   useEffect(() => {
     const onOpen = () => setSettingsOpen(true);
     const onRun = (e: Event) => commands().find((c) => c.id === (e as CustomEvent<string>).detail)?.run();
@@ -173,141 +312,27 @@ export function App() {
     return () => document.removeEventListener("click", onExternalLinkClick, true);
   }, []);
 
-  const tabMenuItems = (tab: { view: ViewState }): MenuItem[] => {
-    const p = tab.view.path;
-    if (!p) return [];
-    return [
-      {
-        title: "Reveal file in navigation",
-        icon: <PanelLeft />,
-        onClick: () => {
-          settings.set({ leftOpen: true, leftTab: "files" });
-          explorer.reveal(p);
-          explorer.clickSelect(p, {});
-        },
-      },
-    ];
-  };
-
   return (
     <div className="app-container" ref={rootRef}>
       <div className="horizontal-main-container">
         <div className="workspace">
-          <div className="workspace-ribbon side-dock-ribbon mod-left">
-            <button className="clickable-icon sidebar-toggle-button" aria-label={s.leftOpen ? "Collapse" : "Expand"} title={s.leftOpen ? "Collapse" : "Expand"} onClick={() => settings.set({ leftOpen: !s.leftOpen })}>
-              <PanelLeft />
-            </button>
-            <div className="side-dock-actions">
-              <button className="clickable-icon side-dock-ribbon-action" aria-label="Open quick switcher" title="Open quick switcher" onClick={openQuickSwitcher}>
-                <Files />
-              </button>
-              <button className="clickable-icon side-dock-ribbon-action" aria-label="새 아웃라인" title="새 아웃라인" onClick={() => createNewOutline()}>
-                <ListTree />
-              </button>
-              <button className="clickable-icon side-dock-ribbon-action" aria-label="Open command palette" title="Open command palette" onClick={openCommandPalette}>
-                <Command />
-              </button>
-              <button
-                className={cx("clickable-icon side-dock-ribbon-action gb-ribbon-comment-btn", s.rightOpen && j.rightPanelMode === "comments" && "is-active")}
-                aria-label="코멘트"
-                title="코멘트 (Comments)"
-                onClick={() => {
-                  if (s.rightOpen && j.rightPanelMode === "comments") {
-                    settings.set({ rightOpen: false });
-                  } else {
-                    settings.set({ rightOpen: true });
-                    jenniUi.set({ rightPanelMode: "comments" });
-                  }
-                }}
-              >
-                <MessageCircle />
-                {openCommentCount > 0 && <span className="gb-ribbon-badge">{openCommentCount}</span>}
-              </button>
-              <button
-                className={cx("clickable-icon side-dock-ribbon-action", s.rightOpen && j.rightPanelMode === "review" && "is-active")}
-                aria-label="검토"
-                title="검토"
-                onClick={() => {
-                  if (s.rightOpen && j.rightPanelMode === "review") {
-                    jenniUi.set({ rightPanelMode: "chat" });
-                  } else {
-                    settings.set({ rightOpen: true });
-                    jenniUi.set({ rightPanelMode: "review" });
-                  }
-                }}
-              >
-                <ShieldCheck />
-              </button>
-              <button
-                className="clickable-icon side-dock-ribbon-action"
-                aria-label="공유"
-                title="공유"
-                onClick={() => jenniUi.set({ shareModalOpen: true })}
-              >
-                <Users />
-              </button>
-            </div>
-            <div className="side-dock-settings">
-              <button className="clickable-icon side-dock-ribbon-action" aria-label="Toggle theme" title="Toggle light/dark" onClick={() => settings.set({ theme: s.theme === "dark" ? "light" : "dark" })}>
-                {s.theme === "dark" ? <Sun /> : <Moon />}
-              </button>
-            </div>
-          </div>
+          <Ribbon />
 
-          {s.leftOpen && (
-            <div className="workspace-split mod-horizontal mod-sidedock mod-left-split" style={{ width: s.leftWidth }}>
+          {leftOpen && (
+            <div className="workspace-split mod-horizontal mod-sidedock mod-left-split" style={{ width: leftWidth }}>
               <LeftSidebar />
-              <VaultProfile onOpenSettings={() => setSettingsOpen(true)} />
+              <VaultProfile onOpenSettings={openSettings} />
               <SidebarResizer side="left" />
             </div>
           )}
 
           <div className="workspace-split mod-vertical mod-root">
-            <Workspace
-              model={layout}
-              renderView={(ctx) => <LeafView ctx={ctx} />}
-              getTitle={titleOf}
-              getIcon={iconOf}
-              tabMenuItems={(tab) => tabMenuItems(tab)}
-              acceptExternalDrag={(types) => types.includes(DRAG_MIME)}
-              onExternalDrop={(dt, target) => {
-                let paths: string[] = [];
-                try {
-                  paths = JSON.parse(dt.getData(DRAG_MIME));
-                } catch {
-                  return;
-                }
-                const files = paths.map((p) => vault.getFileByPath(p)).filter((f): f is NonNullable<typeof f> => !!f);
-                if (!files.length) return;
-                // Dropped on the body of a tab (not its header strip): Obsidian opens the file in that tab.
-                if (target.zone === "center" && target.index === undefined) {
-                  const g = layout.getGroups().find((gg) => gg.id === target.groupId);
-                  const tab = g?.tabs.find((t) => t.id === g.activeTabId);
-                  if (tab && !tab.pinned) {
-                    layout.setTabView(tab.id, viewFor(files[0]));
-                    layout.activateTab(tab.id);
-                    files.shift();
-                    if (!files.length) return;
-                  }
-                }
-                let index = target.index;
-                let group = target.groupId;
-                let zone = target.zone;
-                for (const f of files) {
-                  const id = layout.openAt(viewFor(f), group, zone, index);
-                  // Following files go into the same (possibly newly created) group, after the first.
-                  const g = layout.getGroups().find((gg) => gg.tabs.some((t) => t.id === id))!;
-                  group = g.id;
-                  zone = "center";
-                  index = g.tabs.findIndex((t) => t.id === id) + 1;
-                }
-              }}
-            />
+            <Documents />
             <FloatingAiChatBar />
           </div>
 
-          {s.rightOpen && (
-            <div className={cx("workspace-split mod-horizontal mod-sidedock mod-right-split jenni-right-split", s.readingRestore && "is-reading")} style={{ width: s.rightWidth }}>
+          {rightOpen && (
+            <div className={cx("workspace-split mod-horizontal mod-sidedock mod-right-split jenni-right-split", reading && "is-reading")} style={{ width: rightWidth }}>
               <SidebarResizer side="right" />
               <RightAiPanel />
             </div>

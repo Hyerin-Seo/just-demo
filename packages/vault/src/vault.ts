@@ -96,6 +96,14 @@ export interface VaultOptions {
 
 const TRASH = ".trash";
 
+interface FileMeta {
+  content: string;
+  text?: string | null;
+  links?: LinkRef[];
+  headings?: HeadingRef[];
+  tags?: TagRef[];
+}
+
 /**
  * In-memory vault with Obsidian's Vault + FileManager semantics:
  * hidden system folders, link-preserving rename, .trash, front matter editing,
@@ -112,6 +120,11 @@ export class Vault {
   private readonly extractors = new Map<string, (content: string) => string>();
   private readonly listeners = new Set<(e: VaultEvent) => void>();
   private readonly root: TFolder;
+  /** Links, headings and tags per file, parsed once per content. */
+  private meta = new WeakMap<TFile, FileMeta>();
+  /** Results that only depend on which files exist; dropped when one is added, moved or removed. */
+  private files: TFile[] | null = null;
+  private readonly resolved = new Map<string, TFile | null>();
   /** Bumps on every change; handy for React external-store snapshots. */
   version = 0;
 
@@ -129,6 +142,11 @@ export class Vault {
   subscribe(listener: (e: VaultEvent) => void): () => void {
     this.listeners.add(listener);
     return () => this.listeners.delete(listener);
+  }
+
+  private structureChanged() {
+    this.files = null;
+    this.resolved.clear();
   }
 
   private emit(e: VaultEvent) {
@@ -169,9 +187,11 @@ export class Vault {
 
   /** User-visible files (system folders excluded). */
   getFiles(): TFile[] {
-    const out: TFile[] = [];
-    for (const e of this.entries.values()) if (e.kind === "file" && !this.isSystemPath(e.path)) out.push(e);
-    return out;
+    if (!this.files) {
+      this.files = [];
+      for (const e of this.entries.values()) if (e.kind === "file" && !this.isSystemPath(e.path)) this.files.push(e);
+    }
+    return [...this.files];
   }
 
   getMarkdownFiles(): TFile[] {
@@ -226,6 +246,7 @@ export class Vault {
     this.entries.set(p, file);
     this.contents.set(p, content);
     parent.children.push(file);
+    this.structureChanged();
     this.emit({ type: "create", file });
     return file;
   }
@@ -333,6 +354,7 @@ export class Vault {
       affected.push({ oldPath: oldP, newPath: newP });
     }
     for (const e of moves) this.entries.set(e.path, e);
+    this.structureChanged();
     entry.parent?.children.splice(entry.parent.children.indexOf(entry), 1);
     entry.parent = destParent as TFolder;
     (destParent as TFolder).children.push(entry);
@@ -407,6 +429,7 @@ export class Vault {
       this.entries.delete(e.path);
       this.contents.delete(e.path);
     }
+    this.structureChanged();
     entry.parent?.children.splice(entry.parent.children.indexOf(entry), 1);
     const path = entry.path;
     this.emit({ type: "delete", file: entry, path });
@@ -434,6 +457,7 @@ export class Vault {
       e.path = newP;
     }
     for (const e of affected) this.entries.set(e.path, e);
+    this.structureChanged();
     entry.parent?.children.splice(entry.parent.children.indexOf(entry), 1);
     const trash = this.entries.get(TRASH) as TFolder;
     entry.parent = trash;
@@ -492,6 +516,7 @@ export class Vault {
   /** Text used for links and tags of non-Markdown files (e.g. the bullets of an .outline file). */
   registerTextExtractor(extension: string, extract: (content: string) => string): void {
     this.extractors.set(extension.toLowerCase(), extract);
+    this.meta = new WeakMap();
   }
 
   /** Files whose links count for backlinks and the graph: notes, plus any registered type. */
@@ -514,8 +539,16 @@ export class Vault {
 
   /** Resolve a link target the way Obsidian does: exact path, then shortest-path basename match. */
   resolveLink(linktext: string, sourcePath = ""): TFile | null {
-    let target = linktext.trim();
+    const target = linktext.trim();
     if (!target) return sourcePath ? this.getFileByPath(sourcePath) : null;
+    // Only the folder of the source matters, so every note in it shares the answer.
+    const key = `${dirname(sourcePath)}\n${target}`;
+    let file = this.resolved.get(key);
+    if (file === undefined) this.resolved.set(key, (file = this.findLinkTarget(target, sourcePath)));
+    return file;
+  }
+
+  private findLinkTarget(target: string, sourcePath: string): TFile | null {
     target = target.replace(/^\/+/, "");
     const tryPaths = [target, `${target}.md`];
     const srcDir = dirname(sourcePath);
@@ -554,21 +587,45 @@ export class Vault {
     return isMd && !keepExtension ? file.path.slice(0, -3) : file.path;
   }
 
-  getLinks(file: TFile | string): LinkRef[] {
-    const f = this.requireFile(file);
-    const text = this.metaText(f);
-    return text === null ? [] : parseLinks(text);
+  private metaOf(f: TFile): FileMeta {
+    const content = this.read(f);
+    let m = this.meta.get(f);
+    if (!m || m.content !== content) this.meta.set(f, (m = { content }));
+    return m;
   }
 
-  getHeadings(file: TFile | string): HeadingRef[] {
-    const f = this.requireFile(file);
-    return f.extension === "md" ? parseHeadings(this.read(f)) : [];
+  /** The text links and tags are read from, or null for a type without any. */
+  private linkText(f: TFile, m: FileMeta): string | null {
+    if (m.text === undefined) m.text = this.metaText(f);
+    return m.text;
   }
 
-  getTags(file: TFile | string): TagRef[] {
+  /* The three below return the same array until the file changes: do not modify it. */
+
+  getLinks(file: TFile | string): readonly LinkRef[] {
     const f = this.requireFile(file);
-    const text = this.metaText(f);
-    return text === null ? [] : parseTags(text);
+    const m = this.metaOf(f);
+    if (!m.links) {
+      const text = this.linkText(f, m);
+      m.links = text === null ? [] : parseLinks(text);
+    }
+    return m.links;
+  }
+
+  getHeadings(file: TFile | string): readonly HeadingRef[] {
+    const f = this.requireFile(file);
+    const m = this.metaOf(f);
+    return (m.headings ??= f.extension === "md" ? parseHeadings(m.content) : []);
+  }
+
+  getTags(file: TFile | string): readonly TagRef[] {
+    const f = this.requireFile(file);
+    const m = this.metaOf(f);
+    if (!m.tags) {
+      const text = this.linkText(f, m);
+      m.tags = text === null ? [] : parseTags(text);
+    }
+    return m.tags;
   }
 
   getFrontMatter(file: TFile | string): FrontMatter | null {

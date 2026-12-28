@@ -1,2 +1,2 @@
 export * from "./model";
-export { Workspace, TAB_MIME, type WorkspaceProps, type ViewContext } from "./Workspace";
+export { Workspace, TAB_MIME, TabVisibleContext, type WorkspaceProps, type ViewContext } from "./Workspace";

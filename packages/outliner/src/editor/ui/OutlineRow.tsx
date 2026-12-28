@@ -18,7 +18,6 @@ import { OutlineDropIndicator } from './OutlineDropIndicator';
 import { NODE_TEXT_SIZE, OutlineInput } from './OutlineInput';
 import { OutlineNote } from './OutlineNote';
 import { useKeyOrchestrator } from '../model/useKeyOrchestrator';
-import { useZoom } from '../model/useZoom';
 import { useEditorStore, useMirrorCount } from '../session/context';
 import { FileBlock } from '../attachments/FileBlock';
 import { useFileAttach } from '../attachments/useFileAttach';
@@ -35,16 +34,16 @@ export interface OutlineRowHandlers {
 interface OutlineRowProps {
   item: FlattenedNode;
   /** 키보드로 오갈 수 있는 행 목록 (구분선처럼 글자가 없는 행은 빠져 있다) */
-  navigableNodes: FlattenedNode[];
+  getNavigableNodes: () => FlattenedNode[];
   isSelected: boolean;
   isDragging: boolean;
   dropPosition: DropPosition | null;
   handlers: OutlineRowHandlers;
 }
 
-export const OutlineRow: React.FC<OutlineRowProps> = ({
+const OutlineRowView: React.FC<OutlineRowProps> = ({
   item,
-  navigableNodes,
+  getNavigableNodes,
   isSelected,
   isDragging,
   dropPosition,
@@ -55,8 +54,8 @@ export const OutlineRow: React.FC<OutlineRowProps> = ({
   const toggleCompleted = useEditorStore((s) => s.toggleCompleted);
   const isNoteEditing = useEditorStore((s) => s.noteEditingNodeId === item.id);
   const mirrorCount = useMirrorCount(item.id);
-  const { zoomIn } = useZoom();
-  const { handleKeyDown } = useKeyOrchestrator(item.id, navigableNodes);
+  const zoomIn = useEditorStore((s) => s.setZoom);
+  const { handleKeyDown } = useKeyOrchestrator(item.id, getNavigableNodes);
   const { canAttach, isDraggingFile, dropOnNode } = useFileAttach();
 
   // 운영체제 외부 파일 또는 옵시디언 파일 탐색기 소스를 끌어다 놓으면 이 불릿에 연결/첨부한다.
@@ -165,9 +164,34 @@ export const OutlineRow: React.FC<OutlineRowProps> = ({
         {!isDivider && node.file && <FileBlock nodeId={item.id} file={node.file} />}
 
         {hasNote && (
-          <OutlineNote nodeId={item.id} note={node.note ?? ''} flattenedNodes={navigableNodes} />
+          <OutlineNote nodeId={item.id} note={node.note ?? ''} getRows={getNavigableNodes} />
         )}
       </div>
     </div>
   );
 };
+
+/** 트리가 바뀔 때마다 행 정보는 새로 만들어지므로, 담긴 값이 같으면 같은 행으로 본다. */
+function isSameItem(a: FlattenedNode, b: FlattenedNode): boolean {
+  return (
+    a === b ||
+    (a.node === b.node &&
+      a.depth === b.depth &&
+      a.parentId === b.parentId &&
+      a.isAncestorCompleted === b.isAncestorCompleted &&
+      a.path.length === b.path.length &&
+      a.path.every((id, i) => id === b.path[i]))
+  );
+}
+
+/** 이 줄의 내용이나 상태가 바뀐 때만 다시 그린다. 글자 하나를 고쳐도 나머지 줄은 그대로 둔다. */
+export const OutlineRow = React.memo(
+  OutlineRowView,
+  (a, b) =>
+    isSameItem(a.item, b.item) &&
+    a.getNavigableNodes === b.getNavigableNodes &&
+    a.isSelected === b.isSelected &&
+    a.isDragging === b.isDragging &&
+    a.dropPosition === b.dropPosition &&
+    a.handlers === b.handlers
+);

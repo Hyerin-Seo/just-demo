@@ -41,24 +41,23 @@ export const outlineNodeFileSchema: z.ZodType<OutlineNodeFile> = z
   })
   .passthrough();
 
-export const outlineNodeSchema: z.ZodType<OutlineNode> = z.lazy(() =>
-  z
-    .object({
-      id: z.string().min(1),
-      text: z.string(),
-      children: z.array(outlineNodeSchema),
-      isFolded: z.boolean().optional(),
-      nodeType: outlineNodeTypeSchema.optional(),
-      isCompleted: z.boolean().optional(),
-      completedAt: z.number().optional(),
-      note: z.string().optional(),
-      file: outlineNodeFileSchema.optional(),
-      viewMode: viewModeSchema.optional(),
-      createdAt: z.number().optional(),
-      updatedAt: z.number().optional(),
-    })
-    .passthrough()
-);
+/** lazy 는 하위 불릿 참조에만 쓴다. 전체를 감싸면 불릿 하나를 검사할 때마다 스키마를 새로 만든다. */
+export const outlineNodeSchema: z.ZodType<OutlineNode> = z
+  .object({
+    id: z.string().min(1),
+    text: z.string(),
+    children: z.array(z.lazy(() => outlineNodeSchema)),
+    isFolded: z.boolean().optional(),
+    nodeType: outlineNodeTypeSchema.optional(),
+    isCompleted: z.boolean().optional(),
+    completedAt: z.number().optional(),
+    note: z.string().optional(),
+    file: outlineNodeFileSchema.optional(),
+    viewMode: viewModeSchema.optional(),
+    createdAt: z.number().optional(),
+    updatedAt: z.number().optional(),
+  })
+  .passthrough();
 
 export const outlineDocumentSchema: z.ZodType<OutlineDocument> = z
   .object({

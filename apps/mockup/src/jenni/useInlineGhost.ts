@@ -6,8 +6,9 @@ import {
   type GhostSuggestionData,
 } from "@just-demo/editor";
 import { notice } from "@just-demo/ui";
-import { activeEditor } from "../app/store";
+import { activeEditor, getWritingTab } from "../app/store";
 import { jenniUi, openCitationPopover, toggleSaveCitation } from "./store";
+import { findSlotForLine, stripInlineRefTokens } from "./slot-memo-store";
 
 export const DEMO_ARTICLE_PATH = "시대별 서양 미술 작품을 통한 서양 문화와 역사의 분석.md";
 
@@ -188,14 +189,18 @@ export function useInlineGhost(path: string, focused: boolean) {
       }
     };
 
+    const onTriggerGhost = () => triggerGhostAtCursor();
+
     window.addEventListener("jenni:ghost-accepted", onAccepted);
     window.addEventListener("jenni:open-citation", onOpenCitation);
+    window.addEventListener("jenni:trigger-ghost", onTriggerGhost);
     window.addEventListener("keydown", onKeyDown);
 
     return () => {
       window.clearTimeout(initTimer);
       window.removeEventListener("jenni:ghost-accepted", onAccepted);
       window.removeEventListener("jenni:open-citation", onOpenCitation);
+      window.removeEventListener("jenni:trigger-ghost", onTriggerGhost);
       window.removeEventListener("keydown", onKeyDown);
     };
   }, [path, focused]);
@@ -216,10 +221,46 @@ export function triggerGhostAtCursor(customText?: string) {
       pos = prev.to;
     }
   }
+
+  const activePath = getWritingTab()?.view.path ?? "";
+  // 현재 커서 줄에 직접 연결된 메모만 근거로 판별 (메모 플로우는 V1 확정)
+  const lineSlot = activePath ? findSlotForLine(activePath, line.number, line.text) : null;
+
   const base = buildSuggestionForCursor(view.state.doc.toString(), pos, line.number);
-  const rawText = customText ?? base.text;
+  let rawText = customText ?? base.text;
+  let sourceBadge: string | undefined;
+  let sourceBadgeTitle: string | undefined;
+  let sourceSlotId: string | undefined;
+  let sourcePath: string | undefined;
+  let showMemoAction = false;
+
+  if (!customText && lineSlot) {
+    const cleanMemo = stripInlineRefTokens(lineSlot.memo)
+      .split("\n")
+      .filter((l) => !/^\s*[-*•]\s*\[[xX]\]/.test(l))
+      .map((l) => l.replace(/^\s*[-*•]\s*(?:\[\s\]\s*)?/, "").trim())
+      .filter(Boolean)
+      .join(", ");
+    if (cleanMemo) {
+      rawText = `${cleanMemo}을(를) 바탕으로 핵심 논지와 근거를 자연스럽게 이어 정리합니다`;
+    }
+    sourceBadge = `근거: Context 1건${lineSlot.sources.length ? ` · 자료 ${lineSlot.sources.length}` : ""}`;
+    sourceBadgeTitle = cleanMemo ? `메모: ${cleanMemo} (클릭해서 열기)` : `${lineSlot.title} (클릭해서 열기)`;
+    sourceSlotId = lineSlot.id;
+    sourcePath = activePath;
+  }
+
   const needsSpace = line.text.length > 0 && !line.text.endsWith(" ") && !rawText.startsWith(" ");
-  const next: GhostSuggestionData = { ...base, pos, text: (needsSpace ? " " : "") + rawText };
+  const next: GhostSuggestionData = {
+    ...base,
+    pos,
+    text: (needsSpace ? " " : "") + rawText,
+    sourceBadge,
+    sourceBadgeTitle,
+    sourceSlotId,
+    sourcePath,
+    showMemoAction,
+  };
   view.dispatch({
     selection: EditorSelection.cursor(pos),
     effects: setGhostSuggestion.of(next),
@@ -228,22 +269,82 @@ export function triggerGhostAtCursor(customText?: string) {
 }
 
 /** Update the currently visible inline ghost suggestion (used by "제안 다듬기"). */
-export function refineActiveGhost(label: string) {
+export function refineActiveGhost(
+  label: string,
+  opts?: { sources?: string[]; sourceBadge?: string; sourceBadgeTitle?: string; sourceSlotId?: string; sourcePath?: string },
+): { text: string; citation?: string; citationId?: string; lineNo: number; pos: number } | null {
   const view = activeEditor.api?.getEditorView();
-  if (!view) return;
+  if (!view) return null;
   const cur = view.state.field(ghostSuggestionField, false);
   const pos = cur ? cur.pos : view.state.selection.main.head;
-  const refinedText =
-    label === "인용 없이 다시 쓰기"
-      ? "서양 미술사의 시대별 양식 전환은 당대의 종교적 세계관, 정치 질서, 사회적 가치 체계와 밀접하게 맞물려 전개되어 왔다."
-      : `[${label}] 서양 미술사의 시대별 양식 전환은 당대의 종교적 세계관, 정치적 권력 구조, 그리고 시민 사회의 미적 가치 체계와 긴밀하게 연결되어 있다`;
+  const lineNo = view.state.doc.lineAt(Math.min(pos, view.state.doc.length)).number;
+  const srcPrefix = opts?.sources && opts.sources.length > 0 ? `${opts.sources.join(" · ")}을(를) 반영해 ` : "";
+
+  let refinedText: string;
+  let citation: string | undefined = cur?.citation ?? "(Liu & Chen, 2025, p 4).";
+  let citationId: string | undefined = cur?.citationId ?? "liu-chen-2025";
+
+  if (label === "인용 없이 다시 쓰기") {
+    refinedText = `${srcPrefix}서양 미술사의 시대별 양식 전환은 당대의 종교적 세계관, 정치 질서, 사회적 가치 체계와 밀접하게 맞물려 전개되어 왔다.`;
+    citation = undefined;
+    citationId = undefined;
+  } else if (label === "주제에 집중") {
+    refinedText = `${srcPrefix}이처럼 시대별 대표 작품의 양식 변화는 당대의 사회 구조와 문화적 변동이 시각 언어로 응축된 핵심 사료로 해석할 수 있습니다`;
+  } else if (label === "이 문단 완성") {
+    refinedText = `${srcPrefix}특히 회화·조각의 도상학적 특징을 당대 문헌 기록과 교차 대조함으로써, 문자 사료만으로는 포착하기 어려운 일상 문화와 집단 감수성을 입체적으로 복원할 수 있습니다`;
+  } else if (label === "참신함 높이기") {
+    refinedText = `${srcPrefix}미술 작품을 시대의 수동적 반영물이 아니라, 당대의 권력과 대중의 인식 체계가 서로 경합하며 새로운 의미를 생산한 능동적 무대로 읽어낼 수 있습니다`;
+  } else if (label === "표현 단순화") {
+    refinedText = `${srcPrefix}미술 작품은 그 시대의 사회와 문화를 가장 직접적으로 보여주는 핵심 역사 자료입니다`;
+  } else if (label === "근거 자료 검증") {
+    refinedText = `${srcPrefix}선행 연구의 도상학적 분석과 1차 문헌 대조 결과에 따르면, 양식 전환은 후원 제도와 도시 계층의 재편과 직접 연동됩니다`;
+  } else if (label === "내 라이브러리에서 인용") {
+    refinedText = `${srcPrefix}내 라이브러리에 저장된 선행 문헌과 비교해 볼 때, 시각 사료의 맥락적 해석이 연구의 설득력을 크게 높여줍니다`;
+  } else {
+    refinedText = `${srcPrefix}${label} — 이를 바탕으로 시대별 미술 양식의 변화와 사회적 맥락을 더욱 선명하고 논리적으로 연결해 정리합니다`;
+  }
+
+  const prevVariants =
+    cur?.variants && cur.variants.length > 0
+      ? cur.variants
+      : cur
+        ? [
+            {
+              text: cur.text,
+              citation: cur.citation,
+              citationId: cur.citationId,
+              sourceBadge: cur.sourceBadge,
+              sourceBadgeTitle: cur.sourceBadgeTitle,
+              sourceSlotId: cur.sourceSlotId,
+              sourcePath: cur.sourcePath,
+            },
+          ]
+        : [];
+  const nextVariant = {
+    text: refinedText,
+    citation,
+    citationId,
+    sourceBadge: opts?.sourceBadge ?? cur?.sourceBadge,
+    sourceBadgeTitle: opts?.sourceBadgeTitle ?? cur?.sourceBadgeTitle,
+    sourceSlotId: opts?.sourceSlotId ?? cur?.sourceSlotId,
+    sourcePath: opts?.sourcePath ?? cur?.sourcePath,
+  };
+  const allVariants = [...prevVariants, nextVariant];
+
   const next: GhostSuggestionData = {
     pos,
     text: refinedText,
-    citation: label === "인용 없이 다시 쓰기" ? undefined : cur?.citation ?? "(Liu & Chen, 2025, p 4).",
-    citationId: label === "인용 없이 다시 쓰기" ? undefined : cur?.citationId ?? "liu-chen-2025",
+    citation,
+    citationId,
     authorLabel: "AI 제안",
+    sourceBadge: nextVariant.sourceBadge,
+    sourceBadgeTitle: nextVariant.sourceBadgeTitle,
+    sourceSlotId: nextVariant.sourceSlotId,
+    sourcePath: nextVariant.sourcePath,
+    variants: allVariants,
+    variantIndex: allVariants.length - 1,
   };
   view.dispatch({ effects: setGhostSuggestion.of(next) });
   notice(`"${label}" 기준으로 인라인 제안을 다듬었습니다`);
+  return { text: refinedText, citation, citationId, lineNo, pos };
 }

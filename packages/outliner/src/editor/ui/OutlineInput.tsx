@@ -15,7 +15,7 @@ import {
   isWebTarget,
   parseOutlineToNodes,
 } from '../../core';
-import { useEditorStore, useOutlineHost } from '../session/context';
+import { useEditorActions, useEditorStore, useOutlineHost } from '../session/context';
 import { winOf } from '../session/host';
 import { extractFilesFromClipboard, useFileAttach } from '../attachments/useFileAttach';
 import { OUTLINE_CLIPBOARD_MIME } from '../model/useOutlineClipboard';
@@ -213,14 +213,13 @@ export const OutlineInput: React.FC<OutlineInputProps> = ({
   /** 포커스 해제 확인을 기다리는 중이면, 그것을 취소하는 함수 */
   const cancelBlurCheck = useRef<(() => void) | null>(null);
   const { renderMarkdown, openLink, hoverLink, attachSuggest } = useOutlineHost();
-  const store = useEditorStore((s) => s);
-  const focusedNodeId = useEditorStore((s) => s.focusedNodeId);
-  const targetCaretOffset = useEditorStore((s) => s.targetCaretOffset);
+  const store = useEditorActions();
+  const isFocused = useEditorStore((s) => s.focusedNodeId === nodeId);
+  const targetCaretOffset = useEditorStore((s) => (s.focusedNodeId === nodeId ? s.targetCaretOffset : null));
   const updateText = useEditorStore((s) => s.updateText);
   const setFocus = useEditorStore((s) => s.setFocus);
   const { canAttach, pasteClipboardFiles } = useFileAttach();
 
-  const isFocused = focusedNodeId === nodeId;
   const hasFormatting = hasLinkOrTag(initialText);
 
   // 마운트 시 initialText 즉시 주입
@@ -273,7 +272,7 @@ export const OutlineInput: React.FC<OutlineInputProps> = ({
   );
 
   const handleFocus = () => {
-    if (focusedNodeId !== nodeId) {
+    if (!isFocused) {
       setFocus(nodeId);
     }
   };

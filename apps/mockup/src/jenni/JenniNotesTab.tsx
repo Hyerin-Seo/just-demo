@@ -625,11 +625,7 @@ export function JenniNotesTab({
     setOpenSlotId(saved.id);
     slotMemoStore.set({ activeSlotId: saved.id });
     onSelectNoteId(saved.id);
-    window.dispatchEvent(
-      new CustomEvent("jenni:open-inline-note", {
-        detail: { slotId: saved.id, path },
-      }),
-    );
+    window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
     notice(`현재 커서 위치(L${lineNo})에 새 메모를 추가했습니다`);
   };
 
@@ -921,7 +917,7 @@ export function JenniNotesTab({
                 >
                   <span className="jn-memo-acc-left">
                     <StickyNote size={14} className="jn-memo-acc-ico" />
-                    <span className="jn-memo-acc-label">지침 · 메모</span>
+                    <span className="jn-memo-acc-label">추가 메모</span>
                     {memoOpen ? (
                       <ChevronDown size={13} className="jn-memo-acc-chev" />
                     ) : (
@@ -965,16 +961,16 @@ export function JenniNotesTab({
               />
             </div>
           )}
-        </div>
 
-        <div className="jn-sp-exp-foot is-end">
-          <button
-            type="button"
-            className="jn-sp-btn is-gen is-primary-cta"
-            onClick={() => handleGenerate(slot)}
-          >
-            이 출처로 생성
-          </button>
+          <div className="jn-sp-exp-foot is-end is-sticky-foot">
+            <button
+              type="button"
+              className="jn-sp-btn is-gen is-primary-cta"
+              onClick={() => handleGenerate(slot)}
+            >
+              이 근거로 다듬기
+            </button>
+          </div>
         </div>
         {renderLightbox()}
       </div>
@@ -1014,11 +1010,7 @@ export function JenniNotesTab({
                       slotMemoStore.set({ activeSlotId: slot.id });
                       onSelectNoteId(slot.id);
                       onJumpToSlot(slot);
-                      window.dispatchEvent(
-                        new CustomEvent("jenni:open-inline-note", {
-                          detail: { slotId: slot.id, path },
-                        }),
-                      );
+                      window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
                     }}
                   >
                     <span className="jn-sp-collapsed-left">
@@ -1037,14 +1029,11 @@ export function JenniNotesTab({
                       type="button"
                       className="jn-sp-card-title-btn"
                       onClick={() => {
+                        slotMemoStore.set({ activeSlotId: slot.id });
                         onJumpToSlot(slot);
-                        window.dispatchEvent(
-                          new CustomEvent("jenni:open-inline-note", {
-                            detail: { slotId: slot.id, path },
-                          }),
-                        );
+                        window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
                       }}
-                      title="본문 해당 줄로 이동 및 인라인 메모 열기"
+                      title="본문 해당 줄로 이동 및 하이라이트"
                     >
                       <span className="jn-sp-fn-num">{noteNum}</span>
                       <span className="jn-sp-card-title">{slot.title}</span>
@@ -1106,7 +1095,7 @@ export function JenniNotesTab({
                         >
                           <span className="jn-memo-acc-left">
                             <StickyNote size={14} className="jn-memo-acc-ico" />
-                            <span className="jn-memo-acc-label">지침 · 메모</span>
+                            <span className="jn-memo-acc-label">추가 메모</span>
                             {memoOpen ? (
                               <ChevronDown size={13} className="jn-memo-acc-chev" />
                             ) : (
@@ -1146,7 +1135,7 @@ export function JenniNotesTab({
                       className="jn-sp-btn is-gen is-primary-cta"
                       onClick={() => handleGenerate(slot)}
                     >
-                      이 출처로 생성
+                      이 근거로 다듬기
                     </button>
                   </div>
                 </div>

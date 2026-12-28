@@ -4,7 +4,7 @@
  */
 
 import { type KeyboardEvent, useCallback } from 'react';
-import { useEditorStore } from '../session/context';
+import { useEditorActions } from '../session/context';
 import { winOf } from '../session/host';
 import { useNodeActions } from './useNodeActions';
 import { useOutlineClipboard } from './useOutlineClipboard';
@@ -32,14 +32,16 @@ export function getCaretCharacterOffsetWithin(element: HTMLElement): number {
 
 export function useKeyOrchestrator(
   nodeId: NodeId,
-  flattenedNodes: FlattenedNode[]
+  /** 지금 화면의 행 목록. 키를 누른 때 읽으므로, 목록이 바뀌어도 줄을 다시 그리지 않는다. */
+  getRows: () => FlattenedNode[]
 ) {
-  const store = useEditorStore((s) => s);
+  const store = useEditorActions();
   const { toggleCompleted, startNoteEdit, removeNode } = useNodeActions();
   const { copyNodes, cutNodes } = useOutlineClipboard();
 
   const handleKeyDown = useCallback(
     (e: KeyboardEvent<HTMLDivElement>) => {
+      const flattenedNodes = getRows();
       const targetElement = e.currentTarget;
       const caretPos = getCaretCharacterOffsetWithin(targetElement);
       const currentText = targetElement.textContent || '';
@@ -212,7 +214,7 @@ export function useKeyOrchestrator(
         return;
       }
     },
-    [nodeId, flattenedNodes, store, toggleCompleted, startNoteEdit, removeNode, copyNodes, cutNodes]
+    [nodeId, getRows, store, toggleCompleted, startNoteEdit, removeNode, copyNodes, cutNodes]
   );
 
   return { handleKeyDown };

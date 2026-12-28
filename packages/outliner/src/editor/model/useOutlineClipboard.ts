@@ -12,7 +12,7 @@ import {
   parseOutlineToNodes,
   toOutlineText,
 } from '../../core';
-import { useEditorApi, useEditorStore, useEditorWindow } from '../session/context';
+import { useEditorActions, useEditorApi, useEditorWindow } from '../session/context';
 import { extractFilesFromClipboard, useFileAttach } from '../attachments/useFileAttach';
 
 export const OUTLINE_CLIPBOARD_MIME = 'application/x-vibe-outline+json';
@@ -50,7 +50,7 @@ async function writeTextReliably(win: Window, text: string): Promise<boolean> {
 }
 
 export function useOutlineClipboard() {
-  const store = useEditorStore((s) => s);
+  const store = useEditorActions();
   const api = useEditorApi();
   const win = useEditorWindow();
   const { pasteClipboardFiles } = useFileAttach();

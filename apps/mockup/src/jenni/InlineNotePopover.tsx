@@ -241,6 +241,9 @@ export interface InlineNotePopoverProps {
   pagePath: string;
   top: number;
   left: number;
+  width?: number;
+  /** Optional scroll container to portal into with `position: absolute` so popover scrolls natively with the block. */
+  portalHost?: HTMLElement | null;
   canResolve?: boolean;
   onChange: (nextMemo: string, nextRefs: Record<string, InlinePromptRef>) => void;
   onAddSources?: (targets: string[]) => void;
@@ -270,6 +273,8 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
       pagePath,
       top,
       left,
+      width,
+      portalHost,
       canResolve,
       onChange,
       onAddSources,
@@ -329,7 +334,12 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
       <div
         ref={fwdRef}
         className="nlm-fn-popover is-fg-matched"
-        style={{ top, left }}
+        style={{
+          ...(portalHost ? { position: "absolute" } : {}),
+          top,
+          left,
+          ...(width ? { width } : {}),
+        }}
         onMouseDown={(e) => e.stopPropagation()}
       >
         <input
@@ -381,27 +391,40 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
         </div>
 
         <div className="nlm-fn-body">
-          <InlineOutlinePrompt
-            ref={editorRef}
-            compact
-            className="nlm-fn-ip"
-            value={memo}
-            inlineRefs={inlineRefs}
-            sourcePath={pagePath}
-            placeholder="@ 라이브러리 · / 볼트 파일 검색 · Enter 새 불릿"
-            onChange={onChange}
-            onOpenLightbox={onOpenLightbox}
-          />
+          {/* 1. 참고 자료 */}
+          <div className="nlm-fn-section">
+            <div className="nlm-fn-section-head">
+              <span className="nlm-fn-section-label">참고 자료</span>
+            </div>
+            <InlineNoteThumbDeck
+              memo={memo}
+              inlineRefs={inlineRefs}
+              sources={sources}
+              excludedSourceKeys={excludedSourceKeys}
+              pagePath={pagePath}
+              onOpenLightbox={onOpenLightbox}
+            />
+          </div>
 
-          <InlineNoteThumbDeck
-            memo={memo}
-            inlineRefs={inlineRefs}
-            sources={sources}
-            excludedSourceKeys={excludedSourceKeys}
-            pagePath={pagePath}
-            onOpenLightbox={onOpenLightbox}
-          />
+          {/* 2. 추가 메모 */}
+          <div className="nlm-fn-section">
+            <div className="nlm-fn-section-head">
+              <span className="nlm-fn-section-label">추가 메모</span>
+            </div>
+            <InlineOutlinePrompt
+              ref={editorRef}
+              compact
+              className="nlm-fn-ip"
+              value={memo}
+              inlineRefs={inlineRefs}
+              sourcePath={pagePath}
+              placeholder="자료만으로 바로 다듬거나, 덧붙이고 싶은 방향을 적어두세요..."
+              onChange={onChange}
+              onOpenLightbox={onOpenLightbox}
+            />
+          </div>
 
+          {/* 3. Compact footer: [+ 자료 추가] on left, [→] on right */}
           <div className="nlm-fn-foot">
             <div className="jn-add-src-wrap">
               <button
@@ -495,8 +518,8 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
             <button
               type="button"
               className={cx("nlm-fn-send-btn", hasContent && "is-ready")}
-              title="이 메모와 출처로 생성"
-              aria-label="생성"
+              title="이 근거로 다듬기"
+              aria-label="이 근거로 다듬기"
               onClick={onGenerate}
             >
               <ArrowRight size={14} />
@@ -504,7 +527,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
           </div>
         </div>
       </div>,
-      document.body,
+      portalHost ?? document.body,
     );
   },
 );

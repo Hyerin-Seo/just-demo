@@ -11,7 +11,7 @@ import { winOf } from '../session/host';
 interface OutlineNoteProps {
   nodeId: string;
   note: string;
-  flattenedNodes: FlattenedNode[];
+  getRows: () => FlattenedNode[];
 }
 
 function isCaretAtStart(el: HTMLElement): boolean {
@@ -34,7 +34,7 @@ function isCaretAtEnd(el: HTMLElement): boolean {
   return postRange.toString().length === 0;
 }
 
-export const OutlineNote: React.FC<OutlineNoteProps> = ({ nodeId, note, flattenedNodes }) => {
+export const OutlineNote: React.FC<OutlineNoteProps> = ({ nodeId, note, getRows }) => {
   const ref = useRef<HTMLDivElement>(null);
   const isEditingRequested = useEditorStore((s) => s.noteEditingNodeId === nodeId);
   const [isFocused, setIsFocused] = useState(false);
@@ -122,7 +122,7 @@ export const OutlineNote: React.FC<OutlineNoteProps> = ({ nodeId, note, flattene
     // 4. ArrowDown: 마지막 글자에서 아래를 누르면 다음 불릿 노드로 자연스럽게 하강
     if (e.key === 'ArrowDown' && !e.shiftKey) {
       if (ref.current && isCaretAtEnd(ref.current)) {
-        const nextId = getNextFocusId(flattenedNodes, nodeId, 'down');
+        const nextId = getNextFocusId(getRows(), nodeId, 'down');
         if (nextId) {
           e.preventDefault();
           e.stopPropagation();

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useRef, useSyncExternalStore, type DragEvent, type KeyboardEvent, type MouseEvent } from "react";
 import {
   ArrowUpNarrowWide,
   ChevronRight,
@@ -51,16 +51,26 @@ export interface FileExplorerProps {
   folderMenuItems?: (folderPath: string) => MenuItem[];
 }
 
-function useVault(vault: Vault) {
+/** Follow the list of files. New contents of a file only matter when the list is sorted by modified time. */
+function useVault(vault: Vault, model: ExplorerModel) {
+  const version = useRef(0);
   return useSyncExternalStore(
-    useCallback((fn: () => void) => vault.subscribe(fn), [vault]),
-    () => vault.version,
+    useCallback(
+      (fn: () => void) =>
+        vault.subscribe((e) => {
+          if (e.type === "modify" && !model.getState().sortOrder.startsWith("byModified")) return;
+          version.current++;
+          fn();
+        }),
+      [vault, model],
+    ),
+    () => version.current,
   );
 }
 
 export function FileExplorer(props: FileExplorerProps) {
   const { vault, model, activePath, onOpen } = props;
-  useVault(vault);
+  useVault(vault, model);
   const state = useSyncExternalStore(model.subscribe, model.getState);
   const containerRef = useRef<HTMLDivElement>(null);
   const dragSources = useRef<string[]>([]);
@@ -440,6 +450,10 @@ export function FileExplorer(props: FileExplorerProps) {
 
   /* ---------------- render ---------------- */
 
+  // Rows keep one stable object of handlers, so a row is drawn again only when it looks different.
+  const latest = useRef<RowHandlers>(null!);
+  latest.current = { onRowClick, onAuxClick, showContextMenu, onDragStart, onDragEnd, onDragOver, onDrop };
+
   const renderRow = (row: Row, children: React.ReactNode) => {
     const isFolder = row.kind === "folder";
     const entry = row.entry;
@@ -462,39 +476,24 @@ export function FileExplorer(props: FileExplorerProps) {
         key={row.path}
         className={cx("tree-item", isFolder ? "nav-folder" : "nav-file", isFolder && !row.expanded && "is-collapsed", isFolder && state.dropTarget === row.path && "is-being-dragged-over")}
       >
-        <div
+        <RowSelf
+          row={row}
+          ext={ext}
           className={selfClass}
-          data-path={row.path}
-          draggable={!isRenaming}
-          title={undefined}
-          onClick={(e) => onRowClick(e, row)}
-          onAuxClick={(e) => onAuxClick(e, row)}
-          onMouseDown={(e) => e.button === 1 && e.preventDefault()}
-          onContextMenu={(e) => showContextMenu(e, row)}
-          onDragStart={(e) => onDragStart(e, row)}
-          onDragEnd={onDragEnd}
-          onDragOver={(e) => onDragOver(e, row.path)}
-          onDrop={(e) => onDrop(e, row.path)}
-        >
-          {isFolder && (
-            <div className={cx("tree-item-icon collapse-icon", !row.expanded && "is-collapsed")}>
-              <ChevronRight className="svg-icon right-triangle" />
-            </div>
-          )}
-          {isRenaming ? (
-            <RenameInput
-              initial={row.name}
-              onCommit={(v) => commitRename(row.path, v)}
-              onCancel={() => {
-                model.cancelRename();
-                containerRef.current?.focus({ preventScroll: true });
-              }}
-            />
-          ) : (
-            <div className={cx("tree-item-inner", isFolder ? "nav-folder-title-content" : "nav-file-title-content")}>{row.name}</div>
-          )}
-          {!isFolder && ext !== "md" && ext && <div className="nav-file-tag">{ext}</div>}
-        </div>
+          handlers={latest}
+          rename={
+            isRenaming ? (
+              <RenameInput
+                initial={row.name}
+                onCommit={(v) => commitRename(row.path, v)}
+                onCancel={() => {
+                  model.cancelRename();
+                  containerRef.current?.focus({ preventScroll: true });
+                }}
+              />
+            ) : null
+          }
+        />
         {isFolder && row.expanded && <div className="tree-item-children nav-folder-children">{children}</div>}
       </div>
     );
@@ -568,6 +567,55 @@ export function FileExplorer(props: FileExplorerProps) {
     </div>
   );
 }
+
+interface RowHandlers {
+  onRowClick: (e: MouseEvent, row: Row) => void;
+  onAuxClick: (e: MouseEvent, row: Row) => void;
+  showContextMenu: (e: MouseEvent, row: Row | null) => void;
+  onDragStart: (e: DragEvent, row: Row) => void;
+  onDragEnd: () => void;
+  onDragOver: (e: DragEvent, overPath: string) => void;
+  onDrop: (e: DragEvent, overPath: string) => void;
+}
+
+const RowSelf = memo(
+  function RowSelf({ row, ext, className, handlers, rename }: { row: Row; ext: string; className: string; handlers: { current: RowHandlers }; rename: React.ReactNode }) {
+    const isFolder = row.kind === "folder";
+    return (
+      <div
+        className={className}
+        data-path={row.path}
+        draggable={!rename}
+        onClick={(e) => handlers.current.onRowClick(e, row)}
+        onAuxClick={(e) => handlers.current.onAuxClick(e, row)}
+        onMouseDown={(e) => e.button === 1 && e.preventDefault()}
+        onContextMenu={(e) => handlers.current.showContextMenu(e, row)}
+        onDragStart={(e) => handlers.current.onDragStart(e, row)}
+        onDragEnd={() => handlers.current.onDragEnd()}
+        onDragOver={(e) => handlers.current.onDragOver(e, row.path)}
+        onDrop={(e) => handlers.current.onDrop(e, row.path)}
+      >
+        {isFolder && (
+          <div className={cx("tree-item-icon collapse-icon", !row.expanded && "is-collapsed")}>
+            <ChevronRight className="svg-icon right-triangle" />
+          </div>
+        )}
+        {rename ?? <div className={cx("tree-item-inner", isFolder ? "nav-folder-title-content" : "nav-file-title-content")}>{row.name}</div>}
+        {!isFolder && ext !== "md" && ext && <div className="nav-file-tag">{ext}</div>}
+      </div>
+    );
+  },
+  (a, b) =>
+    a.className === b.className &&
+    a.ext === b.ext &&
+    a.rename === b.rename &&
+    a.row.entry === b.row.entry &&
+    a.row.path === b.row.path &&
+    a.row.name === b.row.name &&
+    a.row.depth === b.row.depth &&
+    a.row.expanded === b.row.expanded &&
+    a.row.hasChildren === b.row.hasChildren,
+);
 
 function RenameInput(props: { initial: string; onCommit: (v: string) => void; onCancel: () => void }) {
   const ref = useRef<HTMLDivElement>(null);

@@ -155,6 +155,32 @@ export function findSlotForLine(
 }
 
 /**
+ * Find ALL unresolved notes belonging to any block covered by `[startLine..endLine]`
+ * or whose anchor/draft text appears within `selectedText` (block-unit multi-note aggregation).
+ */
+export function findSlotsInRange(
+  pagePath: string,
+  startLine: number,
+  endLine: number,
+  selectedText: string,
+): SlotMemoRecord[] {
+  const pageSlots = slotMemoStore.get().slots.filter((s) => s.pagePath === pagePath && !s.resolved);
+  const lo = Math.min(startLine, endLine);
+  const hi = Math.max(startLine, endLine);
+  const trimmed = selectedText.trim();
+  const matched: SlotMemoRecord[] = [];
+  for (const s of pageSlots) {
+    const inLineRange = lo > 0 && s.lineNo >= lo && s.lineNo <= hi;
+    const inText =
+      trimmed.length >= 4 &&
+      ((s.anchorSnippet && s.anchorSnippet.length >= 6 && trimmed.includes(s.anchorSnippet.slice(0, 20))) ||
+        s.revisions.some((r) => r.draftText.length >= 8 && trimmed.includes(r.draftText.slice(0, 20))));
+    if (inLineRange || inText) matched.push(s);
+  }
+  return matched;
+}
+
+/**
  * Find the document's linked `.outline` scaffold (frontmatter `scaffold:` or same-folder `.outline`),
  * or lazily create `_notes/<docBasename>.outline` (just like Obsidian's attachment folder).
  */

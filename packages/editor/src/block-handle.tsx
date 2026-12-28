@@ -557,7 +557,20 @@ class BlockHandle {
     const br = rangeOf(this.view, b);
     const blockText = this.view.state.sliceDoc(br.from, br.to);
     const emitBlockAction = (action: string, label?: string) => () => {
-      window.dispatchEvent(new CustomEvent("jenni:block-action", { detail: { action, label, text: blockText } }));
+      const endCoords = this.view.coordsAtPos(br.to) ?? this.view.coordsAtPos(br.from);
+      const contentRect = this.view.contentDOM.getBoundingClientRect();
+      const padL = parseFloat(window.getComputedStyle(this.view.contentDOM).paddingLeft) || 0;
+      const padR = parseFloat(window.getComputedStyle(this.view.contentDOM).paddingRight) || 0;
+      const rect = {
+        top: Math.round((endCoords?.bottom ?? (r ? r.bottom : 240)) + 10),
+        left: Math.round(contentRect.left + padL),
+        width: Math.max(360, Math.round(contentRect.width - padL - padR)),
+      };
+      window.dispatchEvent(
+        new CustomEvent("jenni:block-action", {
+          detail: { action, label, text: blockText, from: br.from, to: br.to, rect },
+        }),
+      );
     };
     const canConvert = b.kind !== "hr" && b.kind !== "math";
     const highlighted = isBlockHighlighted(this.lines, b);
@@ -593,7 +606,19 @@ class BlockHandle {
       },
       { separator: true },
       {
-        title: "빈칸 채우기",
+        title: "AI 이어쓰기",
+        icon: <WandSparkles />,
+        onClick: () => {
+          const line = this.view.state.doc.line(Math.max(1, Math.min(b.to + 1, this.view.state.doc.lines)));
+          this.view.dispatch({ selection: EditorSelection.cursor(line.to) });
+          this.view.focus();
+          window.requestAnimationFrame(() => {
+            window.dispatchEvent(new CustomEvent("jenni:trigger-ghost"));
+          });
+        },
+      },
+      {
+        title: "메모",
         icon: <Type />,
         onClick: () => {
           const line = this.view.state.doc.line(Math.max(1, Math.min(b.to + 1, this.view.state.doc.lines)));
@@ -636,11 +661,41 @@ export function blockHandles(): Extension {
 
 interface SlashItem {
   label: string;
-  /** Small glyph shown left of the label, as Jenni's menu shows H1, H2… */
-  glyph: string;
+  /** Small text glyph (T, H1..H4) OR SVG icon key matching Jenni's monochrome stroke icons. */
+  glyph?: string;
+  iconKey?: string;
   /** Text that replaces the line up to the cursor; ‸ marks where the cursor goes. */
   insert: string;
 }
+
+const SLASH_SVGS: Record<string, string> = {
+  continue:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>',
+  chat:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M7.9 20A9 9 0 1 0 4 16.1L2 22Z"/></svg>',
+  memo:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg>',
+  comment:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
+  bullet:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1" fill="currentColor" stroke="none"/></svg>',
+  ordered:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="10" y1="6" x2="21" y2="6"/><line x1="10" y1="12" x2="21" y2="12"/><line x1="10" y1="18" x2="21" y2="18"/><path d="M4 6h1v4"/><path d="M4 10h2"/><path d="M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/></svg>',
+  todo:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="m9 12 2 2 4-4"/></svg>',
+  code:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="m10 9-3 3 3 3"/><path d="m14 9 3 3-3 3"/></svg>',
+  table:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="2"/><line x1="3" y1="10" x2="21" y2="10"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="4" x2="9" y2="20"/><line x1="15" y1="4" x2="15" y2="20"/></svg>',
+  quote:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M10 11H6a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.6-1.5 4.2-4 5"/><path d="M19 11h-4a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h3a1 1 0 0 1 1 1v6c0 2.6-1.5 4.2-4 5"/></svg>',
+  callout:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="12"/><circle cx="12" cy="16" r="0.8" fill="currentColor" stroke="none"/></svg>',
+  math:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="3"/><path d="M15.5 8H9l4 4-4 4h6.5"/></svg>',
+  hr:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="5" y1="12" x2="19" y2="12"/></svg>',
+};
 
 const SLASH_ITEMS: SlashItem[] = [
   { label: "텍스트", glyph: "T", insert: "‸" },
@@ -648,55 +703,125 @@ const SLASH_ITEMS: SlashItem[] = [
   { label: "제목 2", glyph: "H2", insert: "## ‸" },
   { label: "제목 3", glyph: "H3", insert: "### ‸" },
   { label: "제목 4", glyph: "H4", insert: "#### ‸" },
-  { label: "글머리 기호 목록", glyph: "•", insert: "- ‸" },
-  { label: "번호 목록", glyph: "1.", insert: "1. ‸" },
-  { label: "할 일 목록", glyph: "☐", insert: "- [ ] ‸" },
-  { label: "코드 블록", glyph: "</>", insert: "```\n‸\n```" },
-  { label: "표", glyph: "⊞", insert: "| ‸ |  |\n| --- | --- |\n|  |  |" },
-  { label: "인용 블록", glyph: "❝", insert: "> ‸" },
-  { label: "콜아웃", glyph: "!", insert: "> [!note]\n> ‸" },
-  { label: "수식", glyph: "∑", insert: "$$\n‸\n$$" },
-  { label: "구분선", glyph: "—", insert: "---\n‸" },
+  { label: "글머리 기호 목록", iconKey: "bullet", insert: "- ‸" },
+  { label: "번호 목록", iconKey: "ordered", insert: "1. ‸" },
+  { label: "할 일 목록", iconKey: "todo", insert: "- [ ] ‸" },
+  { label: "코드 블록", iconKey: "code", insert: "```\n‸\n```" },
+  { label: "표", iconKey: "table", insert: "| ‸ |  |\n| --- | --- |\n|  |  |" },
+  { label: "인용 블록", iconKey: "quote", insert: "> ‸" },
+  { label: "콜아웃", iconKey: "callout", insert: "> [!note]\n> ‸" },
+  { label: "수식", iconKey: "math", insert: "$$\n‸\n$$" },
+  { label: "구분선", iconKey: "hr", insert: "---\n‸" },
 ];
 
-/** "/" at the start of a line's text (after an optional list or quote marker). */
+/** GitBook-style "/" at the start of a line OR after whitespace (inline / end-of-sentence). */
 export function slashCompletion(ctx: CompletionContext): CompletionResult | null {
   const line = ctx.state.doc.lineAt(ctx.pos);
   const before = line.text.slice(0, ctx.pos - line.from);
-  const m = /^(\s*)(?:(?:[-*+]|\d+[.)])(?: \[.\])?\s+|>\s?)?\/([^\s/]*)$/.exec(before);
-  if (!m) return null;
-  const indent = m[1];
-  const from = ctx.pos - m[2].length;
-  const fillOption: Completion & { glyph: string } = {
-    label: "빈칸 채우기",
+  const lineStartMatch = /^(\s*)(?:(?:[-*+]|\d+[.)])(?: \[.\])?\s+|>\s?)?\/([^\s/]*)$/.exec(before);
+  const inlineMatch = !lineStartMatch ? /(?:^|\s)\/([^\s/]*)$/.exec(before) : null;
+  if (!lineStartMatch && !inlineMatch) return null;
+
+  const isLineStart = Boolean(lineStartMatch);
+  const indent = lineStartMatch ? lineStartMatch[1] : (/^(\s*)/.exec(line.text)?.[1] ?? "");
+  const query = lineStartMatch ? lineStartMatch[2] : inlineMatch![1];
+  const from = ctx.pos - query.length;
+
+  const stripSlash = (view: EditorView, to: number) => {
+    const slashStart = to - query.length - 1;
+    view.dispatch({
+      changes: { from: slashStart, to, insert: "" },
+      selection: EditorSelection.cursor(slashStart),
+      userEvent: "input.complete",
+    });
+    return slashStart;
+  };
+
+  const continueOption: Completion & { glyph?: string; iconKey?: string } = {
+    label: "AI 이어쓰기",
     type: "slash",
-    glyph: "✎",
-    boost: SLASH_ITEMS.length + 10,
-    section: "작성",
+    iconKey: "continue",
+    boost: SLASH_ITEMS.length + 30,
+    section: "AI · 작성",
     apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
-      const slashStart = to - m[2].length - 1;
-      view.dispatch({
-        changes: { from: slashStart, to, insert: "" },
-        selection: EditorSelection.cursor(slashStart),
-        userEvent: "input.complete",
+      stripSlash(view, to);
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent("jenni:trigger-ghost"));
       });
+    },
+  };
+
+  const aiChatOption: Completion & { glyph?: string; iconKey?: string } = {
+    label: "AI 채팅에 첨부",
+    type: "slash",
+    iconKey: "chat",
+    boost: SLASH_ITEMS.length + 25,
+    section: "AI · 작성",
+    apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
+      const pos = stripSlash(view, to);
+      const curLine = view.state.doc.lineAt(pos).text.trim();
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(new CustomEvent("jenni:block-action", { detail: { action: "ai-chat", text: curLine } }));
+      });
+    },
+  };
+
+  const fillOption: Completion & { glyph?: string; iconKey?: string } = {
+    label: "메모",
+    type: "slash",
+    iconKey: "memo",
+    boost: SLASH_ITEMS.length + 20,
+    section: "AI · 작성",
+    apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
+      const slashStart = stripSlash(view, to);
       const lineNo = view.state.doc.lineAt(slashStart).number;
       window.requestAnimationFrame(() => {
         window.dispatchEvent(new CustomEvent("jenni:open-slot-fill", { detail: { lineNo } }));
       });
     },
   };
+
+  const commentOption: Completion & { glyph?: string; iconKey?: string } = {
+    label: "코멘트 남기기",
+    type: "slash",
+    iconKey: "comment",
+    boost: SLASH_ITEMS.length + 15,
+    section: "AI · 작성",
+    apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
+      const pos = stripSlash(view, to);
+      const ln = view.state.doc.lineAt(pos);
+      const coords = view.coordsAtPos(pos);
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(
+          new CustomEvent("jenni:open-comment", {
+            detail: {
+              targetKind: "block",
+              quote: ln.text.trim() || `L${ln.number}`,
+              lineFrom: ln.number,
+              lineTo: ln.number,
+              rect: coords ? { top: coords.bottom + 6, left: coords.left } : { top: 240, left: 420 },
+            },
+          }),
+        );
+      });
+    },
+  };
+
   return {
     from,
     validFor: /^[^\s/]*$/,
     options: [
+      continueOption,
+      aiChatOption,
       fillOption,
+      commentOption,
       ...SLASH_ITEMS.map(
-        (it, i): Completion & { glyph: string } => ({
+        (it, i): Completion & { glyph?: string; iconKey?: string } => ({
           label: it.label,
           type: "slash",
           glyph: it.glyph,
-          boost: SLASH_ITEMS.length - i, // keep Jenni's order when nothing is typed
+          iconKey: it.iconKey,
+          boost: SLASH_ITEMS.length - i,
           section: "블록",
           apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
             const text = it.insert
@@ -704,11 +829,22 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
               .map((l) => indent + l)
               .join("\n");
             const at = text.indexOf("‸");
-            view.dispatch({
-              changes: { from: line.from, to, insert: text.replace("‸", "") },
-              selection: EditorSelection.cursor(line.from + at),
-              userEvent: "input.complete",
-            });
+            const clean = text.replace("‸", "");
+            if (isLineStart) {
+              view.dispatch({
+                changes: { from: line.from, to, insert: clean },
+                selection: EditorSelection.cursor(line.from + at),
+                userEvent: "input.complete",
+              });
+            } else {
+              const slashStart = to - query.length - 1;
+              const prefix = "\n";
+              view.dispatch({
+                changes: { from: slashStart, to, insert: prefix + clean },
+                selection: EditorSelection.cursor(slashStart + prefix.length + at),
+                userEvent: "input.complete",
+              });
+            }
           },
         }),
       ),
@@ -716,14 +852,19 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
   };
 }
 
-/** Glyph cell for "/" menu rows (passed to autocompletion's addToOptions). */
+/** Glyph cell for "/" menu rows (monochrome stroke SVG or typography glyph matching Jenni AI). */
 export const slashGlyph = {
   position: 20,
   render(c: Completion): Node | null {
     if (c.type !== "slash") return null;
+    const item = c as Completion & { glyph?: string; iconKey?: string };
     const el = document.createElement("span");
     el.className = "cm-slash-glyph";
-    el.textContent = (c as Completion & { glyph?: string }).glyph ?? "";
+    if (item.iconKey && SLASH_SVGS[item.iconKey]) {
+      el.innerHTML = SLASH_SVGS[item.iconKey];
+    } else {
+      el.textContent = item.glyph ?? "";
+    }
     return el;
   },
 };

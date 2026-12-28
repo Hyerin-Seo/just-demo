@@ -24,6 +24,15 @@ body {
   --jenni-border: #e6e8ee;
   --jenni-shadow-sm: 0 2px 8px rgba(15, 23, 42, 0.06);
   --jenni-shadow-md: 0 8px 28px rgba(15, 23, 42, 0.14);
+
+  /* ===== Unified Typography & Surface Scale (Reference: Image 3 .menu) ===== */
+  --ui-fs-title: 14px;    /* Modal / Card / Popover title (weight 600) */
+  --ui-fs-body: 13px;     /* Menu item / Input / Body / Primary button */
+  --ui-fs-caption: 12px;  /* Section label / Description / Secondary button */
+  --ui-fs-micro: 11px;    /* Badge / Chip / Shortcut / Counter / Timestamp */
+  --ui-radius-menu: 8px;
+  --ui-radius-item: 5px;
+  --ui-radius-card: 10px;
 }
 
 body.theme-dark {
@@ -13854,4 +13863,1548 @@ body.theme-dark .gb-submit-btn.is-ready .gb-submit-keycap {
 .io-add-row:hover {
   color: #374151;
   background: #f3f4f6;
+}
+
+/* ── V1 / V2 Flow Experiment Switch (DocActionBar) ── */
+.jenni-flow-switch {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: 7px;
+  background: rgba(15, 23, 42, 0.05);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  gap: 1px;
+  margin-right: 4px;
+}
+
+.jenni-flow-switch-btn {
+  border: none;
+  background: transparent;
+  color: #6b7280;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  padding: 4px 7px;
+  border-radius: 5px;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, box-shadow 120ms ease;
+}
+
+.jenni-flow-switch-btn:hover {
+  color: #111827;
+}
+
+.jenni-flow-switch-btn.is-active {
+  background: #ffffff;
+  color: #4f46e5;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+body.theme-dark .jenni-flow-switch {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.1);
+}
+
+body.theme-dark .jenni-flow-switch-btn {
+  color: #9ca3af;
+}
+
+body.theme-dark .jenni-flow-switch-btn.is-active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #c4b5fd;
+}
+
+/* ── Ghost Bar Provenance Badge & V1 Memo Action ── */
+.cm-ghost-source-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.18);
+  background: rgba(99, 102, 241, 0.1);
+  color: #4f46e5;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cm-ghost-source-badge:hover {
+  background: rgba(99, 102, 241, 0.18);
+  border-color: rgba(99, 102, 241, 0.4);
+}
+
+.cm-ghost-memo-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: 1px solid rgba(99, 102, 241, 0.28);
+  background: rgba(99, 102, 241, 0.06);
+  color: #4f46e5;
+  font-size: 11.5px;
+  font-weight: 500;
+  padding: 3px 8px;
+  border-radius: 6px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.cm-ghost-memo-btn:hover {
+  background: rgba(99, 102, 241, 0.14);
+  border-color: rgba(99, 102, 241, 0.48);
+}
+
+/* ── Top Header "이어쓰기" Button ── */
+.jenni-header-continue-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid rgba(99, 102, 241, 0.24);
+  background: rgba(99, 102, 241, 0.06);
+  color: #4f46e5;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-right: 4px;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.jenni-header-continue-btn:hover {
+  background: rgba(99, 102, 241, 0.13);
+  border-color: rgba(99, 102, 241, 0.42);
+}
+
+body.theme-dark .jenni-header-continue-btn {
+  background: rgba(129, 140, 248, 0.12);
+  border-color: rgba(129, 140, 248, 0.28);
+  color: #c4b5fd;
+}
+
+/* ── Empty-line inline "✨ 이어쓰기 (Alt+\) · '/' 명령어" hint ── */
+.jenni-empty-line-hint {
+  position: absolute;
+  z-index: 25;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  pointer-events: none;
+  user-select: none;
+  font-size: 13px;
+  color: #9ca3af;
+}
+
+.jenni-empty-line-hint-btn {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 1px 7px;
+  border-radius: 6px;
+  border: 1px solid rgba(99, 102, 241, 0.22);
+  background: rgba(99, 102, 241, 0.05);
+  color: #6366f1;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.jenni-empty-line-hint-btn:hover {
+  background: rgba(99, 102, 241, 0.12);
+  border-color: rgba(99, 102, 241, 0.42);
+  color: #4f46e5;
+}
+
+.jenni-empty-line-kbd {
+  font-family: inherit;
+  font-size: 10.5px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: rgba(99, 102, 241, 0.1);
+  color: #6366f1;
+}
+
+.jenni-empty-line-hint-sep {
+  color: #d1d5db;
+}
+
+.jenni-empty-line-hint-muted {
+  font-size: 12.5px;
+  color: #b0b7c3;
+}
+
+body.theme-dark .jenni-empty-line-hint-btn {
+  background: rgba(129, 140, 248, 0.12);
+  border-color: rgba(129, 140, 248, 0.28);
+  color: #a5b4fc;
+}
+
+body.theme-dark .jenni-empty-line-hint-muted {
+  color: #6b7280;
+}
+
+/* ── Selection bar included-notes chip (block-unit multi-note indicator) ── */
+.jenni-sel-note-chip {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid rgba(99, 102, 241, 0.22);
+  background: rgba(99, 102, 241, 0.08);
+  color: #4f46e5;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.jenni-sel-note-chip:hover {
+  background: rgba(99, 102, 241, 0.16);
+  border-color: rgba(99, 102, 241, 0.44);
+}
+
+body.theme-dark .jenni-sel-note-chip {
+  background: rgba(129, 140, 248, 0.14);
+  border-color: rgba(129, 140, 248, 0.3);
+  color: #c4b5fd;
+}
+
+/* ── V1 Auto-complete ON/OFF Toggle (DocActionBar) ── */
+.jenni-autocomplete-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  background: transparent;
+  color: #6b7280;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  margin-right: 4px;
+  transition: color 120ms ease, border-color 120ms ease, background 120ms ease;
+}
+
+.jenni-autocomplete-toggle:hover {
+  color: #111827;
+  background: rgba(15, 23, 42, 0.04);
+}
+
+.jenni-autocomplete-toggle.is-on {
+  color: #4f46e5;
+  border-color: rgba(99, 102, 241, 0.22);
+  background: rgba(99, 102, 241, 0.05);
+}
+
+.jenni-autocomplete-track {
+  position: relative;
+  width: 24px;
+  height: 14px;
+  border-radius: 999px;
+  background: #d1d5db;
+  transition: background 140ms ease;
+}
+
+.jenni-autocomplete-toggle.is-on .jenni-autocomplete-track {
+  background: #6366f1;
+}
+
+.jenni-autocomplete-thumb {
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 10px;
+  height: 10px;
+  border-radius: 999px;
+  background: #ffffff;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.18);
+  transition: transform 140ms ease;
+}
+
+.jenni-autocomplete-toggle.is-on .jenni-autocomplete-thumb {
+  transform: translateX(10px);
+}
+
+.jenni-empty-line-hint-btn.is-tail {
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  justify-content: center;
+  border-radius: 999px;
+  border-color: transparent;
+  background: transparent;
+  color: #9ca3af;
+  opacity: 0.32;
+  transition: opacity 150ms ease, background 150ms ease, color 150ms ease, border-color 150ms ease;
+}
+
+.jenni-empty-line-hint-btn.is-tail:hover {
+  opacity: 1;
+  background: rgba(99, 102, 241, 0.1);
+  border-color: rgba(99, 102, 241, 0.28);
+  color: #4f46e5;
+}
+
+/* ── Jenni-style Accept Keycap & Quiet Provenance Caption under Ghost Bar ── */
+.cm-ghost-bar-row {
+  display: flex;
+  width: 100%;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+  margin-top: 10px;
+}
+
+.cm-ghost-accept-key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 5px;
+  border-radius: 5px;
+  background: rgba(255, 255, 255, 0.22);
+  margin-left: 2px;
+}
+
+.cm-ghost-source-caption {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border: none;
+  background: transparent;
+  padding: 1px 4px;
+  color: #9ca3af;
+  font-size: 11px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 120ms ease;
+}
+
+.cm-ghost-source-caption:hover {
+  color: #4f46e5;
+  text-decoration: underline;
+}
+
+/* ── Ghost Bar < 2/2 > Version Switcher (Jenni style) ── */
+.cm-ghost-nav-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+
+.cm-ghost-nav-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #374151;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.cm-ghost-nav-btn:hover:not(:disabled) {
+  background: rgba(15, 23, 42, 0.06);
+  color: #111827;
+}
+
+.cm-ghost-nav-btn:disabled {
+  color: #cbd5e1;
+  cursor: default;
+}
+
+.cm-ghost-nav-count {
+  font-size: 11px;
+  font-weight: 500;
+  color: #6b7280;
+  min-width: 22px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+
+body.theme-dark .cm-ghost-nav-btn {
+  color: #d1d5db;
+}
+
+body.theme-dark .cm-ghost-nav-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.08);
+  color: #ffffff;
+}
+
+body.theme-dark .cm-ghost-nav-btn:disabled {
+  color: #4b5563;
+}
+
+/* ── Jenni-style Wide Inline Ghost Refine Composer ── */
+.jenni-refine-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 64;
+  background: transparent;
+}
+
+.jenni-refine-inline-wrap {
+  position: fixed;
+  z-index: 65;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+}
+
+.jenni-refine-wide-box {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #d1d5db;
+  border-radius: 12px;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.05);
+  padding: 10px 12px 10px 16px;
+  box-sizing: border-box;
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}
+
+.jenni-refine-wide-box:focus-within {
+  border-color: #a5b4fc;
+  box-shadow: 0 6px 22px rgba(99, 102, 241, 0.12), 0 1px 3px rgba(15, 23, 42, 0.05);
+}
+
+.jenni-refine-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.jenni-refine-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 7px;
+  border-radius: 6px;
+  background: rgba(99, 102, 241, 0.08);
+  color: #4f46e5;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+
+.jenni-refine-chip button {
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0;
+  display: inline-flex;
+  cursor: pointer;
+  opacity: 0.7;
+}
+
+.jenni-refine-chip button:hover {
+  opacity: 1;
+}
+
+.jenni-refine-wide-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 32px;
+}
+
+.jenni-refine-wide-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: #111827;
+  font-size: 14px;
+  line-height: 1.5;
+  outline: none;
+}
+
+.jenni-refine-wide-input::placeholder {
+  color: #9ca3af;
+}
+
+.jenni-refine-tool-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 7px;
+  border: none;
+  background: transparent;
+  color: #9ca3af;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.jenni-refine-tool-btn:hover,
+.jenni-refine-tool-btn.is-active {
+  background: rgba(99, 102, 241, 0.08);
+  color: #4f46e5;
+}
+
+.jenni-refine-send-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: none;
+  background: #b5b2f8;
+  color: #ffffff;
+  cursor: default;
+  flex-shrink: 0;
+  transition: background 140ms ease, transform 120ms ease;
+}
+
+.jenni-refine-send-btn.is-ready {
+  background: #6366f1;
+  cursor: pointer;
+}
+
+.jenni-refine-send-btn.is-ready:hover {
+  background: #4f46e5;
+}
+
+.jenni-refine-footer-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid #f1f5f9;
+}
+
+.jenni-refine-done-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 500;
+  color: #4f46e5;
+}
+
+.jenni-refine-hint-text {
+  font-size: 11.5px;
+  color: #9ca3af;
+}
+
+.jenni-refine-footer-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.jenni-refine-memo-save-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #374151;
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.jenni-refine-memo-save-btn:hover {
+  background: #f9fafb;
+  border-color: #c7d2fe;
+  color: #4f46e5;
+}
+
+.jenni-refine-memo-save-btn.is-saved {
+  background: rgba(99, 102, 241, 0.08);
+  border-color: rgba(99, 102, 241, 0.28);
+  color: #4f46e5;
+}
+
+.jenni-refine-accept-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 10px;
+  border-radius: 7px;
+  border: none;
+  background: #6366f1;
+  color: #ffffff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.jenni-refine-accept-btn:hover {
+  background: #4f46e5;
+}
+
+/* Left-aligned Jenni Preset Dropdown Card */
+.jenni-refine-preset-card {
+  width: 288px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: 12px;
+  box-shadow: 0 10px 28px rgba(15, 23, 42, 0.1), 0 2px 6px rgba(15, 23, 42, 0.05);
+  padding: 10px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 340px;
+  overflow-y: auto;
+}
+
+.jenni-refine-preset-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jenni-refine-preset-card .jenni-refine-group-label {
+  font-size: 11.5px;
+  font-weight: 500;
+  color: #9ca3af;
+  padding: 2px 10px 4px;
+}
+
+.jenni-refine-preset-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 7px 10px;
+  border: none;
+  border-radius: 8px;
+  background: transparent;
+  color: #111827;
+  font-size: 13.5px;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+
+.jenni-refine-preset-item:hover {
+  background: #f3f4f6;
+}
+
+.jenni-refine-preset-ico {
+  color: #6366f1;
+  flex-shrink: 0;
+}
+
+body.theme-dark .jenni-refine-wide-box,
+body.theme-dark .jenni-refine-preset-card {
+  background: #1f222a;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+body.theme-dark .jenni-refine-wide-input,
+body.theme-dark .jenni-refine-preset-item {
+  color: #f3f4f6;
+}
+
+body.theme-dark .jenni-refine-preset-item:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+body.theme-dark .jenni-refine-footer-bar {
+  border-top-color: rgba(255, 255, 255, 0.08);
+}
+
+body.theme-dark .jenni-refine-memo-save-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+}
+
+/* ==========================================================================
+   Unified Typography & Density Normalization Layer
+   Reference: Image 3 (.menu — 13px body, 12px section/caption, 14px title, 11px meta)
+   ========================================================================== */
+
+/* 1. Titles (Modals, Popovers, Cards, Panels) → 14px / 600 */
+.jenni-modal-title-row,
+.jenni-modal-header h3,
+.jenni-modal-header span,
+.gb-note-slot-title,
+.jn-sp-card-title,
+.fg-popover-title-btn,
+.jn-cit-title {
+  font-size: var(--ui-fs-title) !important;
+  font-weight: 600;
+  line-height: 1.35;
+}
+
+/* 2. Primary Body, Menu Items, Inputs, Main Action Buttons → 13px */
+.jenni-sel-btn,
+.cm-ghost-accept,
+.cm-ghost-refine,
+.jenni-refine-wide-input,
+.jenni-refine-preset-item,
+.jenni-refine-item,
+.gb-note-slot-card .ip-editor,
+.gb-note-slot-card .io-line-editor,
+.fg-comment-body,
+.fg-mention-input-wrap input,
+.fg-mention-input-wrap textarea,
+.fg-mention-item-name,
+.gb-composer-textarea,
+.jn-chat-msg-body,
+.jn-chat-input,
+.jenni-aiedit-modal input,
+.jenni-aiedit-modal textarea,
+.jenni-aiedit-target-text,
+.jn-sp-collapsed-title {
+  font-size: var(--ui-fs-body) !important;
+  line-height: 1.45;
+}
+
+/* 3. Section Labels, Descriptions, Secondary Buttons, Placeholders → 12px */
+.jenni-refine-group-label,
+.fg-mention-group-label,
+.fg-mention-item-desc,
+.jenni-aiedit-target-label,
+.jenni-refine-memo-save-btn,
+.jenni-refine-accept-btn,
+.jenni-refine-done-pill,
+.jenni-refine-hint-text,
+.gb-note-add-src-btn,
+.jn-sp-add-src-btn,
+.jn-sp-generate-btn,
+.jenni-empty-line-hint,
+.jenni-empty-line-hint-btn,
+.jenni-empty-line-hint-muted {
+  font-size: var(--ui-fs-caption) !important;
+  line-height: 1.35;
+}
+
+/* 4. Micro Meta: Chips, Counters, Badges, Shortcuts, Timestamps → 11px */
+.jenni-sel-count,
+.jenni-sel-note-chip,
+.cm-ghost-nav-count,
+.cm-ghost-source-caption,
+.jenni-refine-chip,
+.jenni-empty-line-kbd,
+.gb-attached-chip,
+.jn-cit-pill,
+.fg-comment-time {
+  font-size: var(--ui-fs-micro) !important;
+  line-height: 1.25;
+}
+
+/* 5. Consistent Surface Radius & Padding (matching Image 3 .menu) */
+.jenni-refine-wide-box {
+  border-radius: var(--ui-radius-card);
+  padding: 8px 10px 8px 14px;
+}
+.jenni-refine-preset-card {
+  width: 248px;
+  border-radius: var(--ui-radius-menu);
+  padding: 6px;
+  gap: 6px;
+}
+.jenni-refine-preset-item {
+  padding: 6px 8px;
+  border-radius: var(--ui-radius-item);
+  gap: 8px;
+  font-weight: 400;
+}
+.jenni-refine-preset-ico {
+  width: 15px;
+  height: 15px;
+}
+.jenni-sel-bar {
+  border-radius: var(--ui-radius-menu);
+  padding: 4px;
+  gap: 2px;
+}
+.jenni-sel-btn {
+  padding: 5px 8px;
+  border-radius: var(--ui-radius-item);
+}
+.gb-note-slot-card,
+.fg-popover {
+  border-radius: var(--ui-radius-card);
+}
+
+/* ── Jenni AI Edit Style Top Context Toolbar inside Ghost Refine Box ── */
+.jenni-refine-top-bar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+
+.jenni-refine-plus-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  border-radius: 7px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #374151;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.jenni-refine-plus-btn:hover,
+.jenni-refine-plus-btn.is-active {
+  background: rgba(99, 102, 241, 0.08);
+  border-color: rgba(99, 102, 241, 0.35);
+  color: #4f46e5;
+}
+
+.jenni-refine-toggle-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 9px;
+  border-radius: 7px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #6b7280;
+  font-size: var(--ui-fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.jenni-refine-toggle-pill:hover {
+  background: #f9fafb;
+  color: #111827;
+}
+
+.jenni-refine-toggle-pill.is-on {
+  background: rgba(99, 102, 241, 0.08);
+  border-color: rgba(99, 102, 241, 0.32);
+  color: #4f46e5;
+}
+
+body.theme-dark .jenni-refine-plus-btn,
+body.theme-dark .jenni-refine-toggle-pill {
+  background: rgba(255, 255, 255, 0.05);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #d1d5db;
+}
+
+body.theme-dark .jenni-refine-toggle-pill.is-on {
+  background: rgba(129, 140, 248, 0.16);
+  border-color: rgba(129, 140, 248, 0.35);
+  color: #c4b5fd;
+}
+
+/* ── Inline Note Popover (.nlm-fn-popover) — Body-column width matched with GhostRefinePopover ── */
+.nlm-fn-popover,
+.gb-note-slot-card {
+  width: 600px;
+  max-width: calc(100vw - 32px) !important;
+  max-height: calc(100vh - 80px);
+  overflow-y: auto;
+  background: var(--jenni-surface, #ffffff) !important;
+  border: 1px solid var(--jenni-border, #e6e8ee) !important;
+  border-radius: var(--ui-radius-card, 10px) !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+  padding: 12px 14px !important;
+  box-sizing: border-box !important;
+}
+
+.nlm-fn-popover > .fg-popover-head {
+  padding: 0 0 10px 0 !important;
+  margin: 0 !important;
+  border-bottom: none !important;
+  gap: 8px !important;
+}
+
+.nlm-fn-popover .nlm-fn-title {
+  font-size: var(--ui-fs-title, 14px) !important;
+  font-weight: 600 !important;
+  color: var(--text-normal, #111827) !important;
+}
+
+.nlm-fn-num,
+.gb-note-slot-card .jn-sp-fn-num {
+  min-width: 20px !important;
+  height: 20px !important;
+  border-radius: 5px !important;
+  background: #f1f5f9 !important;
+  color: #475569 !important;
+  font-size: var(--ui-fs-micro) !important;
+  font-weight: 600 !important;
+}
+
+.nlm-fn-popover .nlm-fn-body {
+  padding: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 10px !important;
+}
+
+.nlm-fn-popover .nlm-fn-ip {
+  background: #f8fafc !important;
+  border: 1px solid #eef0f4 !important;
+  border-radius: 8px !important;
+  padding: 8px 10px !important;
+  min-height: 60px !important;
+}
+
+.nlm-fn-popover .nlm-fn-foot {
+  padding: 10px 0 0 0 !important;
+  margin: 0 !important;
+  border-top: 1px solid #f1f5f9 !important;
+  display: flex !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+}
+
+.nlm-fn-popover .nlm-fn-plus-btn {
+  border: none !important;
+  background: transparent !important;
+  color: #4b5563 !important;
+  padding: 4px 8px !important;
+  margin-left: -6px !important;
+  border-radius: var(--ui-radius-item) !important;
+  font-size: var(--ui-fs-caption) !important;
+  font-weight: 500 !important;
+}
+
+.nlm-fn-popover .nlm-fn-plus-btn:hover,
+.nlm-fn-popover .nlm-fn-plus-btn.is-active {
+  background: #f3f4f6 !important;
+  color: #111827 !important;
+}
+
+.nlm-fn-popover .nlm-fn-send-btn {
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 7px !important;
+  background: #e5e7eb !important;
+  color: #6b7280 !important;
+  border: none !important;
+  transition: background 120ms ease, color 120ms ease !important;
+}
+
+.nlm-fn-popover .nlm-fn-send-btn.is-ready {
+  background: #5046e5 !important;
+  color: #ffffff !important;
+}
+
+.nlm-fn-popover .nlm-fn-send-btn.is-ready:hover {
+  background: #4338ca !important;
+}
+
+body.theme-dark .nlm-fn-popover .nlm-fn-ip {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+body.theme-dark .nlm-fn-num,
+body.theme-dark .gb-note-slot-card .jn-sp-fn-num {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #d1d5db !important;
+}
+
+body.theme-dark .nlm-fn-popover .nlm-fn-foot {
+  border-top-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+body.theme-dark .nlm-fn-popover .nlm-fn-plus-btn {
+  color: #d1d5db !important;
+}
+
+body.theme-dark .nlm-fn-popover .nlm-fn-plus-btn:hover {
+  background: rgba(255, 255, 255, 0.08) !important;
+}
+
+/* ── Jenni 4-Step Inline Refine Result Card (See edits · Reasons · Follow-up · Complete/Undo) ── */
+.jenni-refine-running-box {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 54px;
+}
+
+.jenni-refine-running-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--ui-fs-body);
+  color: #374151;
+}
+
+.jenni-refine-stop-btn {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  border: 1px solid #d1d5db;
+  background: #ffffff;
+  color: #4b5563;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.jenni-refine-stop-btn:hover {
+  background: #f3f4f6;
+}
+
+.jenni-refine-result-card {
+  width: 100%;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: var(--ui-radius-card);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.09), 0 1px 3px rgba(15, 23, 42, 0.04);
+  overflow: hidden;
+}
+
+.jenni-refine-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.jenni-refine-result-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--ui-fs-body);
+  font-weight: 500;
+  color: #111827;
+}
+
+.jenni-refine-check-ico {
+  color: #16a34a;
+}
+
+.jenni-refine-result-head-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.jenni-refine-see-edits-btn {
+  padding: 4px 10px;
+  border-radius: 6px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #374151;
+  font-size: var(--ui-fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+  margin-right: 4px;
+  transition: background 120ms ease, border-color 120ms ease;
+}
+
+.jenni-refine-see-edits-btn:hover,
+.jenni-refine-see-edits-btn.is-active {
+  background: #f3f4f6;
+  border-color: #d1d5db;
+  color: #111827;
+}
+
+.jenni-refine-icon-btn {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #6b7280;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.jenni-refine-icon-btn:hover {
+  background: #f3f4f6;
+  color: #111827;
+}
+
+.jenni-refine-diff-box {
+  padding: 10px 14px;
+  background: #fafafa;
+  border-bottom: 1px solid #f1f5f9;
+  font-size: var(--ui-fs-body);
+  line-height: 1.6;
+  max-height: 160px;
+  overflow-y: auto;
+}
+
+.jenni-diff-del {
+  background: rgba(239, 68, 68, 0.14);
+  color: #b91c1c;
+  text-decoration: line-through;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+
+.jenni-diff-ins {
+  background: rgba(34, 197, 94, 0.14);
+  color: #15803d;
+  border-radius: 3px;
+  padding: 1px 2px;
+}
+
+.jenni-refine-reasons-section {
+  padding: 8px 14px;
+  border-bottom: 1px solid #f1f5f9;
+}
+
+.jenni-refine-reasons-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  margin-left: -8px;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  background: transparent;
+  color: #4b5563;
+  font-size: var(--ui-fs-caption);
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.jenni-refine-reasons-toggle:hover,
+.jenni-refine-reasons-toggle.is-open {
+  border-color: rgba(99, 102, 241, 0.25);
+  background: rgba(99, 102, 241, 0.04);
+  color: #374151;
+}
+
+.jenni-refine-reasons-list {
+  margin: 8px 0 2px;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--ui-fs-body);
+  color: #374151;
+  line-height: 1.45;
+}
+
+.jenni-refine-chips.is-result {
+  padding: 8px 14px 0;
+  margin-bottom: 0;
+}
+
+.jenni-refine-followup-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px 8px 14px;
+}
+
+/* Jenni bottom action card: 완료 / 근거 메모로 저장 / 실행 취소 */
+.jenni-refine-action-menu {
+  width: 248px;
+  background: #ffffff;
+  border: 1px solid #e5e7eb;
+  border-radius: var(--ui-radius-menu);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.1);
+  padding: 6px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.jenni-refine-action-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border: none;
+  border-radius: var(--ui-radius-item);
+  background: transparent;
+  color: #111827;
+  font-size: var(--ui-fs-body);
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}
+
+.jenni-refine-action-item:hover {
+  background: #f3f4f6;
+}
+
+.jenni-refine-action-item.is-primary {
+  background: #5046e5;
+  color: #ffffff;
+}
+
+.jenni-refine-action-item.is-primary:hover {
+  background: #4338ca;
+}
+
+.jenni-refine-action-item.is-saved {
+  color: #4f46e5;
+}
+
+body.theme-dark .jenni-refine-result-card,
+body.theme-dark .jenni-refine-action-menu {
+  background: #1f222a;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+
+body.theme-dark .jenni-refine-result-status,
+body.theme-dark .jenni-refine-reasons-list,
+body.theme-dark .jenni-refine-action-item {
+  color: #f3f4f6;
+}
+
+body.theme-dark .jenni-refine-result-head,
+body.theme-dark .jenni-refine-reasons-section,
+body.theme-dark .jenni-refine-diff-box {
+  border-color: rgba(255, 255, 255, 0.08);
+}
+
+body.theme-dark .jenni-refine-diff-box {
+  background: rgba(255, 255, 255, 0.03);
+}
+
+body.theme-dark .jenni-refine-see-edits-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+}
+
+/* ── 1:1 Sidebar-Matched Sections & Full-Width CTA inside Inline Note Popover ── */
+.nlm-fn-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.nlm-fn-section-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.nlm-fn-section-label {
+  font-size: var(--ui-fs-caption);
+  font-weight: 600;
+  color: #6b7280;
+}
+
+.nlm-fn-popover .nlm-fn-plus-btn {
+  border: 1px solid #e5e7eb !important;
+  background: #ffffff !important;
+  color: #374151 !important;
+  padding: 3px 8px !important;
+  margin-left: 0 !important;
+  border-radius: 6px !important;
+  font-size: var(--ui-fs-caption) !important;
+  font-weight: 500 !important;
+}
+
+.nlm-fn-popover .nlm-fn-plus-btn:hover,
+.nlm-fn-popover .nlm-fn-plus-btn.is-active {
+  background: #f3f4f6 !important;
+  border-color: #d1d5db !important;
+  color: #111827 !important;
+}
+
+.nlm-fn-cta-btn {
+  width: 100%;
+  height: 34px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  border-radius: 8px;
+  border: 1px solid #e5e7eb;
+  background: #ffffff;
+  color: #374151;
+  font-size: var(--ui-fs-body);
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.nlm-fn-cta-btn:hover {
+  background: #f9fafb;
+  border-color: #d1d5db;
+  color: #111827;
+}
+
+.nlm-fn-cta-btn.is-ready {
+  background: #5046e5;
+  border-color: #5046e5;
+  color: #ffffff;
+}
+
+.nlm-fn-cta-btn.is-ready:hover {
+  background: #4338ca;
+  border-color: #4338ca;
+}
+
+body.theme-dark .nlm-fn-section-label {
+  color: #9ca3af;
+}
+
+body.theme-dark .nlm-fn-popover .nlm-fn-plus-btn {
+  border-color: rgba(255, 255, 255, 0.12) !important;
+  background: rgba(255, 255, 255, 0.05) !important;
+  color: #e5e7eb !important;
+}
+
+body.theme-dark .nlm-fn-cta-btn {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #e5e7eb;
+}
+
+body.theme-dark .nlm-fn-cta-btn.is-ready {
+  background: #5b52f0;
+  border-color: #5b52f0;
+  color: #ffffff;
+}
+
+/* ── Memo Bullet ON/OFF Toggle (Obsidian-style strikethrough when excluded) ── */
+.io-dot-btn {
+  cursor: pointer;
+}
+
+.io-dot-btn:hover .io-dot {
+  transform: scale(1.22);
+  background: #5046e5;
+}
+
+.io-dot-btn.is-excluded .io-dot {
+  background: transparent;
+  border: 1.5px solid #9ca3af;
+  box-sizing: border-box;
+}
+
+.io-row.is-excluded .io-line-editor {
+  text-decoration: line-through;
+  color: #9ca3af;
+  opacity: 0.62;
+  transition: opacity 120ms ease, color 120ms ease;
+}
+
+body.theme-dark .io-row.is-excluded .io-line-editor {
+  color: #6b7280;
+}
+
+/* ── Left Context Sidebar Primary Action CTA ("이 근거로 다듬기") ── */
+.jn-sp-btn.is-gen.is-primary-cta {
+  background: rgba(80, 70, 229, 0.08) !important;
+  border: 1px solid rgba(80, 70, 229, 0.26) !important;
+  color: #4f46e5 !important;
+  font-size: var(--ui-fs-body) !important;
+  font-weight: 600 !important;
+  transition: background 140ms ease, border-color 140ms ease, color 140ms ease !important;
+}
+
+.jn-sp-btn.is-gen.is-primary-cta:hover {
+  background: #5046e5 !important;
+  border-color: #5046e5 !important;
+  color: #ffffff !important;
+}
+
+body.theme-dark .jn-sp-btn.is-gen.is-primary-cta {
+  background: rgba(129, 140, 248, 0.14) !important;
+  border-color: rgba(129, 140, 248, 0.34) !important;
+  color: #c4b5fd !important;
+}
+
+body.theme-dark .jn-sp-btn.is-gen.is-primary-cta:hover {
+  background: #5b52f0 !important;
+  border-color: #5b52f0 !important;
+  color: #ffffff !important;
+}
+
+/* ==========================================================================
+   VibeDocStudio Unified Inline Surface System (Brand Indigo Signature)
+   Unifies: Citation Card · Context Popover · AI Edit / Refine · Comment Popover
+   ========================================================================== */
+body {
+  --vds-card-bg: #ffffff;
+  --vds-card-border: #e2e5ec;
+  --vds-card-radius: 12px;
+  --vds-card-shadow: 0 6px 20px rgba(15, 23, 42, 0.07), 0 1px 2px rgba(15, 23, 42, 0.04);
+  --vds-subbox-bg: #f8fafc;
+  --vds-subbox-border: #eef0f5;
+  --vds-charcoal: var(--brand-primary, #5b5bf6);
+  --vds-charcoal-hover: var(--brand-primary-hover, #4b4be4);
+  --vds-charcoal-fg: #ffffff;
+  --vds-charcoal-soft: var(--brand-primary-soft, rgba(91, 91, 246, 0.1));
+  --vds-charcoal-soft-border: var(--brand-primary-border, rgba(91, 91, 246, 0.28));
+}
+
+body.theme-dark {
+  --vds-card-bg: #1e2028;
+  --vds-card-border: rgba(255, 255, 255, 0.12);
+  --vds-card-shadow: 0 10px 28px rgba(0, 0, 0, 0.42), 0 1px 2px rgba(0, 0, 0, 0.3);
+  --vds-subbox-bg: rgba(255, 255, 255, 0.04);
+  --vds-subbox-border: rgba(255, 255, 255, 0.08);
+  --vds-charcoal: var(--brand-primary, #6366f1);
+  --vds-charcoal-hover: var(--brand-primary-hover, #4f46e5);
+  --vds-charcoal-fg: #ffffff;
+  --vds-charcoal-soft: rgba(129, 140, 248, 0.16);
+  --vds-charcoal-soft-border: rgba(129, 140, 248, 0.34);
+}
+
+/* 1. Unified Outer Card Shell across all 4 inline modals */
+.nlm-fn-popover,
+.gb-note-slot-card,
+.jenni-refine-wide-box,
+.jenni-refine-result-card,
+.fg-popover,
+.jenni-cit-popover {
+  background: var(--vds-card-bg) !important;
+  border: 1px solid var(--vds-card-border) !important;
+  border-radius: var(--vds-card-radius) !important;
+  box-shadow: var(--vds-card-shadow) !important;
+}
+
+.nlm-fn-popover,
+.gb-note-slot-card,
+.jenni-refine-wide-box {
+  padding: 14px 16px !important;
+}
+
+.jenni-refine-wide-box:focus-within {
+  border-color: #cbd5e1 !important;
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.09), 0 0 0 2px rgba(24, 24, 27, 0.06) !important;
+}
+
+/* 2. Unified Inner Sub-boxes (Citation Excerpt · Context Memo · AI Edit Diff) */
+.nlm-fn-popover .nlm-fn-ip,
+.jenni-refine-diff-box,
+.jn-cit-excerpt-box {
+  background: var(--vds-subbox-bg) !important;
+  border: 1px solid var(--vds-subbox-border) !important;
+  border-radius: 8px !important;
+}
+
+/* 3. Unified Secondary Controls (+ 자료 추가 · 웹 · 라이브러리 · See edits) */
+.jenni-refine-plus-btn,
+.jenni-refine-toggle-pill,
+.jenni-refine-see-edits-btn,
+.nlm-fn-popover .nlm-fn-plus-btn {
+  height: 26px !important;
+  border-radius: 6px !important;
+  border: 1px solid var(--vds-card-border) !important;
+  font-size: var(--ui-fs-caption) !important;
+}
+
+.jenni-refine-toggle-pill.is-on,
+.jenni-refine-plus-btn.is-active,
+.nlm-fn-popover .nlm-fn-plus-btn.is-active {
+  background: var(--vds-charcoal-soft) !important;
+  border-color: var(--vds-charcoal-soft-border) !important;
+  color: var(--vds-charcoal) !important;
+}
+
+/* 4. Unified Dark Charcoal Primary Send / Accept / Action Buttons (8px rounded square) */
+.jenni-refine-send-btn,
+.nlm-fn-popover .nlm-fn-send-btn,
+.fg-reply-send {
+  width: 28px !important;
+  height: 28px !important;
+  border-radius: 8px !important;
+  background: #e4e4e7 !important;
+  color: #71717a !important;
+  border: none !important;
+  transition: background 130ms ease, color 130ms ease !important;
+}
+
+.jenni-refine-send-btn.is-ready,
+.nlm-fn-popover .nlm-fn-send-btn.is-ready,
+.fg-reply-send:not(:disabled) {
+  background: var(--vds-charcoal) !important;
+  color: var(--vds-charcoal-fg) !important;
+  cursor: pointer !important;
+}
+
+.jenni-refine-send-btn.is-ready:hover,
+.nlm-fn-popover .nlm-fn-send-btn.is-ready:hover,
+.fg-reply-send:not(:disabled):hover {
+  background: var(--vds-charcoal-hover) !important;
+}
+
+.jenni-refine-action-item.is-primary,
+.cm-ghost-accept,
+.gb-submit-btn.is-ready {
+  background: var(--vds-charcoal) !important;
+  color: var(--vds-charcoal-fg) !important;
+  border-color: var(--vds-charcoal) !important;
+}
+
+.jenni-refine-action-item.is-primary:hover,
+.cm-ghost-accept:hover,
+.gb-submit-btn.is-ready:hover {
+  background: var(--vds-charcoal-hover) !important;
+}
+
+/* Left Context Sidebar CTA: calm ribbon-gray tone (no loud hover shift) */
+.jn-sp-btn.is-gen.is-primary-cta {
+  background: var(--background-secondary, #f6f6f6) !important;
+  border: 1px solid var(--background-modifier-border, #e5e7eb) !important;
+  color: var(--text-normal, #18181b) !important;
+}
+
+.jn-sp-btn.is-gen.is-primary-cta:hover {
+  background: var(--background-modifier-hover, #ececef) !important;
+  border-color: var(--background-modifier-border-hover, #d4d4d8) !important;
+  color: var(--text-normal, #18181b) !important;
+}
+
+/* Sticky CTA inside expanded Context scroll area: hugs content when short, sticks to bottom when overflowing */
+.jn-sp-exp-foot.is-sticky-foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 6;
+  margin-top: 12px;
+  padding: 10px 0 8px;
+  background: var(--jenni-surface, #ffffff);
+}
+
+/* Refine preset icons & badges: calm slate-charcoal instead of Jenni neon purple */
+.jenni-refine-preset-ico,
+.jenni-refine-action-item.is-saved {
+  color: #52525b !important;
+}
+
+.jenni-refine-reasons-toggle.is-open,
+.jenni-refine-reasons-toggle:hover {
+  border-color: var(--vds-charcoal-soft-border) !important;
+  background: var(--vds-charcoal-soft) !important;
+  color: var(--vds-charcoal) !important;
+}
+
+body.theme-dark .jenni-refine-send-btn:not(.is-ready),
+body.theme-dark .nlm-fn-popover .nlm-fn-send-btn:not(.is-ready) {
+  background: rgba(255, 255, 255, 0.1) !important;
+  color: #71717a !important;
+}
+
+body.theme-dark .jenni-refine-preset-ico {
+  color: #a1a1aa !important;
 }

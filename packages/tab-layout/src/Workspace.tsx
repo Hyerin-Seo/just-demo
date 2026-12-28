@@ -1,5 +1,7 @@
 import {
   Fragment,
+  createContext,
+  memo,
   useEffect,
   useRef,
   useState,
@@ -26,6 +28,7 @@ export interface ViewContext {
 
 export interface WorkspaceProps {
   model: LayoutModel;
+  /** Pass the same function every time: tabs are drawn again only when `ctx` or this function changes. */
   renderView: (ctx: ViewContext) => ReactNode;
   getTitle: (view: ViewState) => string;
   /** Icon shown in the tab header; Obsidian hides it for markdown notes. */
@@ -35,6 +38,37 @@ export interface WorkspaceProps {
   acceptExternalDrag?: (types: readonly string[]) => boolean;
   onExternalDrop?: (dt: DataTransfer, target: { groupId: string; zone: DockZone; index?: number }) => void;
 }
+
+/**
+ * False inside a tab that is behind another one. Hidden tabs stay mounted (cursor, undo and scroll survive),
+ * so hooks that follow outside state should stand still while this is false and catch up when it turns true.
+ */
+export const TabVisibleContext = createContext(true);
+
+interface TabLeafProps extends ViewContext {
+  renderView: (ctx: ViewContext) => ReactNode;
+}
+
+const sameValues = (a: object, b: object) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((k) => (a as Record<string, unknown>)[k] === (b as Record<string, unknown>)[k]);
+};
+
+/** What one tab shows. A hidden tab is drawn again only when it shows something else. */
+const TabLeaf = memo(
+  function TabLeaf({ renderView, tab, group, visible, focused }: TabLeafProps) {
+    // A tab that was never on screen (restored from the last visit) is not built until it is first shown.
+    const [seen, setSeen] = useState(visible);
+    if (visible && !seen) setSeen(true);
+    if (!visible && !seen) return null;
+    return <TabVisibleContext.Provider value={visible}>{renderView({ tab, group, visible, focused })}</TabVisibleContext.Provider>;
+  },
+  (a, b) =>
+    a.visible === b.visible &&
+    a.focused === b.focused &&
+    a.renderView === b.renderView &&
+    (b.visible ? a.tab === b.tab && a.group === b.group : sameValues(a.tab.view, b.tab.view)),
+);
 
 interface DropPreview {
   rect: { left: number; top: number; width: number; height: number };
@@ -445,7 +479,7 @@ function TabGroupView(p: {
                 if (!isModEvent(e as unknown as MouseEvent)) model.activateTab(tab.id);
               }}
             >
-              {props.renderView({ tab, group, visible, focused: active && visible })}
+              <TabLeaf renderView={props.renderView} tab={tab} group={group} visible={visible} focused={active && visible} />
             </div>
           );
         })}

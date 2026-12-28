@@ -13,6 +13,7 @@
 
 import type { DropPosition, NodeId, OutlineNode } from "@vibe/outliner/core";
 import { openMenu, openSuggest, notice } from "@just-demo/ui";
+import type { TFile } from "@just-demo/vault";
 import { openFile, vault } from "../app/store";
 import { readOutlineText, writeOutlineText } from "./outline-document";
 
@@ -65,20 +66,68 @@ function persistSavedMirrors() {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* index: which bullets live where                                      */
+/* ------------------------------------------------------------------ */
+
+function collectIds(list: OutlineNode[], out = new Set<NodeId>()): Set<NodeId> {
+  for (const n of list) {
+    out.add(n.id);
+    if (n.children.length) collectIds(n.children, out);
+  }
+  return out;
+}
+
+/** Bullet IDs per outline file, read again only when that file's text changed. */
+const outlineIdsByFile = new WeakMap<TFile, { text: string; ids: Set<NodeId> }>();
+function outlineIds(f: TFile): Set<NodeId> {
+  const text = vault.read(f);
+  const hit = outlineIdsByFile.get(f);
+  if (hit && hit.text === text) return hit.ids;
+  const { project } = readOutlineText(text, f.basename);
+  const ids = collectIds(project?.rootNodes ?? []);
+  outlineIdsByFile.set(f, { text, ids });
+  return ids;
+}
+
+/** Bullet IDs per tree. Trees are never changed in place, so the array itself is the key. */
+const idsByRoots = new WeakMap<OutlineNode[], Set<NodeId>>();
+function scaffoldIds(roots: OutlineNode[]): Set<NodeId> {
+  let ids = idsByRoots.get(roots);
+  if (!ids) idsByRoots.set(roots, (ids = collectIds(roots)));
+  return ids;
+}
+
+/** Outline files in the vault; null after a change that may have altered the list or a file's text. */
+let outlineFiles: TFile[] | null = null;
+const listOutlineFiles = () => (outlineFiles ??= vault.getFiles().filter((f) => f.extension === "outline"));
+
+/** Number of locations per bullet. Every row asks for its own, so it is counted once for all of them. */
+let counts: { scaffolds: Array<[string, OutlineNode[]]>; byId: Map<NodeId, number> } | null = null;
+
+function mirrorCounts(): Map<NodeId, number> {
+  if (
+    counts &&
+    counts.scaffolds.length === scaffoldBindings.size &&
+    counts.scaffolds.every(([path, roots]) => scaffoldBindings.get(path)?.getRoots() === roots)
+  )
+    return counts.byId;
+  const byId = new Map<NodeId, number>();
+  const add = (id: NodeId) => byId.set(id, (byId.get(id) ?? 0) + 1);
+  for (const f of listOutlineFiles()) outlineIds(f).forEach(add);
+  const scaffolds = [...scaffoldBindings].map(([path, b]): [string, OutlineNode[]] => [path, b.getRoots()]);
+  for (const [, roots] of scaffolds) scaffoldIds(roots).forEach(add);
+  for (const [path, entries] of savedScaffoldMirrors) {
+    if (scaffoldBindings.has(path) || !vault.getFileByPath(path)) continue;
+    new Set(entries.map((e) => e.id)).forEach(add);
+  }
+  counts = { scaffolds, byId };
+  return byId;
+}
+
 function allOutlineNodeIds(): Set<NodeId> {
   const ids = new Set<NodeId>();
-  for (const f of vault.getFiles()) {
-    if (f.extension !== "outline") continue;
-    const { project } = readOutlineText(vault.read(f), f.basename);
-    if (!project) continue;
-    const walk = (list: OutlineNode[]) => {
-      for (const n of list) {
-        ids.add(n.id);
-        if (n.children.length) walk(n.children);
-      }
-    };
-    walk(project.rootNodes);
-  }
+  for (const f of listOutlineFiles()) outlineIds(f).forEach((id) => ids.add(id));
   return ids;
 }
 
@@ -97,6 +146,7 @@ export function saveScaffoldMirrorIds(mdPath: string, roots: OutlineNode[]): voi
   walk(roots);
   if (entries.length > 0) savedScaffoldMirrors.set(mdPath, entries);
   else savedScaffoldMirrors.delete(mdPath);
+  counts = null;
   persistSavedMirrors();
 }
 
@@ -125,6 +175,8 @@ export function subscribeMirrors(fn: () => void): () => void {
 // Also notify mirror subscribers when vault `.outline` files are created/modified/deleted.
 vault.subscribe((e) => {
   if (e.type === "create" || e.type === "delete" || e.type === "rename" || (e.type === "modify" && e.file.extension === "outline")) {
+    outlineFiles = null;
+    counts = null;
     emitChange();
   }
 });
@@ -132,21 +184,15 @@ vault.subscribe((e) => {
 /** Register a mounted ScaffoldSidebar so it participates in Workflowy Mirror counts & live sync. */
 export function registerScaffoldMirrorBinding(binding: ScaffoldBinding): () => void {
   scaffoldBindings.set(binding.path, binding);
+  counts = null;
   emitChange();
   return () => {
     if (scaffoldBindings.get(binding.path) === binding) {
       scaffoldBindings.delete(binding.path);
+      counts = null;
       emitChange();
     }
   };
-}
-
-function treeContainsId(nodes: OutlineNode[], id: NodeId): boolean {
-  for (const n of nodes) {
-    if (n.id === id) return true;
-    if (n.children.length && treeContainsId(n.children, id)) return true;
-  }
-  return false;
 }
 
 function collectNodesById(nodes: OutlineNode[], out = new Map<NodeId, OutlineNode>()): Map<NodeId, OutlineNode> {
@@ -184,16 +230,14 @@ export function cloneSubtreeFreshIds(node: OutlineNode): OutlineNode {
 export function getMirrorLocations(nodeId: NodeId): MirrorLocation[] {
   const locs: MirrorLocation[] = [];
 
-  for (const f of vault.getFiles()) {
-    if (f.extension !== "outline") continue;
-    const { project } = readOutlineText(vault.read(f), f.basename);
-    if (project && treeContainsId(project.rootNodes, nodeId)) {
+  for (const f of listOutlineFiles()) {
+    if (outlineIds(f).has(nodeId)) {
       locs.push({ path: f.path, label: `${f.basename}.outline`, kind: "outline" });
     }
   }
 
   for (const [path, binding] of scaffoldBindings.entries()) {
-    if (treeContainsId(binding.getRoots(), nodeId)) {
+    if (scaffoldIds(binding.getRoots()).has(nodeId)) {
       const f = vault.getFileByPath(path);
       locs.push({ path, label: `${f ? f.basename : path} (스캐폴드)`, kind: "scaffold" });
     }
@@ -213,7 +257,7 @@ export function getMirrorLocations(nodeId: NodeId): MirrorLocation[] {
 
 /** Workflowy mirror count for `nodeId` (2+ renders the diamond ◆ bullet). */
 export function getMirrorCount(nodeId: NodeId): number {
-  return getMirrorLocations(nodeId).length;
+  return mirrorCounts().get(nodeId) ?? 0;
 }
 
 /** Open a quick-jump picker showing every location where `nodeId` is mirrored ("See them"). */
@@ -295,6 +339,11 @@ export function propagateMirrorUpdate(sourcePath: string, sourceRoots: OutlineNo
     // 1. Sync to all other `.outline` files in the vault.
     for (const f of vault.getFiles()) {
       if (f.extension !== "outline" || f.path === sourcePath) continue;
+      // Most files share no bullet with the edited one: skip them without reading.
+      const ids = outlineIds(f);
+      let shared = false;
+      for (const id of sourceMap.keys()) if (ids.has(id)) { shared = true; break; }
+      if (!shared) continue;
       const { project } = readOutlineText(vault.read(f), f.basename);
       if (!project) continue;
       const res = replaceMirroredNodesInTree(project.rootNodes, sourceMap);

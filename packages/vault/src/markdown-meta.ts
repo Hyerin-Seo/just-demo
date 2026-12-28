@@ -102,9 +102,11 @@ export function parseHeadings(text: string): HeadingRef[] {
   const out: HeadingRef[] = [];
   const re = /^(#{1,6})[ \t]+(.+?)[ \t]*#*[ \t]*$/gm;
   let m: RegExpExecArray | null;
+  let line = 0;
+  let counted = 0;
   while ((m = re.exec(text))) {
     if (inRanges(skip, m.index)) continue;
-    const line = text.slice(0, m.index).split("\n").length - 1;
+    for (; counted < m.index; counted++) if (text.charCodeAt(counted) === 10) line++;
     out.push({ level: m[1].length, text: m[2], line, from: m.index });
   }
   return out;

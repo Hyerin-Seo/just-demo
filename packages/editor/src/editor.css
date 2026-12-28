@@ -868,29 +868,83 @@
   font-size: var(--font-ui-smaller);
   color: var(--text-muted);
 }
-/* "/" menu rows: glyph + label on one line; the section name above them */
+/* "/" menu rows: Image 3 (.menu) scale (13px body / 12px section / 8px radius) + Jenni indigo selection */
+.cm-tooltip.cm-tooltip-autocomplete:has(li.mod-slash) {
+  background: var(--menu-background, #ffffff);
+  border: 1px solid var(--menu-border-color, #e5e7eb);
+  border-radius: var(--menu-radius, 8px);
+  box-shadow: var(--shadow-s, 0 8px 24px rgba(15, 23, 42, 0.1));
+  padding: var(--menu-padding, 6px);
+}
+.cm-tooltip.cm-tooltip-autocomplete:has(li.mod-slash) > ul {
+  min-width: 216px;
+  max-height: 340px;
+}
 .cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash {
   flex-direction: row;
   align-items: center;
-  gap: 10px;
-  font-size: var(--font-ui-medium);
+  gap: 8px;
+  min-height: 30px;
+  padding: 6px 8px !important;
+  border-radius: var(--radius-s, 5px);
+  font-size: var(--font-ui-small, 13px);
+  font-weight: 400;
+  line-height: 1.35;
+  color: var(--text-normal, #111827);
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash[aria-selected] {
+  background: var(--brand-primary, #5b5bf6);
+  color: #ffffff;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash[aria-selected] .cm-slash-glyph {
+  color: #ffffff;
+}
+.cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash[aria-selected] .cm-completionMatchedText {
+  color: #ffffff;
+  text-decoration: underline;
 }
 .cm-slash-glyph {
-  width: 22px;
+  width: 18px;
+  height: 18px;
   flex: none;
-  text-align: center;
-  color: var(--text-muted);
-  font-size: var(--font-ui-smaller);
-  font-weight: var(--font-semibold);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--text-muted, #4b5563);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}
+.cm-slash-glyph svg {
+  width: 15px;
+  height: 15px;
 }
 .cm-tooltip.cm-tooltip-autocomplete completion-section {
   display: list-item;
   list-style: none;
-  padding: 6px 10px 2px;
+  padding: 6px 8px 3px;
   border: 0;
   opacity: 1;
-  color: var(--text-faint);
-  font-size: var(--font-ui-smaller);
+  color: var(--text-faint, #9ca3af);
+  font-size: var(--font-ui-smaller, 12px);
+  font-weight: 500;
+}
+body.theme-dark .cm-tooltip.cm-tooltip-autocomplete:has(li.mod-slash) {
+  background: var(--menu-background, #1f222a);
+  border-color: var(--menu-border-color, rgba(255, 255, 255, 0.12));
+}
+body.theme-dark .cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash {
+  color: var(--text-normal, #f3f4f6);
+}
+body.theme-dark .cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash .cm-slash-glyph {
+  color: var(--text-muted, #9ca3af);
+}
+body.theme-dark .cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash[aria-selected] {
+  background: var(--brand-primary, #6366f1);
+  color: #ffffff;
+}
+body.theme-dark .cm-tooltip.cm-tooltip-autocomplete > ul > li.mod-slash[aria-selected] .cm-slash-glyph {
+  color: #ffffff;
 }
 .cm-completionMatchedText {
   text-decoration: none;

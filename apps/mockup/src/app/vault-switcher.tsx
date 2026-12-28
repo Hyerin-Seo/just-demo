@@ -4,7 +4,7 @@
  * Behaviour follows https://obsidian.md/help/manage-vaults and Obsidian 1.15's own code
  * (app.js `workspace-sidedock-vault-profile`, starter.js `recent-vaults` / `open-vault-options`).
  */
-import { useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { ArrowLeft, ChevronsUpDown, CircleHelp, Copy, MoreVertical, Pencil, Settings as SettingsIcon, Vault as VaultIcon, X } from "lucide-react";
 import { Vault } from "@just-demo/vault";
 import { importAttachments } from "@just-demo/editor";
@@ -47,15 +47,17 @@ function openVault(entry: VaultEntry) {
 
 /* ---------------- vault profile ---------------- */
 
-function useVaultVersion() {
-  return useSyncExternalStore(
-    (fn) => vault.subscribe(fn),
-    () => vault.version,
-  );
-}
+/** The two counts only change when a file or folder is added, moved or removed. */
+let structure = 0;
+const followStructure = (fn: () => void) =>
+  vault.subscribe((e) => {
+    if (e.type === "modify") return;
+    structure++;
+    fn();
+  });
 
-export function VaultProfile({ onOpenSettings }: { onOpenSettings: () => void }) {
-  useVaultVersion();
+export const VaultProfile = memo(function VaultProfile({ onOpenSettings }: { onOpenSettings: () => void }) {
+  useSyncExternalStore(followStructure, () => structure);
   const [menuOpen, setMenuOpen] = useState(false);
   const files = vault.getFiles().filter((f) => !f.path.startsWith(".")).length;
   const folders = vault.getAllFolders().filter((f) => !f.path.startsWith(".")).length;
@@ -95,7 +97,7 @@ export function VaultProfile({ onOpenSettings }: { onOpenSettings: () => void })
       </div>
     </div>
   );
-}
+});
 
 /* ---------------- Manage vaults (starter screen) ---------------- */
 

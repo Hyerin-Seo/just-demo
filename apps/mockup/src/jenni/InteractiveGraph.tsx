@@ -1,7 +1,7 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronRight, Maximize2, Minimize2, Network, RotateCcw, X } from "lucide-react";
 import { cx } from "@just-demo/ui";
-import { openFile, vault } from "../app/store";
+import { openFile, useLive, vault } from "../app/store";
 
 interface GraphNode {
   id: string;
@@ -22,7 +22,7 @@ interface GraphEdge {
 
 function useVaultVersion() {
   const versionRef = useRef(0);
-  return useSyncExternalStore(
+  return useLive(
     useCallback((fn: () => void) => {
       let timer: number | null = null;
       const off = vault.subscribe((e) => {
@@ -125,7 +125,14 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const containerRef = useRef<HTMLDivElement>(null);
 
-  const data = useMemo(() => buildGraphData(activePath, mode), [activePath, mode, version, resetNonce]);
+  const built = useMemo(() => buildGraphData(activePath, mode), [activePath, mode, version]);
+  // An edit that leaves notes and links as they were keeps the settled graph instead of starting it again.
+  const signature = useMemo(
+    () => JSON.stringify([mode, built.nodes.map((n) => [n.id, n.label, n.isCurrent]), built.edges]),
+    [built, mode],
+  );
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const data = useMemo(() => built, [signature, resetNonce]);
   const simRef = useRef<{
     nodes: GraphNode[];
     edges: GraphEdge[];
@@ -219,7 +226,10 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
       raf = requestAnimationFrame(tick);
     };
 
+    let hidden = false;
     const resize = () => {
+      hidden = !container.clientWidth;
+      if (hidden) return; // tab behind another one: drawn again when it comes back
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       width = container.clientWidth || 200;
       height = container.clientHeight || 190;
@@ -265,7 +275,7 @@ function InteractiveGraphCanvas({ activePath, mode, expanded = false, resetNonce
 
     function tick() {
       raf = 0;
-      if (!ctx) return;
+      if (!ctx || hidden) return;
       const s = simRef.current;
       const nodes = s.nodes;
       const edges = s.edges;

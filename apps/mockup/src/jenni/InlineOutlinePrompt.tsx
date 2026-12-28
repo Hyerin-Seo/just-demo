@@ -24,6 +24,8 @@ interface OutlineBullet {
   depth: number;
   text: string;
   collapsed?: boolean;
+  /** When true, bullet is toggled OFF (strikethrough, excluded from AI generation). Serialized as `- [x] `. */
+  excluded?: boolean;
 }
 
 let bulletSeq = 1;
@@ -42,13 +44,14 @@ function parseMemoToBullets(memo: string): OutlineBullet[] {
     const indentStr = indentMatch?.[1] ?? "";
     const spaces = indentStr.replace(/\t/g, "  ").length;
     const depth = Math.min(5, Math.floor(spaces / 2));
-    const cleaned = raw
-      .slice(indentStr.length)
-      .replace(/^[-*•]\s*(?:\[[ xX]\]\s*)?/, "");
+    const rawAfterIndent = raw.slice(indentStr.length);
+    const excluded = /^[-*•]\s*\[[xX]\]\s*/.test(rawAfterIndent);
+    const cleaned = rawAfterIndent.replace(/^[-*•]\s*(?:\[[ xX]\]\s*)?/, "");
     out.push({
       id: nextBulletId(),
       depth,
       text: cleaned,
+      excluded,
     });
   }
   return out.length > 0 ? out : [{ id: nextBulletId(), depth: 0, text: "" }];
@@ -56,7 +59,7 @@ function parseMemoToBullets(memo: string): OutlineBullet[] {
 
 function serializeBulletsToMemo(items: OutlineBullet[]): string {
   return items
-    .map((b) => `${"  ".repeat(Math.max(0, b.depth))}- ${b.text}`)
+    .map((b) => `${"  ".repeat(Math.max(0, b.depth))}- ${b.excluded ? "[x] " : ""}${b.text}`)
     .join("\n");
 }
 
@@ -482,7 +485,12 @@ export const InlineOutlinePrompt = forwardRef<InlineOutlinePromptHandle, InlineO
           return (
           <div
             key={item.id}
-            className={cx("io-row", focusedId === item.id && "is-focused", isSelected && "is-selected")}
+            className={cx(
+              "io-row",
+              focusedId === item.id && "is-focused",
+              isSelected && "is-selected",
+              item.excluded && "is-excluded",
+            )}
             style={{ paddingLeft: `${item.depth * 18}px` }}
             onMouseDown={(e) => {
               if (e.button !== 0) return;
@@ -522,18 +530,29 @@ export const InlineOutlinePrompt = forwardRef<InlineOutlinePromptHandle, InlineO
                 "io-dot-btn",
                 hasChildren && "is-parent",
                 hasChildren && item.collapsed && "is-collapsed",
+                item.excluded && "is-excluded",
               )}
-              title={hasChildren ? (item.collapsed ? "하위 불릿 펼치기" : "하위 불릿 접기") : "항목"}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => {
-                if (!hasChildren) {
+              title={
+                item.text.trim()
+                  ? item.excluded
+                    ? "꺼짐 (제외됨) — 클릭해서 다시 포함"
+                    : "켜짐 (근거에 포함) — 클릭해서 제외 (취소선)"
+                  : "항목"
+              }
+              aria-pressed={!item.excluded}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+              }}
+              onClick={(e) => {
+                e.stopPropagation();
+                if (!item.text.trim()) {
                   setFocusedId(item.id);
                   editorRefs.current.get(item.id)?.focusEnd();
                   return;
                 }
-                setBullets((prev) =>
-                  prev.map((b, i) => (i === index ? { ...b, collapsed: !b.collapsed } : b)),
-                );
+                const updated = bullets.map((b, i) => (i === index ? { ...b, excluded: !b.excluded } : b));
+                commit(updated);
               }}
             >
               <span className="io-dot" />

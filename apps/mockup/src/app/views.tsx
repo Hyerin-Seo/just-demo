@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef } from "react";
 import { FileOutput, ArrowLeft, ArrowRight, BookOpen, EllipsisVertical, FilePlus2, FolderInput, Link, ListFilter, Pencil, PanelLeft, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye } from "lucide-react";
 import { MarkdownView, embedFor, type ViewMode } from "@just-demo/editor";
 import { OutlineLeaf } from "../outline/OutlineLeaf";
@@ -8,7 +8,7 @@ import { toOutlineText } from "@vibe/outliner/core";
 import type { ViewContext } from "@just-demo/tab-layout";
 import { dirname } from "@just-demo/vault";
 import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui";
-import { activeEditor, createNewNote, explorer, getWritingTab, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useStore, vault } from "./store";
+import { activeEditor, createNewNote, explorer, getWritingTab, layout, openLinkText, openSearch, setTabMode, settings, tabRequests, ui, useLive, useStore, vault } from "./store";
 import { formatHotkey, openQuickSwitcher } from "./commands";
 import {
   EditorReferencesSection,
@@ -29,7 +29,7 @@ import { useInlineGhost } from "../jenni/useInlineGhost";
 
 function useVaultStructureVersion() {
   const versionRef = useRef(0);
-  return useSyncExternalStore(
+  return useLive(
     useCallback(
       (fn: () => void) =>
         vault.subscribe((e) => {
@@ -117,15 +117,18 @@ export function LeafView({ ctx }: { ctx: ViewContext }) {
   );
 }
 
+const useCloseScaffold = (tabId: string) => useCallback(() => layout.updateViewState(tabId, { scaffoldOpen: false }), [tabId]);
+
 function OutlineTabLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
   const scaffoldOpen = ctx.tab.view.scaffoldOpen !== false;
+  const closeScaffold = useCloseScaffold(ctx.tab.id);
   return (
     <div className="jenni-md-shell">
       <ScaffoldSidebar
         path={path}
         hideOutline
         open={scaffoldOpen}
-        onClose={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: false })}
+        onClose={closeScaffold}
       />
       <div className="jenni-md-main">
         {!scaffoldOpen && (
@@ -160,12 +163,13 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
   const shellRef = useRef<HTMLDivElement>(null);
   useInlineGhost(path, ctx.focused);
   const scaffoldOpen = ctx.tab.view.scaffoldOpen !== false;
+  const closeScaffold = useCloseScaffold(ctx.tab.id);
   return (
     <div className="jenni-md-shell" ref={shellRef}>
       <ScaffoldSidebar
         path={path}
         open={scaffoldOpen}
-        onClose={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: false })}
+        onClose={closeScaffold}
       />
       <div className={cx("jenni-md-main", isSectionZoomed && "is-section-zoomed")}>
         {!scaffoldOpen && (

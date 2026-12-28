@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AtSign,
   ChevronDown,
@@ -10,11 +10,11 @@ import {
   X,
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
-import { activeEditor, getWritingTab, layout, openFile, settings, ui, useStore, vault } from "../app/store";
+import { activeEditor, getWritingTab, layout, openFile, settings, ui, useStore, vault, useLayoutState } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
 import { openNewCommentPopover } from "./comments-store";
-import { findSlotForLine, slotMemoStore } from "./slot-memo-store";
+import { findSlotsInRange, slotMemoStore } from "./slot-memo-store";
 import { triggerGhostAtCursor } from "./useInlineGhost";
 
 /**
@@ -48,10 +48,14 @@ export function EditorPromptTrigger() {
       <button
         type="button"
         className="jenni-inline-suggest-btn"
-        title="현재 커서 줄에 재료·메모를 모아 빈칸 채우기 (Alt+\)"
-        onClick={() => window.dispatchEvent(new CustomEvent("jenni:open-slot-fill"))}
+        title={
+          j.noteFlowVariant === "v1"
+            ? "이어쓰기 (Alt+\\) — 바로 고스트 제안 후 메모로 방향 지정"
+            : "이어쓰기 (Alt+\\) — 메모가 없으면 근거 1줄 입력 후 생성"
+        }
+        onClick={() => triggerGhostAtCursor()}
       >
-        <span>빈칸 채우기</span>
+        <span>이어쓰기</span>
       </button>
     </div>
   );
@@ -63,7 +67,7 @@ export function EditorPromptTrigger() {
  */
 export function PromptDrawerPanel() {
   const j = useStore(jenniUi);
-  const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
+  const layoutState = useLayoutState();
   void layoutState;
 
   const activePath = getWritingTab()?.view.path ?? "";
@@ -440,40 +444,53 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       {(() => {
         const activePath = getWritingTab()?.view.path ?? "";
         const view = activeEditor.api?.getEditorView();
-        const lineNo = view ? view.state.doc.lineAt(view.state.selection.main.from).number : 0;
-        const matchedSlot = activePath ? findSlotForLine(activePath, lineNo, bar.text) : null;
-        if (matchedSlot) {
-          return (
+        const sel = view?.state.selection.main;
+        const startLine = view && sel ? view.state.doc.lineAt(sel.from).number : 0;
+        const endLine = view && sel ? view.state.doc.lineAt(sel.to).number : startLine;
+        const matchedSlots = activePath
+          ? findSlotsInRange(activePath, startLine, endLine, bar.text)
+          : [];
+        return (
+          <>
             <button
               type="button"
               className="jenni-sel-btn"
-              title="좌측 Notes 탭에서 이 문장의 아웃라인 메모를 열어 수정·재생성"
+              title="선택한 블록에 대한 근거·자료를 Context에 기록"
               onClick={() => {
                 jenniUi.set({ selectionBar: null });
-                slotMemoStore.set({ activeSlotId: matchedSlot.id });
                 window.dispatchEvent(
-                  new CustomEvent("jenni:open-note-detail", {
-                    detail: { slotId: matchedSlot.id, path: activePath },
+                  new CustomEvent("jenni:open-slot-fill", {
+                    detail: {
+                      lineNo: endLine || startLine || undefined,
+                      mode: "note",
+                      includedSlotIds: matchedSlots.map((sl) => sl.id),
+                    },
                   }),
                 );
               }}
             >
-              <span>메모 열기</span>
+              <span>Context 추가</span>
             </button>
-          );
-        }
-        return (
-          <button
-            type="button"
-            className="jenni-sel-btn"
-            title="이 위치에 재료·메모를 모아 빈칸 채우기 (Alt+\)"
-            onClick={() => {
-              jenniUi.set({ selectionBar: null });
-              window.dispatchEvent(new CustomEvent("jenni:open-slot-fill"));
-            }}
-          >
-            <span>빈칸 채우기</span>
-          </button>
+            {matchedSlots.length > 0 && (
+              <button
+                type="button"
+                className="jenni-sel-note-chip"
+                title={`이 선택 범위에 포함된 블록 노트 ${matchedSlots.length}건: ${matchedSlots.map((sl) => sl.title).join(", ")} (클릭해서 보기)`}
+                onClick={() => {
+                  const first = matchedSlots[0];
+                  jenniUi.set({ selectionBar: null });
+                  slotMemoStore.set({ activeSlotId: first.id });
+                  window.dispatchEvent(
+                    new CustomEvent("jenni:open-note-detail", {
+                      detail: { slotId: first.id, path: activePath },
+                    }),
+                  );
+                }}
+              >
+                <span>근거 {matchedSlots.length}</span>
+              </button>
+            )}
+          </>
         );
       })()}
       <span className="jenni-sel-count">{bar.words}단어</span>
@@ -486,7 +503,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
  * matching Image 2 & Image 4 without pinning over editor content).
  */
 export function EditorReferencesSection() {
-  const layoutState = useSyncExternalStore(layout.subscribe, layout.getState);
+  const layoutState = useLayoutState();
   void layoutState;
 
   const activePath = getWritingTab()?.view.path ?? "";

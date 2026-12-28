@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { startTransition, useEffect, useMemo, useRef, useState } from "react";
 import {
   BookOpen,
   ExternalLink,
@@ -18,7 +18,7 @@ import {
 import { importAttachments, setLibraryHighlight } from "@just-demo/editor";
 import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
 import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
-import { activeEditor, settings, useStore, vault } from "../app/store";
+import { activeEditor, settings, ui, useStore, vault } from "../app/store";
 import { readOutlineText, writeOutlineText } from "../outline/outline-document";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { openFileBeside, openPdfSource, openSourceReader, openWebBeside } from "./store";
@@ -75,26 +75,27 @@ function findOccurrences(haystack: string, needle: string): { positions: number[
   return { positions, lines };
 }
 
+const NO_ITEMS: DocLibraryItem[] = [];
+
 export function DocLibraryTab({
   path,
   query,
-  cursorLine,
   addTriggerNonce = 0,
 }: {
   path: string;
   query: string;
-  cursorLine: number;
   addTriggerNonce?: number;
 }) {
   const libState = useStore(docLibraryStore);
-  const storedItems = libState.byDoc[path] ?? [];
+  const storedItems = libState.byDoc[path] ?? NO_ITEMS;
 
   const [vaultRev, setVaultRev] = useState(0);
   useEffect(
     () =>
       vault.subscribe((ev) => {
         if ((ev.type === "modify" && ev.file.path === path) || ev.type === "rename" || ev.type === "delete") {
-          setVaultRev((n) => n + 1);
+          // The list may follow a moment later: typing goes first.
+          startTransition(() => setVaultRev((n) => n + 1));
         }
       }),
     [path],
@@ -402,15 +403,15 @@ export function DocLibraryTab({
   }, [storedItems, activeMdText, path, query]);
 
   // Active item driven by editor cursor line OR clicked citation (본문 → Library)
+  const cursorItemId = useStore(ui, ({ cursorLine }) => allEnriched.find((it) => it.lines.includes(cursorLine))?.id ?? null);
   const activeCrossId = useMemo(() => {
-    const byLine = allEnriched.find((it) => it.lines.includes(cursorLine));
-    if (byLine) return byLine.id;
+    if (cursorItemId) return cursorItemId;
     if (clickedMatchKey) {
       const byClick = allEnriched.find((it) => it.matchText.toLowerCase() === clickedMatchKey);
       if (byClick) return byClick.id;
     }
     return null;
-  }, [allEnriched, cursorLine, clickedMatchKey]);
+  }, [allEnriched, cursorItemId, clickedMatchKey]);
 
   const selectedAiItems = useMemo(
     () => storedItems.filter((it) => it.selectedForAi),

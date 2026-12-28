@@ -9,17 +9,22 @@
 import React, { createContext, useContext, useMemo, useSyncExternalStore } from 'react';
 import { useStore } from 'zustand';
 import type { OutlineNode, ViewMode } from '../../core';
-import type { OutlineEditorState, OutlineEditorStore } from './editorStore';
+import type { EditorViewState, OutlineEditorState, OutlineEditorStore } from './editorStore';
 import type { OutlineHost } from './host';
 
 interface OutlineEditorContextValue {
   store: OutlineEditorStore;
   host: OutlineHost;
+}
+
+interface OutlineContentContextValue {
   rootNodes: OutlineNode[];
   defaultView: ViewMode | undefined;
 }
 
+// 둘로 나눈 까닭: 내용은 글자 하나마다 바뀐다. 한 줄은 창구와 스토어만 읽으므로, 다른 줄의 글자가 바뀌어도 그대로 둔다.
 const OutlineEditorContext = createContext<OutlineEditorContextValue | null>(null);
+const OutlineContentContext = createContext<OutlineContentContextValue | null>(null);
 
 interface OutlineEditorProviderProps {
   store: OutlineEditorStore;
@@ -36,12 +41,20 @@ export const OutlineEditorProvider: React.FC<OutlineEditorProviderProps> = ({
   defaultView,
   children,
 }) => {
-  const value = useMemo(
-    () => ({ store, host, rootNodes, defaultView }),
-    [store, host, rootNodes, defaultView]
+  const editor = useMemo(() => ({ store, host }), [store, host]);
+  const content = useMemo(() => ({ rootNodes, defaultView }), [rootNodes, defaultView]);
+  return (
+    <OutlineEditorContext.Provider value={editor}>
+      <OutlineContentContext.Provider value={content}>{children}</OutlineContentContext.Provider>
+    </OutlineEditorContext.Provider>
   );
-  return <OutlineEditorContext.Provider value={value}>{children}</OutlineEditorContext.Provider>;
 };
+
+function useOutlineContentContext(): OutlineContentContextValue {
+  const value = useContext(OutlineContentContext);
+  if (!value) throw new Error('OutlineEditorProvider 안에서만 쓸 수 있습니다.');
+  return value;
+}
 
 function useOutlineEditorContext(): OutlineEditorContextValue {
   const value = useContext(OutlineEditorContext);
@@ -70,14 +83,20 @@ export function useEditorApi(): OutlineEditorStore {
   return useOutlineEditorContext().store;
 }
 
+/** 편집 동작만 쓸 때. 동작은 바뀌지 않으므로, 포커스나 선택이 바뀌어도 다시 그리지 않는다. */
+export function useEditorActions(): Omit<OutlineEditorState, keyof EditorViewState> {
+  const api = useEditorApi();
+  return useMemo(() => api.getState(), [api]);
+}
+
 /** 지금 스캐폴드의 불릿 트리 */
 export function useOutlineRoots(): OutlineNode[] {
-  return useOutlineEditorContext().rootNodes;
+  return useOutlineContentContext().rootNodes;
 }
 
 /** 지금 스캐폴드의 기본 보기 방식 */
 export function useOutlineDefaultView(): ViewMode | undefined {
-  return useOutlineEditorContext().defaultView;
+  return useOutlineContentContext().defaultView;
 }
 
 export function useOutlineHost(): OutlineHost {
