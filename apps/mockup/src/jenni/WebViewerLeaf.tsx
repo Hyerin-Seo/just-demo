@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, MessageSquarePlus, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, ExternalLink, Globe, Highlighter, MessageCircle, RotateCw, X } from "lucide-react";
 import type { ViewContext } from "@just-demo/tab-layout";
 import { cx, notice } from "@just-demo/ui";
 import { layout } from "../app/store";
+import { HARVEST_CLIP_MIME, clearActiveHarvestDrag, harvestToLibrary, setActiveHarvestDrag, type HarvestClipDragPayload } from "./doc-library-store";
 import { addChatContextChip } from "./store";
 
 function normalizeExternalUrl(raw: string): string {
@@ -29,6 +30,8 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
   const [inputUrl, setInputUrl] = useState(currentUrl);
   const [reloadKey, setReloadKey] = useState(0);
   const [showHint, setShowHint] = useState(true);
+  const [clipOpen, setClipOpen] = useState(false);
+  const [clipText, setClipText] = useState("");
 
   useEffect(() => {
     if (initialUrl && initialUrl !== history[index]) {
@@ -105,6 +108,25 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
 
         <form
           className="ob-webviewer-url-form"
+          draggable={Boolean(currentUrl)}
+          title="주소창을 잡아 문서나 라이브러리에 드래그 앤 드롭"
+          onDragStart={(e) => {
+            if (!currentUrl) return;
+            const pageTitle = String(ctx.tab.view.title ?? "") || titleFromUrl(currentUrl);
+            const payload: HarvestClipDragPayload = {
+              kind: "web",
+              title: pageTitle,
+              excerpt: currentUrl,
+              insertText: `[${pageTitle}](${currentUrl})`,
+              url: currentUrl,
+              sourceRef: titleFromUrl(currentUrl),
+            };
+            setActiveHarvestDrag(payload);
+            e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+            e.dataTransfer.setData("text/plain", payload.insertText);
+            e.dataTransfer.effectAllowed = "copy";
+          }}
+          onDragEnd={() => clearActiveHarvestDrag()}
           onSubmit={(e) => {
             e.preventDefault();
             navigate(inputUrl);
@@ -124,8 +146,16 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
         <div className="ob-webviewer-actions">
           <button
             type="button"
+            className={cx("jenni-header-icon-btn", clipOpen && "is-active")}
+            title="웹 페이지 본문 발췌 하이라이트 수집"
+            onClick={() => setClipOpen((v) => !v)}
+          >
+            <Highlighter size={14} />
+          </button>
+          <button
+            type="button"
             className="jenni-header-icon-btn"
-            title="이 웹 링크를 AI 채팅 컨텍스트에 추가"
+            title="채팅에서 인용"
             onClick={() => {
               if (!currentUrl) return;
               addChatContextChip({
@@ -133,10 +163,10 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
                 label: titleFromUrl(currentUrl),
                 detail: currentUrl,
               });
-              notice("웹 링크를 AI 채팅 컨텍스트에 추가했습니다.");
+              notice("웹 링크를 AI 채팅에 추가했습니다.");
             }}
           >
-            <MessageSquarePlus size={14} />
+            <MessageCircle size={14} />
           </button>
           <button
             type="button"
@@ -150,6 +180,51 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
           </button>
         </div>
       </div>
+
+      {clipOpen && currentUrl && (
+        <form
+          className="ob-webviewer-clip-bar"
+          onSubmit={(e) => {
+            e.preventDefault();
+            const text = clipText.trim();
+            if (!text) return;
+            const hostLabel = titleFromUrl(currentUrl);
+            harvestToLibrary({
+              kind: "highlight",
+              title: text.slice(0, 64) + (text.length > 64 ? "…" : ""),
+              insertText: text,
+              meta: `웹 발췌 · ${hostLabel}`,
+              excerpt: text,
+              url: currentUrl,
+              sourceRef: hostLabel,
+              origin: "user",
+            });
+            setClipText("");
+            setClipOpen(false);
+          }}
+        >
+          <Highlighter size={13} className="ob-webviewer-url-icon" />
+          <input
+            type="text"
+            className="ob-webviewer-url-input"
+            value={clipText}
+            onChange={(e) => setClipText(e.target.value)}
+            placeholder="웹 페이지에서 복사한 발췌 문장을 붙여넣고 Enter로 라이브러리에 수집..."
+            autoFocus
+          />
+          <button type="submit" className="pdf-ai-sel-btn is-primary">
+            발췌 수집
+          </button>
+          <button
+            type="button"
+            className="jenni-header-icon-btn"
+            title="닫기"
+            onClick={() => setClipOpen(false)}
+          >
+            <X size={13} />
+          </button>
+        </form>
+      )}
 
       <div className="ob-webviewer-body">
         {currentUrl ? (

@@ -64,11 +64,12 @@ export function buildSlotDraft(
   const draftText = isRefinement
     ? `${topic}을(를) 반영해 핵심 주장과 근거를 더 명확하고 간결하게 다듬어 연결합니다`
     : `${topic}을(를) 바탕으로 핵심 기준과 실행 절차를 명확히 정리하고, 독자가 바로 검증할 수 있도록 근거를 연결합니다`;
-  const citation = matchedCit
-    ? `${matchedCit.inlineLabel}.`
-    : firstSource
-      ? `(${firstSource.replace(/\.[^.]+$/, "")}, 2026).`
-      : undefined;
+  const citation =
+    sources.length > 1
+      ? `[1..${sources.length}]`
+      : sources.length === 1 || matchedCit
+        ? "[1]"
+        : undefined;
   return { draftText, citation, citationId: matchedCit?.id };
 }
 
@@ -351,14 +352,15 @@ export function EditorSlotMemoLayer({
     if (!card) return;
     const onDown = (e: MouseEvent) => {
       if (lightbox) return;
+      if (document.querySelector(".modal-container, .prompt, .suggestion-container")) return;
       const t = e.target as HTMLElement | null;
       if (!t) return;
       if (cardRef.current?.contains(t)) return;
-      if (t.closest(".gb-note-slot-card, .ip-mention-pop, .nlm-lightbox-backdrop")) return;
+      if (t.closest(".gb-note-slot-card, .nlm-fn-popover, .ip-mention-pop, .nlm-lightbox-backdrop, .modal-container, .prompt")) return;
       closeCard();
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !lightbox) closeCard();
+      if (e.key === "Escape" && !lightbox && !document.querySelector(".modal-container, .prompt")) closeCard();
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -604,14 +606,15 @@ export function EditorSlotMemoLayer({
     if (!openInlineNoteId) return;
     const onDown = (e: MouseEvent) => {
       if (lightbox) return;
+      if (document.querySelector(".modal-container, .prompt, .suggestion-container")) return;
       const t = e.target as HTMLElement | null;
       if (!t) return;
       if (inlineNoteRef.current?.contains(t)) return;
-      if (t.closest(".fg-note-footnote, .jn-sp-collapsed-row, .jn-sp-card-title-btn, .ip-mention-pop, .nlm-lightbox-backdrop")) return;
+      if (t.closest(".fg-note-footnote, .jn-sp-collapsed-row, .jn-sp-card-title-btn, .ip-mention-pop, .nlm-lightbox-backdrop, .modal-container, .prompt")) return;
       setOpenInlineNoteId(null);
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape" && !lightbox) setOpenInlineNoteId(null);
+      if (e.key === "Escape" && !lightbox && !document.querySelector(".modal-container, .prompt")) setOpenInlineNoteId(null);
     };
     document.addEventListener("mousedown", onDown);
     document.addEventListener("keydown", onKey);
@@ -658,10 +661,17 @@ export function EditorSlotMemoLayer({
             docBottom = Math.max(docBottom, ghostDocBottom);
           }
         }
+        const cmDom = shellRef.current?.querySelector<HTMLElement>(".cm-editor");
+        const view = cmDom ? EditorView.findFromDOM(cmDom) : activeEditor.api?.getEditorView();
+        const blockText =
+          view && g.lineNo >= 1 && g.lineNo <= view.state.doc.lines
+            ? view.state.doc.line(g.lineNo).text
+            : "";
         return {
           slot: found.slot,
           num: found.num,
           lineNo: g.lineNo,
+          blockText,
           top: Math.round(docBottom + 12),
           left: colLeft,
           width: colWidth,
@@ -850,6 +860,7 @@ export function EditorSlotMemoLayer({
                 sources={activeInlineAnchor.slot.sources}
                 excludedSourceKeys={activeInlineAnchor.slot.excludedSourceKeys}
                 pagePath={path}
+                blockText={activeInlineAnchor.blockText}
                 top={activeInlineAnchor.top}
                 left={activeInlineAnchor.left}
                 width={activeInlineAnchor.width}
@@ -868,6 +879,12 @@ export function EditorSlotMemoLayer({
                     sources: [...new Set([...(slot.sources ?? []), ...targets])],
                     excludedSourceKeys: (slot.excludedSourceKeys ?? []).filter((k) => !targetSet.has(k)),
                   });
+                }}
+                onToggleExcludeSource={(key) => {
+                  const slot = activeInlineAnchor.slot;
+                  const prev = slot.excludedSourceKeys ?? [];
+                  const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+                  updateSlotMemoFields(slot.id, { excludedSourceKeys: next });
                 }}
                 onGenerate={() => {
                   const slot = activeInlineAnchor.slot;
@@ -1150,6 +1167,12 @@ export function EditorSlotMemoLayer({
         sources={currentSources}
         excludedSourceKeys={activeSlot?.excludedSourceKeys}
         pagePath={path}
+        blockText={(() => {
+          const v = activeEditor.api?.getEditorView();
+          return v && card.lineNo >= 1 && card.lineNo <= v.state.doc.lines
+            ? v.state.doc.line(card.lineNo).text
+            : "";
+        })()}
         top={card.screenTop}
         left={card.screenLeft}
         width={card.screenWidth}
@@ -1174,6 +1197,15 @@ export function EditorSlotMemoLayer({
                   sources: [...new Set([...(activeSlot.sources ?? []), ...targets])],
                   excludedSourceKeys: (activeSlot.excludedSourceKeys ?? []).filter((k) => !targetSet.has(k)),
                 });
+              }
+            : undefined
+        }
+        onToggleExcludeSource={
+          activeSlot
+            ? (key) => {
+                const prev = activeSlot.excludedSourceKeys ?? [];
+                const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
+                updateSlotMemoFields(activeSlot.id, { excludedSourceKeys: next });
               }
             : undefined
         }

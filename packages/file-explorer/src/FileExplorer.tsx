@@ -5,6 +5,7 @@ import {
   ChevronsDownUp,
   ChevronsUpDown,
   Copy,
+  Crosshair,
   FilePlus2,
   FolderInput,
   FolderPlus,
@@ -15,8 +16,9 @@ import {
   SquareSplitHorizontal,
   Trash2,
   LocateFixed,
+  X,
 } from "lucide-react";
-import { basename, dirname, joinPath, type TFile, type Vault } from "@just-demo/vault";
+import { basename, dirname, isSameOrDescendant, joinPath, type TFile, type Vault } from "@just-demo/vault";
 import { DRAG_MIME, cx, dragManager, isModEvent, isOsFileDrag, notice, openConfirm, openMenu, openSuggest, startFileDrag, type MenuItem } from "@just-demo/ui";
 import { ExplorerModel, SORT_ORDERS, type Row } from "./model";
 
@@ -49,6 +51,16 @@ export interface FileExplorerProps {
   onImportFiles?: (files: File[], folderPath: string, subfolders: string[]) => void;
   /** Extra items for a folder's menu (plugins add "New …" entries here, e.g. "새 아웃라인"). */
   folderMenuItems?: (folderPath: string) => MenuItem[];
+  /** Optional extra action buttons rendered at the end of `.nav-buttons-container`. */
+  headerActions?: React.ReactNode;
+  /** Optional slot rendered directly below the header/zoom bar and above the file tree. */
+  topSlot?: React.ReactNode;
+  /** Optional path highlighted by an external guide/probe (adds `.is-probe-target`). */
+  highlightedPath?: string | null;
+  /** Optional set of candidate paths spotlighted by Probe (non-matching rows are dimmed). */
+  spotlightPaths?: ReadonlySet<string> | null;
+  /** Called when clicking a spotlighted candidate row; return true to intercept default open/toggle. */
+  onSpotlightClick?: (path: string) => boolean;
 }
 
 /** Follow the list of files. New contents of a file only matter when the list is sorted by modified time. */
@@ -106,9 +118,10 @@ export function FileExplorer(props: FileExplorerProps) {
 
   const targetFolderForNew = (): string => {
     const f = state.focused ?? activePath;
-    if (!f) return "";
+    if (!f) return state.zoomRoot;
+    if (state.zoomRoot && !isSameOrDescendant(f, state.zoomRoot)) return state.zoomRoot;
     const e = vault.getAbstractFileByPath(f);
-    if (!e) return "";
+    if (!e) return state.zoomRoot;
     return e.kind === "folder" ? e.path : dirname(e.path);
   };
 
@@ -219,10 +232,12 @@ export function FileExplorer(props: FileExplorerProps) {
     ev.stopPropagation();
     const at = { x: ev.clientX, y: ev.clientY };
     if (!row) {
+      const rootDir = state.zoomRoot;
       openMenu(at, [
-        { title: "New note", icon: <SquarePen />, onClick: () => newNote("") },
-        { title: "New folder", icon: <FolderPlus />, onClick: () => newFolder("") },
-        ...(props.folderMenuItems?.("") ?? []),
+        { title: "New note", icon: <SquarePen />, onClick: () => newNote(rootDir) },
+        { title: "New folder", icon: <FolderPlus />, onClick: () => newFolder(rootDir) },
+        ...(props.folderMenuItems?.(rootDir) ?? []),
+        ...(rootDir ? [{ separator: true as const }, { title: "Zoom out", icon: <X />, onClick: () => model.setZoomRoot("") }] : []),
       ]);
       return;
     }
@@ -246,6 +261,8 @@ export function FileExplorer(props: FileExplorerProps) {
       );
     } else {
       items.push(
+        { title: "Zoom in", icon: <Crosshair />, onClick: () => model.setZoomRoot(row.path) },
+        { separator: true },
         { title: "New note", icon: <SquarePen />, onClick: () => newNote(row.path) },
         { title: "New folder", icon: <FolderPlus />, onClick: () => newFolder(row.path) },
         ...(props.folderMenuItems?.(row.path) ?? []),
@@ -289,6 +306,9 @@ export function FileExplorer(props: FileExplorerProps) {
   const onRowClick = (ev: MouseEvent, row: Row) => {
     containerRef.current?.focus({ preventScroll: true });
     if (state.renaming === row.path) return;
+    if (!isModEvent(ev) && !ev.altKey && !ev.shiftKey && props.spotlightPaths?.has(row.path)) {
+      if (props.onSpotlightClick?.(row.path)) return;
+    }
     if (!isModEvent(ev) && model.clickSelect(row.path, { alt: ev.altKey, shift: ev.shiftKey })) return;
     if (row.kind === "folder") {
       if (isModEvent(ev)) return;
@@ -450,21 +470,33 @@ export function FileExplorer(props: FileExplorerProps) {
 
   /* ---------------- render ---------------- */
 
+  const onZoomIn = (folderPath: string) => {
+    model.setZoomRoot(folderPath);
+  };
+
   // Rows keep one stable object of handlers, so a row is drawn again only when it looks different.
   const latest = useRef<RowHandlers>(null!);
-  latest.current = { onRowClick, onAuxClick, showContextMenu, onDragStart, onDragEnd, onDragOver, onDrop };
+  latest.current = { onRowClick, onAuxClick, showContextMenu, onDragStart, onDragEnd, onDragOver, onDrop, onZoomIn };
 
   const renderRow = (row: Row, children: React.ReactNode) => {
     const isFolder = row.kind === "folder";
     const entry = row.entry;
     const ext = entry.kind === "file" ? (entry as TFile).extension : "";
     const isRenaming = state.renaming === row.path;
+    const isSpotlightCandidate = Boolean(props.spotlightPaths?.has(row.path));
+    const isSpotlightAncestor =
+      isFolder &&
+      !isSpotlightCandidate &&
+      Boolean(props.spotlightPaths && [...props.spotlightPaths].some((p) => isSameOrDescendant(p, row.path)));
     const selfClass = cx(
       "tree-item-self",
       "is-clickable",
       isFolder ? "nav-folder-title mod-collapsible" : "nav-file-title",
       !isFolder && props.isSupported && !props.isSupported(ext) && "is-unsupported",
       row.path === activePath && "is-active",
+      props.highlightedPath === row.path && "is-probe-target",
+      isSpotlightCandidate && "is-probe-candidate",
+      isSpotlightAncestor && "is-probe-ancestor",
       state.selected.has(row.path) && "is-selected",
       state.focused === row.path && "has-focus",
       isRenaming && "is-being-renamed",
@@ -516,7 +548,13 @@ export function FileExplorer(props: FileExplorerProps) {
   const allCollapsed = model.isAllCollapsed();
 
   return (
-    <div className="file-explorer workspace-leaf-content" data-type="file-explorer">
+    <div
+      className={cx(
+        "file-explorer workspace-leaf-content",
+        props.spotlightPaths && props.spotlightPaths.size > 0 && "has-probe-spotlight",
+      )}
+      data-type="file-explorer"
+    >
       <div className="nav-header">
         <div className="nav-buttons-container">
           <button className="clickable-icon nav-action-button" aria-label="New note" title="New note" onClick={() => newNote()}>
@@ -544,11 +582,55 @@ export function FileExplorer(props: FileExplorerProps) {
           >
             {allCollapsed ? <ChevronsUpDown /> : <ChevronsDownUp />}
           </button>
+          {props.headerActions}
         </div>
       </div>
+      {state.zoomRoot && (
+        <div className="nav-zoom-bar" aria-label="폴더 포커스 경로">
+          <div className="nav-zoom-crumbs">
+            <button
+              type="button"
+              className="nav-zoom-crumb"
+              title="전체 볼트 보기"
+              onClick={() => model.setZoomRoot("")}
+            >
+              전체
+            </button>
+            {state.zoomRoot.split("/").map((seg, i, arr) => {
+              const segPath = arr.slice(0, i + 1).join("/");
+              const isCurrent = i === arr.length - 1;
+              return (
+                <span key={segPath} className="nav-zoom-crumb-wrap">
+                  <ChevronRight size={11} className="nav-zoom-sep" />
+                  <button
+                    type="button"
+                    className={cx("nav-zoom-crumb", isCurrent && "is-current")}
+                    title={segPath}
+                    onClick={() => {
+                      if (!isCurrent) model.setZoomRoot(segPath);
+                    }}
+                  >
+                    {seg}
+                  </button>
+                </span>
+              );
+            })}
+          </div>
+          <button
+            type="button"
+            className="nav-zoom-exit"
+            aria-label="전체 보기"
+            title="전체 폴더로 줌아웃"
+            onClick={() => model.setZoomRoot("")}
+          >
+            <X size={12} />
+          </button>
+        </div>
+      )}
+      {props.topSlot}
       <div
         ref={containerRef}
-        className={cx("nav-files-container", state.dropTarget === "" && "is-being-dragged-over")}
+        className={cx("nav-files-container", state.dropTarget === state.zoomRoot && "is-being-dragged-over")}
         tabIndex={0}
         onKeyDown={onKeyDown}
         onClick={(e) => {
@@ -576,6 +658,7 @@ interface RowHandlers {
   onDragEnd: () => void;
   onDragOver: (e: DragEvent, overPath: string) => void;
   onDrop: (e: DragEvent, overPath: string) => void;
+  onZoomIn: (folderPath: string) => void;
 }
 
 const RowSelf = memo(
@@ -601,6 +684,20 @@ const RowSelf = memo(
           </div>
         )}
         {rename ?? <div className={cx("tree-item-inner", isFolder ? "nav-folder-title-content" : "nav-file-title-content")}>{row.name}</div>}
+        {isFolder && !rename && (
+          <button
+            type="button"
+            className="nav-folder-zoom-btn"
+            aria-label="이 폴더로 줌인"
+            title="이 폴더로 줌인"
+            onClick={(e) => {
+              e.stopPropagation();
+              handlers.current.onZoomIn(row.path);
+            }}
+          >
+            <Crosshair size={12} />
+          </button>
+        )}
         {!isFolder && ext !== "md" && ext && <div className="nav-file-tag">{ext}</div>}
       </div>
     );

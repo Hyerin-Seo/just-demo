@@ -7,7 +7,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type FC } from "react";
 import { useStore as useZustand } from "zustand";
-import { findNode, type OutlineNode, type ViewMode } from "@vibe/outliner/core";
+import { findNode, generateNodeId, type OutlineNode, type ViewMode } from "@vibe/outliner/core";
 import {
   OutlineBoard,
   OutlineEditorProvider,
@@ -19,6 +19,14 @@ import {
 } from "@vibe/outliner/editor";
 import type { TFile } from "@just-demo/vault";
 import { layout, vault } from "../app/store";
+import { notice } from "@just-demo/ui";
+import {
+  clearActiveHarvestDrag,
+  harvestToLibrary,
+  hasHarvestDrag,
+  readHarvestDragPayload,
+  saveClipImageToVault,
+} from "../jenni/doc-library-store";
 import { OutlineReferencesSection } from "../jenni/EditorChrome";
 import { OutlineInteractiveLayer } from "../jenni/OutlineInteractiveLayer";
 import { createMockupHost } from "./outline-host";
@@ -199,29 +207,109 @@ export function OutlineLeaf({
     );
   }
   if (!project) return null;
+  const handleHarvestDragOver = (e: React.DragEvent<HTMLDivElement>) => {
+    if (!hasHarvestDrag(e.dataTransfer)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  };
+
+  const handleHarvestDrop = (e: React.DragEvent<HTMLDivElement>) => {
+    const clip = readHarvestDragPayload(e.dataTransfer);
+    if (!clip) return;
+    e.preventDefault();
+    e.stopPropagation();
+    clearActiveHarvestDrag();
+
+    const now = Date.now();
+    const savedImgPath = clip.thumbnailDataUrl
+      ? saveClipImageToVault(clip.thumbnailDataUrl, clip.title || "pdf-clip")
+      : null;
+    const cleanExcerpt = (clip.excerpt || clip.title).replace(/\s*\n+\s*/g, " ").trim();
+    const citeLabel = clip.sourceRef
+      ? `(${clip.sourceRef.replace(/\s*·\s*p\./i, ", p.")})`
+      : "";
+    const bulletText = `${cleanExcerpt}${citeLabel ? ` ${citeLabel}` : ""}`;
+    const newNode: OutlineNode = {
+      id: generateNodeId(),
+      nodeType: "quote",
+      text: bulletText,
+      children: [],
+      ...(savedImgPath ? { file: { target: savedImgPath } } : {}),
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    const targetRowEl = (e.target as HTMLElement | null)?.closest<HTMLElement>("[data-node-id]");
+    const targetNodeId = targetRowEl?.dataset.nodeId;
+    const curProject = outline.getState().project;
+    if (curProject) {
+      let inserted = false;
+      const insertInto = (nodes: OutlineNode[]): OutlineNode[] =>
+        nodes.map((n) => {
+          if (targetNodeId && n.id === targetNodeId) {
+            inserted = true;
+            return { ...n, isFolded: false, children: [...n.children, newNode], updatedAt: now };
+          }
+          if (n.children.length > 0) {
+            const sub = insertInto(n.children);
+            if (inserted) return { ...n, children: sub };
+          }
+          return n;
+        });
+      const nextRoots = targetNodeId ? insertInto(curProject.rootNodes) : curProject.rootNodes;
+      const finalRoots = inserted ? nextRoots : [...curProject.rootNodes, newNode];
+      vault.modify(file, writeOutlineText({ ...curProject, rootNodes: finalRoots, updatedAt: now }, file.basename));
+    }
+
+    harvestToLibrary(
+      {
+        kind: clip.kind,
+        origin: "user",
+        title: clip.title,
+        insertText: clip.insertText,
+        meta: clip.sourceRef ? `발췌 · ${clip.sourceRef}` : "발췌 하이라이트",
+        excerpt: clip.excerpt,
+        path: clip.path,
+        url: clip.url,
+        page: clip.page,
+        sourceRef: clip.sourceRef,
+        thumbnailDataUrl: clip.thumbnailDataUrl,
+      },
+      { targetDocPath: path, silent: true },
+    );
+    notice("발췌 내용을 아웃라인과 라이브러리에 추가했습니다.");
+  };
+
   return (
-    <div className="vibe-outliner outline-view" ref={shellRef}>
-      <OutlineEditorProvider
-        store={editor}
-        host={host}
-        rootNodes={project.rootNodes}
-        defaultView={project.defaultView}
-      >
-        <div className="max-w-5xl w-full mx-auto px-6 pt-4 pb-20 flex flex-col">
-          <OutlineHeader
-            rootTitle={file.basename}
-            onUpdateRootTitle={(next) => {
-              if (renameOutlineFile(vault, file, next) === "conflict")
-                force((n) => n + 1);
-            }}
-            rootPlaceholder="아웃라인 제목"
-            zoomPlaceholder="불릿 제목"
-            showViewToggle={false}
-          />
-          <OutlineBody />
-          <OutlineReferencesSection />
-        </div>
-      </OutlineEditorProvider>
+    <div
+      className="outline-view"
+      ref={shellRef}
+      onDragOver={handleHarvestDragOver}
+      onDrop={handleHarvestDrop}
+    >
+      <div className="vibe-outliner">
+        <OutlineEditorProvider
+          store={editor}
+          host={host}
+          rootNodes={project.rootNodes}
+          defaultView={project.defaultView}
+        >
+          <div className="max-w-5xl w-full mx-auto px-6 pt-4 pb-20 flex flex-col">
+            <OutlineHeader
+              rootTitle={file.basename}
+              onUpdateRootTitle={(next) => {
+                if (renameOutlineFile(vault, file, next) === "conflict")
+                  force((n) => n + 1);
+              }}
+              rootPlaceholder="아웃라인 제목"
+              zoomPlaceholder="불릿 제목"
+              showViewToggle={false}
+            />
+            <OutlineBody />
+            <OutlineReferencesSection />
+          </div>
+        </OutlineEditorProvider>
+      </div>
       <OutlineInteractiveLayer path={path} shellRef={shellRef} />
     </div>
   );

@@ -1,6 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowUp,
+  BookmarkPlus,
   BookOpen,
   Check,
   ChevronDown,
@@ -43,7 +44,18 @@ import { activeEditor, getWritingTab, layout, settings, useStore, vault, useLayo
 import { DUMMY_CHAT_HISTORY, DUMMY_CITATIONS } from "./dummy-data";
 import { CommentsPaneBody } from "./CommentOverlay";
 import {
+  clearActiveHarvestDrag,
+  docLibraryStore,
+  harvestSessionStore,
+  harvestToLibrary,
+  hasHarvestDrag,
+  readHarvestDragPayload,
+  resolveHarvestTargetDocPath,
+} from "./doc-library-store";
+import { TargetDocPicker } from "./TargetDocPicker";
+import {
   addChatContextChip,
+  addChatImageAttachment,
   consumePendingInlineChips,
   focusSourcePassage,
   getRightPanelView,
@@ -258,6 +270,7 @@ export const RightAiPanel = memo(function RightAiPanel() {
   }, [historyOpen]);
 
   const canAcceptDrop = (dt: DataTransfer) =>
+    hasHarvestDrag(dt) ||
     dt.types.includes(DRAG_MIME) ||
     dt.types.includes(OUTLINE_DRAG_MIME) ||
     dt.types.includes("text/plain") ||
@@ -288,6 +301,29 @@ export const RightAiPanel = memo(function RightAiPanel() {
     if (!canAcceptDrop(dt)) return;
     e.preventDefault();
     e.stopPropagation();
+
+    // 0. Harvest clip dragged directly from PDF / Image / Video / Web → insert inline chip right inside chat composer!
+    const clip = readHarvestDragPayload(dt);
+    if (clip) {
+      clearActiveHarvestDrag();
+      addChatContextChip({
+        kind: clip.path?.endsWith(".pdf") ? "pdf" : "quote",
+        label: clip.sourceRef || clip.title,
+        path: clip.path,
+        detail: `${clip.sourceRef ? `${clip.sourceRef}\n` : ""}${clip.excerpt}`,
+      });
+      if (clip.thumbnailDataUrl) {
+        addChatImageAttachment({
+          dataUrl: clip.thumbnailDataUrl,
+          label: clip.sourceRef || clip.title,
+          path: clip.path,
+          page: clip.page,
+          extractedText: clip.excerpt,
+        });
+      }
+      notice("발췌 칩을 AI 채팅 입력창에 인라인으로 추가했습니다.");
+      return;
+    }
 
     // 1. Outliner bullet(s) from `.outline` or `Scaffold`
     const outlineRaw = dt.getData(OUTLINE_DRAG_MIME);
@@ -399,15 +435,7 @@ export const RightAiPanel = memo(function RightAiPanel() {
         <div className="jenni-right-header-right">
           {view === "summary" && source ? (
             <SummaryFeedback key={source.item.id} />
-          ) : view === "figures" ? null : view === "review" || view === "comments" ? (
-            <button
-              type="button"
-              className="jenni-panel-text-btn"
-              onClick={() => jenniUi.set({ rightPanelMode: "chat" })}
-            >
-              AI 채팅으로
-            </button>
-          ) : (
+          ) : view === "figures" || view === "review" || view === "comments" ? null : (
             <>
               <div className="jenni-popover-anchor">
                 <button
@@ -881,17 +909,65 @@ function ChatPaneBody({ hidden }: { hidden: boolean }) {
     <div className="jenni-chat-body" style={hidden ? { display: "none" } : undefined}>
       <div className="jenni-chat-scroll" ref={scrollRef}>
         {j.messages.length === 0 ? (
-          <div className="jenni-chat-empty">
-            <div className="jenni-chat-empty-icon">
-              <Sparkles size={20} />
+          <div className="vds-chat-empty">
+            <div className="vds-chat-empty-head">
+              <div className="vds-chat-empty-title">무엇을 함께 다듬어 볼까요?</div>
+              <div className="vds-chat-empty-sub">
+                현재 문서와 @로 연결한 볼트 자료를 근거로 답변해요
+              </div>
             </div>
-            <div className="jenni-chat-empty-title">문서와 볼트 자료를 바탕으로 질문해 보세요</div>
-            <div className="jenni-chat-empty-sub">
-              현재 문서나 @로 언급한 볼트 자료(PDF·노트·아웃라인)를 근거로 답변합니다.
+
+            <div className="vds-chat-quick-list">
+              <button
+                type="button"
+                className="vds-chat-quick-item"
+                onClick={() => sendDummyChatMessage("현재 문서의 핵심 논지를 3줄로 요약해 줘")}
+              >
+                <Sparkles size={13} className="vds-chat-quick-ico" />
+                <span>현재 문서 핵심 논지 요약하기</span>
+                <ChevronRight size={13} className="vds-chat-quick-arr" />
+              </button>
+              <button
+                type="button"
+                className="vds-chat-quick-item"
+                onClick={() => sendDummyChatMessage("연결된 라이브러리 자료를 바탕으로 근거가 약한 문단을 보강해 줘")}
+              >
+                <BookOpen size={13} className="vds-chat-quick-ico" />
+                <span>라이브러리 자료로 근거 보강하기</span>
+                <ChevronRight size={13} className="vds-chat-quick-arr" />
+              </button>
+              <button
+                type="button"
+                className="vds-chat-quick-item"
+                onClick={() => sendDummyChatMessage("문서 전체에서 논리 비약이나 출처가 빠진 부분을 점검해 줘")}
+              >
+                <ShieldCheck size={13} className="vds-chat-quick-ico" />
+                <span>논리 비약 · 빠진 출처 점검하기</span>
+                <ChevronRight size={13} className="vds-chat-quick-arr" />
+              </button>
             </div>
-            <button type="button" className="jenni-restore-demo-btn" onClick={restoreDemoChat}>
-              <RotateCcw size={13} />
-              데모 대화 다시 보기
+
+            <div className="vds-chat-examples">
+              <div className="vds-chat-examples-label">이렇게 물어보세요</div>
+              <button
+                type="button"
+                className="vds-chat-example-pill"
+                onClick={() => sendDummyChatMessage("이 문서에서 근거가 약한 문단을 찾아서 보강해 줘")}
+              >
+                “이 문서에서 근거가 약한 문단을 찾아서 보강해 줘”
+              </button>
+              <button
+                type="button"
+                className="vds-chat-example-pill"
+                onClick={() => sendDummyChatMessage("참고 자료를 바탕으로 결론 초안을 3줄로 정리해 줘")}
+              >
+                “참고 자료를 바탕으로 결론 초안을 3줄로 정리해 줘”
+              </button>
+            </div>
+
+            <button type="button" className="vds-chat-demo-link" onClick={restoreDemoChat}>
+              <RotateCcw size={12} />
+              <span>데모 대화 다시 보기</span>
             </button>
           </div>
         ) : (
@@ -1215,6 +1291,8 @@ const ChatMessageCard = memo(function ChatMessageCard({
   const [sourceTab, setSourceTab] = useState<"refs" | "sources">("sources");
   const [copied, setCopied] = useState(false);
   const [feedback, setFeedback] = useState<"up" | "down" | null>(msg.feedback ?? null);
+  useStore(docLibraryStore);
+  useStore(harvestSessionStore);
 
   if (msg.role === "user") {
     return (
@@ -1441,6 +1519,28 @@ const ChatMessageCard = memo(function ChatMessageCard({
               <ChevronDown size={12} />
             </button>
           </div>
+          <button
+            type="button"
+            className="jenni-msg-action-btn"
+            title="AI 추천 내용을 대상 문서 라이브러리의 AI 발췌로 수집"
+            onClick={() => {
+              const plain = messageToPlainText(msg).trim();
+              if (!plain) return;
+              const firstLine = plain.split("\n")[0]?.replace(/^#{1,6}\s+/, "").trim() || "AI 추천 발췌";
+              harvestToLibrary({
+                kind: "highlight",
+                origin: "ai",
+                title: firstLine.slice(0, 56) + (firstLine.length > 56 ? "…" : ""),
+                insertText: plain,
+                meta: "AI 총괄 매니저 추천 발췌",
+                sourceRef: "AI 총괄 매니저",
+                excerpt: plain,
+              });
+            }}
+          >
+            <BookmarkPlus size={13} />
+            <span>라이브러리</span>
+          </button>
           <button type="button" className="jenni-msg-action-btn" onClick={handleCopy}>
             {copied ? <Check size={13} /> : <Copy size={13} />}
             <span>{copied ? "복사됨" : "복사"}</span>
@@ -1509,24 +1609,63 @@ const ChatMessageCard = memo(function ChatMessageCard({
                 >
                   참고문헌
                 </button>
+                <div className="jenni-sources-target-slot">
+                  <TargetDocPicker compact />
+                </div>
               </div>
               <div className="jenni-sources-list">
-                {msg.sources.items.map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    className="jenni-source-row"
-                    onClick={(e) => {
-                      const r = e.currentTarget.getBoundingClientRect();
-                      openCitationPopover(item, { top: r.bottom + 6, left: r.left - 40 });
-                    }}
-                  >
-                    <div className="jenni-source-row-title">{item.title}</div>
-                    <div className="jenni-source-row-sub">
-                      {item.authors} · {item.venue} {item.year ? `(${item.year})` : ""}
-                    </div>
-                  </button>
-                ))}
+                {(() => {
+                  const targetDoc = resolveHarvestTargetDocPath() ?? "";
+                  const stored = targetDoc ? (docLibraryStore.get().byDoc[targetDoc] ?? []) : [];
+                  return msg.sources.items.map((item) => {
+                    const saved = stored.some(
+                      (x) =>
+                        x.citationId === item.id ||
+                        x.insertText === item.inlineLabel ||
+                        x.title === item.narrativeLabel ||
+                        x.title === item.title,
+                    );
+                    return (
+                      <div key={item.id} className="jenni-source-row-wrap">
+                        <button
+                          type="button"
+                          className="jenni-source-row"
+                          onClick={(e) => {
+                            const r = e.currentTarget.getBoundingClientRect();
+                            openCitationPopover(item, { top: r.bottom + 6, left: r.left - 40 });
+                          }}
+                        >
+                          <div className="jenni-source-row-title">{item.title}</div>
+                          <div className="jenni-source-row-sub">
+                            {item.authors} · {item.venue} {item.year ? `(${item.year})` : ""}
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          className={cx("jenni-source-harvest-btn", saved && "is-saved")}
+                          title={saved ? "이미 대상 라이브러리에 수집됨" : "대상 문서 라이브러리에 수집"}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            harvestToLibrary({
+                              kind: "citation",
+                              origin: "ai",
+                              title: item.narrativeLabel || item.title,
+                              insertText: item.inlineLabel || item.title,
+                              meta: `${item.venue} · ${item.year}`,
+                              excerpt: `${item.title} — ${item.abstract}`,
+                              citationId: item.id,
+                              path: item.vaultPath,
+                              page: item.citedPage,
+                            });
+                          }}
+                        >
+                          {saved ? <Check size={11} /> : <BookmarkPlus size={11} />}
+                          <span>{saved ? "수집됨" : "수집"}</span>
+                        </button>
+                      </div>
+                    );
+                  });
+                })()}
               </div>
             </div>
           )}

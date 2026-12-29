@@ -39,14 +39,189 @@ import { cx, notice } from "@just-demo/ui";
 import { activeEditor, getWritingTab, layout, settings, useStore, vault } from "../app/store";
 import { AI_EDIT_QUICK_ACTIONS, DUMMY_CITATIONS } from "./dummy-data";
 import { CitationCardView } from "./CitationCardView";
+import { getDocLibraryItems, pdfHighlightStore, type DocLibraryItem } from "./doc-library-store";
 import {
   addChatContextChip,
   closeAiEdit,
   closeCitationPopover,
   jenniUi,
   openCitationPopover,
+  setActiveCitationIndex,
   toggleSaveCitation,
 } from "./store";
+import type { CitationItem } from "./types";
+
+function libraryItemToCitation(it: DocLibraryItem, idx: number): CitationItem {
+  const isHighlight = it.kind === "highlight";
+  const isPdf = it.kind === "pdf" || Boolean(it.path && /\.pdf$/i.test(it.path));
+  const isImg = it.kind === "image" || Boolean(it.path && /\.(png|jpe?g|gif|webp|svg)$/i.test(it.path));
+  const isVideo = it.kind === "video" || Boolean(it.path && /\.(mp4|webm|mov|m4v|ogv)$/i.test(it.path));
+  const isWeb = it.kind === "web" || Boolean(it.url);
+  const year = Number(it.meta.match(/(19|20)\d{2}/)?.[0] ?? 2026);
+  const typeLabel: CitationItem["type"] = isHighlight
+    ? "하이라이트"
+    : isPdf
+      ? "PDF"
+      : isImg
+        ? "이미지"
+        : isVideo
+          ? "동영상"
+          : isWeb
+            ? "웹 링크"
+            : it.kind === "citation"
+              ? "논문"
+              : "문서";
+  return {
+    id: `lib-cit-${it.id}`,
+    inlineLabel: `[${idx + 1}]`,
+    narrativeLabel: it.title,
+    title: it.title,
+    authors: it.sourceRef || it.meta.split("·")[0]?.trim() || "소스",
+    venue: it.sourceRef || it.meta,
+    year,
+    type: typeLabel,
+    isAcademic: false,
+    abstract: it.excerpt || it.title,
+    citedQuote: it.excerpt || it.title,
+    citedPage: it.page,
+    vaultPath: it.path,
+    url: it.url,
+    thumbnailDataUrl: it.thumbnailDataUrl,
+    previewKind: isHighlight
+      ? "highlight"
+      : isImg
+        ? "image"
+        : isVideo
+          ? "video"
+          : isPdf
+            ? "pdf"
+            : isWeb
+              ? "web"
+              : undefined,
+    highlightOrigin: it.origin,
+    sourceRef: it.sourceRef || it.meta,
+  };
+}
+
+/**
+ * Resolves a clicked NotebookLM badge (`[1]`, `[1..3]`, `[1, 2]`) or parenthetical citation
+ * into an ordered `CitationItem[]` list for the `< 1 / N >` source carousel popover.
+ */
+export function resolveCitationsForBadge(label: string, docPath?: string): CitationItem[] {
+  const libItems = docPath ? getDocLibraryItems(docPath) : [];
+  const trimmed = label.trim();
+
+  // 1) NotebookLM bracket notation: `[1]`, `[1..3]`, `[1-4]`, `[1, 2, 5]`
+  const bracketMatch = trimmed.match(/^\[([\d\s.,\-–]+)\]$/);
+  if (bracketMatch) {
+    const indices: number[] = [];
+    const seenIdx = new Set<number>();
+    for (const part of bracketMatch[1].split(",")) {
+      const p = part.trim();
+      const range = p.match(/^(\d+)\s*(?:\.\.|[-–])\s*(\d+)$/);
+      if (range) {
+        const start = Math.max(1, Number(range[1]));
+        const end = Math.min(Math.max(start, Number(range[2])), start + 49);
+        for (let n = start; n <= end; n++) {
+          if (!seenIdx.has(n)) {
+            seenIdx.add(n);
+            indices.push(n);
+          }
+        }
+      } else if (/^\d+$/.test(p)) {
+        const n = Number(p);
+        if (n >= 1 && !seenIdx.has(n)) {
+          seenIdx.add(n);
+          indices.push(n);
+        }
+      }
+    }
+
+    // Prefer checked RAG items first (matching NotebookLM), then all library items, then dummy citations
+    const ragPool = libItems.filter((it) => it.selectedForAi !== false);
+    const pool = ragPool.length > 0 ? ragPool : libItems;
+    const resolved: CitationItem[] = [];
+    const dummies = Object.values(DUMMY_CITATIONS);
+    for (const n of indices) {
+      const lib = pool[n - 1] ?? libItems[n - 1];
+      if (lib) {
+        resolved.push(libraryItemToCitation(lib, n - 1));
+      } else if (dummies[n - 1]) {
+        resolved.push(dummies[n - 1]);
+      }
+    }
+    if (resolved.length > 0) return resolved;
+  }
+
+  // 2) Parenthetical citation `(Author, 2026)` or `(문서명, p.1)`
+  const inner = trimmed.replace(/^\(|\)$/g, "").trim();
+  const pageMatch = inner.match(/p\.?\s*(\d+)/i);
+  const citedPage = pageMatch ? Number(pageMatch[1]) : undefined;
+  const head = inner.split(/[,·]/)[0]?.trim().toLowerCase() || inner.toLowerCase();
+
+  const matchedLibIdx = libItems.findIndex(
+    (it) =>
+      (it.kind === "highlight" &&
+        ((it.sourceRef && it.sourceRef.toLowerCase().includes(head)) ||
+          (it.path && it.path.toLowerCase().includes(head)) ||
+          it.title.toLowerCase().includes(head)) &&
+        (!citedPage || it.page === citedPage)) ||
+      it.title.toLowerCase().includes(head) ||
+      (it.path && it.path.toLowerCase().includes(head)),
+  );
+
+  const out: CitationItem[] = [];
+  const addedIds = new Set<string>();
+
+  if (matchedLibIdx >= 0) {
+    const first = libraryItemToCitation(libItems[matchedLibIdx], matchedLibIdx);
+    out.push(first);
+    addedIds.add(libItems[matchedLibIdx].id);
+  } else {
+    const norm = trimmed.toLowerCase();
+    const dummyFound = Object.values(DUMMY_CITATIONS).find(
+      (c) =>
+        c.inlineLabel.toLowerCase() === norm ||
+        norm.includes(c.authors.split(",")[0].trim().toLowerCase()),
+    );
+    if (dummyFound) {
+      out.push(dummyFound);
+    } else {
+      const mark = pdfHighlightStore
+        .get()
+        .marks.find(
+          (m) => m.pdfPath.toLowerCase().includes(head) && (!citedPage || m.page === citedPage),
+        );
+      out.push({
+        id: `custom-${trimmed}`,
+        inlineLabel: trimmed,
+        narrativeLabel: inner.split(/[,·]/)[0]?.trim() || inner,
+        title: mark ? mark.pdfPath.split("/").pop() ?? inner : inner.split(/[,·]/)[0]?.trim() || inner,
+        authors: inner.split(/[,·]/)[0]?.trim() || "소스",
+        venue: citedPage ? `PDF 발췌 · p.${citedPage}` : "라이브러리 연결 자료",
+        year: Number(trimmed.match(/(19|20)\d{2}/)?.[0] ?? 2026),
+        type: mark ? "PDF" : "문서",
+        isAcademic: false,
+        abstract: mark?.excerpt || "이 출처는 현재 문서의 라이브러리와 연결된 근거 자료입니다.",
+        citedQuote: mark?.excerpt,
+        citedPage: citedPage ?? mark?.page,
+        vaultPath: mark?.pdfPath,
+        thumbnailDataUrl: mark?.thumbnailDataUrl,
+        previewKind: mark ? "highlight" : undefined,
+      });
+    }
+  }
+
+  // Append sibling checked RAG items from this document's Library so `< 1 / N >` lets users flip across sources
+  for (let i = 0; i < libItems.length; i++) {
+    const it = libItems[i];
+    if (addedIds.has(it.id) || it.selectedForAi === false) continue;
+    out.push(libraryItemToCitation(it, i));
+    addedIds.add(it.id);
+  }
+
+  return out;
+}
 import { refineActiveGhost } from "./useInlineGhost";
 import { saveSlotMemo, slotMemoStore } from "./slot-memo-store";
 
@@ -115,27 +290,11 @@ export function JenniModalHost() {
     const onEditorCitationClick = (e: Event) => {
       const detail = (e as CustomEvent<{ label: string; rect: { top: number; left: number; bottom: number } }>).detail;
       if (!detail?.label) return;
-      const norm = detail.label.toLowerCase();
-      const found = Object.values(DUMMY_CITATIONS).find(
-        (c) =>
-          c.inlineLabel.toLowerCase() === norm ||
-          norm.includes(c.authors.split(",")[0].trim().toLowerCase()),
-      );
-      const item =
-        found ??
-        ({
-          id: `custom-${detail.label}`,
-          inlineLabel: detail.label,
-          narrativeLabel: detail.label.replace(/[()]/g, ""),
-          title: `${detail.label.replace(/[()]/g, "")} 관련 참고문헌`,
-          authors: detail.label.replace(/[()]/g, "").split(",")[0]?.trim() ?? "저자 미상",
-          venue: "라이브러리 연결 자료",
-          year: Number(detail.label.match(/(19|20)\d{2}/)?.[0] ?? 2025),
-          type: "논문",
-          impactFactor: "IF 0.00",
-          abstract: "이 인용은 본문과 라이브러리에 연결된 근거 자료입니다.",
-        } as const);
-      openCitationPopover(item, { top: detail.rect.bottom + 8, left: detail.rect.left });
+      const docPath = getWritingTab()?.view.path;
+      const items = resolveCitationsForBadge(detail.label, docPath);
+      if (items.length > 0) {
+        openCitationPopover(items, { top: detail.rect.bottom + 8, left: detail.rect.left }, 0);
+      }
     };
     window.addEventListener("jenni:block-action", onBlockAction);
     window.addEventListener("jenni:open-ghost-refine", onOpenRefine);
@@ -1193,7 +1352,11 @@ function CitationSearchModal() {
 
 function CitationDetailPopover() {
   const j = useStore(jenniUi);
-  const { item, rect } = j.activeCitation!;
+  const active = j.activeCitation!;
+  const items = active.items && active.items.length > 0 ? active.items : [active.item];
+  const index = Math.max(0, Math.min(active.index ?? 0, items.length - 1));
+  const item = items[index] ?? active.item;
+  const { rect } = active;
   const popRef = useRef<HTMLDivElement>(null);
 
   // No backdrop: pressing another citation must close this card and open that one in a single click.
@@ -1203,6 +1366,13 @@ function CitationDetailPopover() {
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeCitationPopover();
+      else if (e.key === "ArrowLeft" && items.length > 1) {
+        e.preventDefault();
+        setActiveCitationIndex(index - 1);
+      } else if (e.key === "ArrowRight" && items.length > 1) {
+        e.preventDefault();
+        setActiveCitationIndex(index + 1);
+      }
     };
     document.addEventListener("mousedown", onOutside, true);
     document.addEventListener("wheel", onOutside, { capture: true, passive: true });
@@ -1212,18 +1382,29 @@ function CitationDetailPopover() {
       document.removeEventListener("wheel", onOutside, true);
       document.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [index, items.length]);
 
   const style: React.CSSProperties = rect
     ? {
-        top: Math.min(window.innerHeight - 340, Math.max(56, rect.top)),
+        top: Math.min(window.innerHeight - 360, Math.max(56, rect.top)),
         left: Math.min(window.innerWidth - 390, Math.max(24, rect.left)),
       }
     : { top: "24%", left: "50%", transform: "translateX(-50%)" };
 
   return (
     <div ref={popRef} className="jn-cit-detail-popover" style={style}>
-      <CitationCardView key={item.id} item={item} variant="inline" onClose={closeCitationPopover} />
+      <CitationCardView
+        key={item.id}
+        item={item}
+        variant="inline"
+        carousel={{
+          index,
+          total: items.length,
+          onPrev: () => setActiveCitationIndex(index - 1),
+          onNext: () => setActiveCitationIndex(index + 1),
+        }}
+        onClose={closeCitationPopover}
+      />
     </div>
   );
 }

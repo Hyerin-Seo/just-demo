@@ -117,6 +117,12 @@ export interface OutlineHost {
   getSourcePath?: () => string;
   /** (선택) 불릿에 파일을 붙이고 여는 능력. 없으면 붙어 있는 파일은 이름만 보인다. */
   files?: OutlineFileHost;
+  /** (선택) 특정 불릿의 인라인 AI 제안(고스트)을 네이티브 행으로 렌더링한다. */
+  renderInlineGhost?: (item: { id: NodeId; depth: number; text: string }) => React.ReactNode;
+  /** (선택) 인라인 AI 제안 상태 버전 (변경 시 트리가 해당 행을 다시 그린다). */
+  getInlineGhostVersion?: () => number;
+  /** (선택) 인라인 AI 제안 상태가 바뀔 때 알림을 받는다. */
+  subscribeInlineGhost?: (listener: () => void) => () => void;
 }
 
 /** 요소가 속한 창. 탭이 다른 창으로 옮겨질 수 있어서 전역 `window` 를 직접 쓰지 않는다. */

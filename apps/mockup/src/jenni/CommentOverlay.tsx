@@ -43,6 +43,9 @@ import {
   addDocLibraryItem,
   docLibraryStore,
   getDocLibraryItems,
+  harvestToLibrary,
+  resolveHarvestTargetDocPath,
+  setHarvestTarget,
   removeDocLibraryItem,
   type DocLibraryKind,
 } from "./doc-library-store";
@@ -336,7 +339,7 @@ function FigmaActionCards({
   const libState = useStore(docLibraryStore);
   if (!items || items.length === 0) return null;
 
-  const docPath = pagePath || getWritingTab()?.view.path || "";
+  const docPath = pagePath || resolveHarvestTargetDocPath() || getWritingTab()?.view.path || "";
   const storedItems = docPath ? (libState.byDoc[docPath] ?? []) : [];
 
   return (
@@ -347,12 +350,11 @@ function FigmaActionCards({
         const author = ev.author ?? "작성자 정보 없음";
         const year = ev.year ?? "2025";
         const citation = ev.citationText ?? `(${ev.label.slice(0, 12)}, ${year})`;
-        const isCandidateMode = !adopted;
         const matchedStored = storedItems.find(
-          (x) => x.title === ev.label && (isCandidateMode ? Boolean(x.isCandidate) : !x.isCandidate),
+          (x) => x.kind === "highlight" && x.title === ev.label,
         );
         const isSaved = Boolean(matchedStored);
-        const targetLabel = isCandidateMode ? "수집함 · 후보" : "라이브러리";
+        const targetLabel = adopted ? "라이브러리" : "라이브러리";
 
         return (
           <div key={i} className="fg-jenni-lib-card">
@@ -360,8 +362,11 @@ function FigmaActionCards({
             <button
               type="button"
               className="fg-jenni-lib-title"
-              title="클릭해 글 옆에서 원문 열기"
-              onClick={() => openEvidencePdfInWorkspace(ev, keepRightPanel, thread)}
+              title="클릭해 글 옆에서 원문 열기 (수집 대상 자동 고정)"
+              onClick={() => {
+                if (docPath) setHarvestTarget(docPath, true);
+                openEvidencePdfInWorkspace(ev, keepRightPanel, thread);
+              }}
             >
               {ev.label}
             </button>
@@ -378,23 +383,24 @@ function FigmaActionCards({
                     removeDocLibraryItem(docPath, matchedStored.id);
                     notice(`${targetLabel}에서 해제했습니다`);
                   } else {
-                    addDocLibraryItem(docPath, {
-                      kind: "highlight",
-                      origin: "comment",
-                      title: ev.label,
-                      insertText: citation,
-                      meta: `코멘트 근거 · ${ev.label}`,
-                      sourceRef: ev.label,
-                      excerpt: ev.excerpt,
-                      path: ev.vaultPath,
-                      selectedForAi: true,
-                    });
-                    notice(`"${ev.label}"을(를) 라이브러리 하이라이트에 추가했습니다`);
+                    harvestToLibrary(
+                      {
+                        kind: "highlight",
+                        origin: "comment",
+                        title: ev.label,
+                        insertText: citation,
+                        meta: `매니저 추천 · ${ev.label}`,
+                        sourceRef: ev.label,
+                        excerpt: ev.excerpt,
+                        path: ev.vaultPath,
+                      },
+                      { targetDocPath: docPath },
+                    );
                   }
                 }}
               >
                 {isSaved ? <Check size={12} strokeWidth={2.5} /> : <FolderPlus size={12} />}
-                <span>{isSaved ? `${targetLabel}에 추가됨` : `${targetLabel}에 추가`}</span>
+                <span>{isSaved ? `${targetLabel}에 수집됨` : `${targetLabel}에 수집`}</span>
               </button>
             </div>
 

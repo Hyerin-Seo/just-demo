@@ -3,6 +3,8 @@ import {
   AtSign,
   ChevronDown,
   ChevronRight,
+  Highlighter,
+  Layers,
   ListFilter,
   MessageSquarePlus,
   Plus,
@@ -11,6 +13,7 @@ import {
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, getWritingTab, layout, openFile, settings, ui, useStore, vault, useLayoutState } from "../app/store";
+import { harvestToLibrary } from "./doc-library-store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
 import { openNewCommentPopover } from "./comments-store";
@@ -455,13 +458,18 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
             <button
               type="button"
               className="jenni-sel-btn"
-              title="선택한 블록에 대한 근거·자료를 Context에 기록"
+              title={
+                matchedSlots.length > 0
+                  ? `이 블록의 근거 ${matchedSlots.length}건 열기·편집`
+                  : "선택한 블록에 근거·자료 연결"
+              }
               onClick={() => {
+                const first = matchedSlots[0];
                 jenniUi.set({ selectionBar: null });
                 window.dispatchEvent(
                   new CustomEvent("jenni:open-slot-fill", {
                     detail: {
-                      lineNo: endLine || startLine || undefined,
+                      lineNo: first?.lineNo ?? (endLine || startLine || undefined),
                       mode: "note",
                       includedSlotIds: matchedSlots.map((sl) => sl.id),
                     },
@@ -469,30 +477,42 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
                 );
               }}
             >
-              <span>Context 추가</span>
+              <Layers size={13} />
+              <span>근거</span>
+              {matchedSlots.length > 0 && (
+                <span className="jenni-sel-note-chip">{matchedSlots.length}</span>
+              )}
             </button>
-            {matchedSlots.length > 0 && (
-              <button
-                type="button"
-                className="jenni-sel-note-chip"
-                title={`이 선택 범위에 포함된 블록 노트 ${matchedSlots.length}건: ${matchedSlots.map((sl) => sl.title).join(", ")} (클릭해서 보기)`}
-                onClick={() => {
-                  const first = matchedSlots[0];
-                  jenniUi.set({ selectionBar: null });
-                  slotMemoStore.set({ activeSlotId: first.id });
-                  window.dispatchEvent(
-                    new CustomEvent("jenni:open-note-detail", {
-                      detail: { slotId: first.id, path: activePath },
-                    }),
-                  );
-                }}
-              >
-                <span>근거 {matchedSlots.length}</span>
-              </button>
-            )}
           </>
         );
       })()}
+      <button
+        type="button"
+        className="jenni-sel-btn"
+        title="선택 영역을 라이브러리 발췌 하이라이트로 수집"
+        onClick={() => {
+          const activePath = getWritingTab()?.view.path ?? "";
+          const view = activeEditor.api?.getEditorView();
+          const sel = view?.state.selection.main;
+          const lineNo = view && sel ? view.state.doc.lineAt(sel.from).number : 1;
+          const fileName = activePath.split("/").pop() ?? "문서.md";
+          const snippet = bar.text.slice(0, 64) + (bar.text.length > 64 ? "…" : "");
+          harvestToLibrary({
+            kind: "highlight",
+            title: snippet,
+            insertText: bar.text,
+            meta: `문서 발췌 · L${lineNo}`,
+            excerpt: bar.text,
+            path: activePath || undefined,
+            sourceRef: `${fileName} · L${lineNo}`,
+            origin: "user",
+          });
+          jenniUi.set({ selectionBar: null });
+        }}
+      >
+        <Highlighter size={13} />
+        <span>발췌</span>
+      </button>
       <span className="jenni-sel-count">{bar.words}단어</span>
     </div>
   );

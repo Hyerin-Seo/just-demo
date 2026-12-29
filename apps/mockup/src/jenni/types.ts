@@ -43,6 +43,7 @@ export interface CitationItem {
   /** Parent source label (e.g. filename · p.2 or domain) for highlights */
   sourceRef?: string;
   url?: string;
+  thumbnailDataUrl?: string;
   saved?: boolean;
 }
 

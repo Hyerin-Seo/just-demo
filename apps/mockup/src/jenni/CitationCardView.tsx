@@ -4,6 +4,8 @@ import {
   ArrowUpRight,
   Bookmark,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   ExternalLink,
   FileText,
   Film,
@@ -32,21 +34,28 @@ import type { CitationItem } from "./types";
 
 export interface CitationCardViewProps {
   item: CitationItem;
-  /** "inline" = clicked inline citation in editor (Image 3 top-left), "list" = @인용 search & Library hover (Image 5) */
+  /** "inline" = clicked inline citation in editor (NotebookLM carousel popover), "list" = @인용 search & Library hover */
   variant: "inline" | "list";
+  carousel?: {
+    index: number;
+    total: number;
+    onPrev: () => void;
+    onNext: () => void;
+  };
   onAfterInsert?: () => void;
   onClose?: () => void;
 }
 
 /**
- * Pixel-faithful Jenni AI Citation Card shared across:
- * 1) Inline citation click popover (Image 3 top-left)
- * 2) @인용 search modal list (Image 1 & Image 3 bottom-left)
- * 3) Left Library hover preview card (Image 4 & Image 5)
+ * Shared Citation / Source Card across:
+ * 1) Inline NotebookLM-style citation popover with `< 1 / N >` source carousel
+ * 2) @인용 search modal list
+ * 3) Left Library preview card
  */
 export function CitationCardView({
   item,
   variant,
+  carousel,
   onAfterInsert,
   onClose,
 }: CitationCardViewProps) {
@@ -221,7 +230,15 @@ export function CitationCardView({
       if (f) {
         const ext = f.extension.toLowerCase();
         if (ext === "pdf") {
-          openPdfSource(f.path, item.citedPage);
+          openPdfSource(f.path, item.citedPage ?? 1);
+          const excerptForJump = item.citedQuote ?? item.abstract;
+          window.setTimeout(() => {
+            window.dispatchEvent(
+              new CustomEvent("jenni:pdf-scroll-highlight", {
+                detail: { path: f.path, page: item.citedPage ?? 1, excerpt: excerptForJump },
+              }),
+            );
+          }, 120);
           if (variant === "inline") onClose?.();
           return;
         }
@@ -334,41 +351,82 @@ export function CitationCardView({
         </div>
       )}
 
-      {/* Clean excerpt box */}
+      {/* Clean excerpt box (with optional area-capture thumbnail + yellow highlight) */}
       <div className={cx("jn-cit-excerpt-box", isHighlight && "is-highlight")}>
-        {isAcademic && <div className="jn-cit-excerpt-head">{customTitle}</div>}
-        <div className="jn-cit-excerpt-body">{excerptBody}</div>
+        {item.thumbnailDataUrl && (
+          <div className="jn-cit-crop-wrap" onClick={handleOpenQuote} title="원본 크게 보기">
+            <img src={item.thumbnailDataUrl} alt={customTitle} className="jn-cit-crop-img" />
+          </div>
+        )}
+        {isAcademic && !item.thumbnailDataUrl && (
+          <div className="jn-cit-excerpt-head">{customTitle}</div>
+        )}
+        <div className="jn-cit-excerpt-body">
+          {isHighlight || item.thumbnailDataUrl ? (
+            <mark className="dl-acc-hl">{excerptBody}</mark>
+          ) : (
+            excerptBody
+          )}
+        </div>
       </div>
 
-      {/* Bottom action bar — lean, single-line, zero wrapping */}
+      {/* Bottom action bar — NotebookLM `< 1 / N >` source carousel on left, `원본 보기` on right */}
       <div className="jn-cit-actions">
         <div className="jn-cit-actions-left">
-          {variant === "list" && (
-            <button
-              type="button"
-              className="jn-cit-act-btn is-strong"
-              onClick={handleInsert}
-              title={`본문에 ${item.inlineLabel} 삽입`}
-            >
-              {isAcademic ? <Quote size={13} /> : <Plus size={13} />}
-              <span>{isAcademic ? "인용" : "본문에 삽입"}</span>
-            </button>
+          {variant === "inline" && carousel ? (
+            <div className="jn-cit-pager" aria-label="출처 넘기기">
+              <button
+                type="button"
+                className="jn-cit-pager-btn"
+                disabled={carousel.total <= 1}
+                onClick={carousel.onPrev}
+                title="이전 출처 (←)"
+              >
+                <ChevronLeft size={13} />
+              </button>
+              <span className="jn-cit-pager-cnt">
+                {carousel.index + 1} / {carousel.total}
+              </span>
+              <button
+                type="button"
+                className="jn-cit-pager-btn"
+                disabled={carousel.total <= 1}
+                onClick={carousel.onNext}
+                title="다음 출처 (→)"
+              >
+                <ChevronRight size={13} />
+              </button>
+            </div>
+          ) : (
+            <>
+              {variant === "list" && (
+                <button
+                  type="button"
+                  className="jn-cit-act-btn is-strong"
+                  onClick={handleInsert}
+                  title={`본문에 ${item.inlineLabel} 삽입`}
+                >
+                  {isAcademic ? <Quote size={13} /> : <Plus size={13} />}
+                  <span>{isAcademic ? "인용" : "본문에 삽입"}</span>
+                </button>
+              )}
+
+              {isAcademic && variant === "list" && (
+                <button
+                  type="button"
+                  className={cx("jn-cit-act-btn", saved && "is-saved")}
+                  onClick={handleSave}
+                  title="라이브러리에 저장"
+                >
+                  <Bookmark size={13} fill={saved ? "currentColor" : "none"} />
+                  <span>{saved ? "저장됨" : "저장"}</span>
+                  <ChevronDown size={11} className="jn-cit-chev" />
+                </button>
+              )}
+            </>
           )}
 
-          {isAcademic && (
-            <button
-              type="button"
-              className={cx("jn-cit-act-btn", saved && "is-saved")}
-              onClick={handleSave}
-              title="라이브러리에 저장"
-            >
-              <Bookmark size={13} fill={saved ? "currentColor" : "none"} />
-              <span>{saved ? "저장됨" : "저장"}</span>
-              <ChevronDown size={11} className="jn-cit-chev" />
-            </button>
-          )}
-
-          {variant === "inline" && vaultLinkStatus && (
+          {variant === "inline" && !carousel && vaultLinkStatus && (
             <button
               type="button"
               className="jn-cit-act-btn is-strong"
@@ -393,40 +451,6 @@ export function CitationCardView({
                 </>
               )}
             </button>
-          )}
-
-          {isAcademic && variant === "inline" && (
-            <>
-              <button
-                type="button"
-                className={cx("jn-cit-act-icon", editing && "is-active")}
-                title="인용 메타데이터 편집"
-                onClick={() => {
-                  if (editing) notice("인용 메타데이터가 반영되었습니다");
-                  setEditing((v) => !v);
-                }}
-              >
-                <Pencil size={13} />
-              </button>
-              <button
-                type="button"
-                className={cx("jn-cit-act-icon", narrative && "is-active")}
-                title={
-                  narrative
-                    ? `서술형: ${item.narrativeLabel} (클릭해 괄호형 전환)`
-                    : `괄호형: ${item.inlineLabel} (클릭해 서술형 전환)`
-                }
-                onClick={() => {
-                  setNarrative((v) => {
-                    const next = !v;
-                    notice(`표기 전환: ${next ? item.narrativeLabel : item.inlineLabel}`);
-                    return next;
-                  });
-                }}
-              >
-                <ArrowLeftRight size={13} />
-              </button>
-            </>
           )}
         </div>
 

@@ -240,3 +240,228 @@ export function scaffoldToMarkdown(
   walk(nodes, 0);
   return chunks.join("\n").replace(/\n{4,}/g, "\n\n\n").replace(/\n+$/, "\n");
 }
+
+export interface DetectedParagraphBlock {
+  /** 1-based line number where the block starts */
+  lineNo: number;
+  /** Preview snippet of the paragraph */
+  preview: string;
+  /** Clean short heading candidate derived from the block */
+  suggestedTitle: string;
+  /** True if the line is already a standalone bold label like **결정** */
+  isStandaloneLabel: boolean;
+}
+
+function cleanSnippetForHeading(raw: string): string {
+  const cleaned = raw
+    .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+    .replace(/^\d+[.)]\s+/, "")
+    .replace(/^>\s+/, "")
+    .replace(/\*\*(.+?)\*\*/g, "$1")
+    .replace(/__(.+?)__/g, "$1")
+    .replace(/\[\[([^\]|]+)\|([^\]]+)\]\]/g, "$2")
+    .replace(/\[\[([^\]]+)\]\]/g, "$1")
+    .replace(/\([^)]*,\s*\d{4}[^)]*\)/g, "")
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (!cleaned) return "새 섹션";
+  // Split at first natural phrase boundary (colon, em-dash, sentence end)
+  const colonIdx = cleaned.indexOf(":");
+  if (colonIdx > 1 && colonIdx <= 24) {
+    return cleaned.slice(0, colonIdx).trim();
+  }
+  const sentEnd = cleaned.search(/[.!?。]\s/);
+  const base = sentEnd > 0 && sentEnd <= 28 ? cleaned.slice(0, sentEnd) : cleaned;
+  return base.length > 24 ? `${base.slice(0, 24).trim()}…` : base;
+}
+
+/**
+ * Detect logical paragraph/list blocks in a Markdown document that currently
+ * have no `#` heading structure, skipping YAML frontmatter and fenced code blocks.
+ */
+export function detectParagraphBlocks(md: string): DetectedParagraphBlock[] {
+  const lines = md.split("\n");
+  const blocks: DetectedParagraphBlock[] = [];
+  let i = 0;
+
+  // Skip YAML frontmatter
+  if (lines[0]?.trim() === "---") {
+    i = 1;
+    while (i < lines.length && lines[i].trim() !== "---") i++;
+    i++;
+  }
+
+  let fence: string | null = null;
+  let inBlock = false;
+
+  for (; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) {
+      fence = fence === null ? f[1][0] : fence === f[1][0] ? null : fence;
+      inBlock = true;
+      continue;
+    }
+    if (fence !== null) continue;
+
+    if (!trimmed) {
+      inBlock = false;
+      continue;
+    }
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      inBlock = false;
+      continue;
+    }
+    if (/^(-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      inBlock = false;
+      continue;
+    }
+
+    if (!inBlock) {
+      inBlock = true;
+      const boldOnly = /^\*\*(.+?)\*\*$/.exec(trimmed);
+      const isStandaloneLabel = Boolean(boldOnly) || (trimmed.length <= 28 && !/[.!?。]$/.test(trimmed) && !/^[-*+]\s/.test(trimmed));
+      const preview = trimmed
+        .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+        .replace(/\*\*(.+?)\*\*/g, "$1")
+        .replace(/\s+/g, " ")
+        .trim();
+      blocks.push({
+        lineNo: i + 1,
+        preview: preview.length > 46 ? `${preview.slice(0, 46).trim()}…` : preview,
+        suggestedTitle: boldOnly ? boldOnly[1].trim() : cleanSnippetForHeading(trimmed),
+        isStandaloneLabel,
+      });
+    }
+  }
+  return blocks;
+}
+
+/**
+ * Promote a single 1-based line into a `##` outline section.
+ * - If the line is a short standalone label / bold title, convert it in place to `## title`.
+ * - Otherwise insert a `## suggestedTitle` heading directly above it.
+ */
+export function promoteLineToSection(md: string, lineNo: number): string {
+  const lines = md.split("\n");
+  const idx = lineNo - 1;
+  if (idx < 0 || idx >= lines.length) return md;
+  const trimmed = lines[idx].trim();
+  if (!trimmed || /^#{1,6}\s+/.test(trimmed)) return md;
+
+  const boldOnly = /^\*\*(.+?)\*\*$/.exec(trimmed);
+  if (boldOnly) {
+    lines[idx] = `## ${boldOnly[1].trim()}`;
+    return lines.join("\n");
+  }
+  const isShortLine = trimmed.length <= 36 && !/[.!?。]$/.test(trimmed) && !/^[-*+>\d]/.test(trimmed);
+  if (isShortLine) {
+    lines[idx] = `## ${trimmed}`;
+    return lines.join("\n");
+  }
+  const title = cleanSnippetForHeading(trimmed);
+  lines.splice(idx, 0, `## ${title}`);
+  return lines.join("\n");
+}
+
+/**
+ * Automatically structure a Markdown document into `##` sections so the Outline
+ * Scaffold immediately reflects the document's flow without manual `#` typing.
+ * - Preserves existing `#` headings and frontmatter.
+ * - Promotes standalone bold headings (`**소제목**`) in place.
+ * - Groups unheaded paragraph runs (or all paragraphs when no headings exist) under `##` headings.
+ */
+export function autoStructureMarkdown(md: string): { next: string; addedCount: number } {
+  const lines = md.split("\n");
+  const parsed = parseMarkdownSections(md);
+  const hasAnyHeading = parsed.sections.length > 0;
+
+  let startIdx = 0;
+  if (lines[0]?.trim() === "---") {
+    startIdx = 1;
+    while (startIdx < lines.length && lines[startIdx].trim() !== "---") startIdx++;
+    startIdx++;
+  }
+
+  // Collect candidate blocks that sit outside headings (or everywhere if no headings exist)
+  const out: string[] = lines.slice(0, startIdx);
+  let fence: string | null = null;
+  let inBlock = false;
+  let currentHasHeading = false;
+  let unheadedBlockCount = 0;
+  let addedCount = 0;
+
+  for (let i = startIdx; i < lines.length; i++) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    const f = /^\s*(`{3,}|~{3,})/.exec(line);
+    if (f) {
+      fence = fence === null ? f[1][0] : fence === f[1][0] ? null : fence;
+      out.push(line);
+      inBlock = true;
+      continue;
+    }
+    if (fence !== null) {
+      out.push(line);
+      continue;
+    }
+
+    if (!trimmed) {
+      inBlock = false;
+      out.push(line);
+      continue;
+    }
+
+    if (/^#{1,6}\s+/.test(trimmed)) {
+      currentHasHeading = true;
+      unheadedBlockCount = 0;
+      inBlock = false;
+      out.push(line);
+      continue;
+    }
+
+    if (!inBlock) {
+      inBlock = true;
+      const boldOnly = /^\*\*(.+?)\*\*$/.exec(trimmed);
+      if (boldOnly) {
+        out.push(`## ${boldOnly[1].trim()}`);
+        currentHasHeading = true;
+        unheadedBlockCount = 0;
+        addedCount++;
+        continue;
+      }
+
+      if (!hasAnyHeading) {
+        // When the entire doc has no headings, give every logical paragraph block a clean `##` heading.
+        const isShortStandalone = trimmed.length <= 32 && !/[.!?。]$/.test(trimmed) && !/^[-*+>\d]/.test(trimmed);
+        if (isShortStandalone) {
+          out.push(`## ${trimmed}`);
+        } else {
+          out.push(`## ${cleanSnippetForHeading(trimmed)}`);
+          out.push(line);
+        }
+        addedCount++;
+        continue;
+      }
+
+      // When some headings exist, structure long unheaded runs (every 2 paragraphs without a heading, or preamble paragraphs)
+      if (!currentHasHeading) {
+        unheadedBlockCount++;
+        if (unheadedBlockCount === 1) {
+          out.push(`## ${cleanSnippetForHeading(trimmed)}`);
+          out.push(line);
+          addedCount++;
+          continue;
+        }
+      }
+    }
+
+    out.push(line);
+  }
+
+  return { next: out.join("\n"), addedCount };
+}

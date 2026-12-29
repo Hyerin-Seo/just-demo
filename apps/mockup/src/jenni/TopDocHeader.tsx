@@ -19,6 +19,8 @@ import type { ViewContext } from "@just-demo/tab-layout";
 import { cx, notice, openConfirm, openMenu, type MenuItem } from "@just-demo/ui";
 import { explorer, layout, setTabMode, settings, useStore, vault } from "../app/store";
 import { formatHotkey } from "../app/commands";
+import { BreadcrumbBar } from "./BreadcrumbBar";
+import { DocRemindButton } from "./FileTreeProbe";
 
 /**
  * Slim sub-header inside each Markdown leaf, sitting directly beneath the
@@ -146,9 +148,16 @@ export function DocActionBar({ ctx }: { ctx: ViewContext }) {
         >
           <ArrowRight size={15} />
         </button>
+        {path && (
+          <>
+            <span className="jenni-subbar-sep" />
+            <BreadcrumbBar path={path} tabId={tab.id} />
+          </>
+        )}
       </div>
 
       <div className="jenni-top-header-actions">
+        <DocRemindButton path={path} />
         <button
           type="button"
           className="jenni-header-icon-btn"

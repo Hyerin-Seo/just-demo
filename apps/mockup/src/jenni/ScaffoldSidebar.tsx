@@ -1,6 +1,6 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { EditorView } from "@codemirror/view";
-import { ChevronRight, Plus, Search, X } from "lucide-react";
+import { ChevronRight, Plus, Search, WandSparkles, X } from "lucide-react";
 import { getPath, type OutlineNode } from "@vibe/outliner/core";
 import { setSectionZoom } from "@just-demo/editor";
 import {
@@ -9,7 +9,7 @@ import {
   OutlineTree,
   createOutlineEditorStore,
 } from "@vibe/outliner/editor";
-import { cx } from "@just-demo/ui";
+import { cx, notice } from "@just-demo/ui";
 import { activeEditor, createStore, layout, settings, ui, useStore, vault, useLayoutState } from "../app/store";
 import { createMockupHost } from "../outline/outline-host";
 import {
@@ -20,7 +20,13 @@ import {
 } from "../outline/mirror-registry";
 import { jenniUi } from "./store";
 import { slotMemoStore, type SlotMemoRecord } from "./slot-memo-store";
-import { markdownToScaffold, scaffoldToMarkdown } from "./scaffold-sync";
+import {
+  autoStructureMarkdown,
+  detectParagraphBlocks,
+  markdownToScaffold,
+  promoteLineToSection,
+  scaffoldToMarkdown,
+} from "./scaffold-sync";
 import { InteractiveGraphWidget } from "./InteractiveGraph";
 import { DocLibraryTab } from "./DocLibraryTab";
 import { JenniNotesTab, requestZoomToNote } from "./JenniNotesTab";
@@ -178,6 +184,7 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
 }) {
   const layoutState = useLayoutState();
   void layoutState;
+  const vaultVer = useVaultVersion();
 
   const normalizeTab = useCallback(
     (t: "outline" | "library" | "notes" | undefined): "outline" | "library" | "notes" => {
@@ -625,6 +632,56 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
     syncScaffoldToVault(next);
   };
 
+  const applyDocChange = (nextMd: string) => {
+    const f = vault.getFileByPath(path);
+    if (!f) return;
+    const view = activeEditor.api?.getEditorView();
+    if (view && layout.getActiveTab()?.view.path === path) {
+      view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: nextMd },
+        userEvent: "input.auto-outline",
+      });
+    } else {
+      vault.modify(f, nextMd);
+    }
+  };
+
+  const handleAutoStructure = () => {
+    const f = vault.getFileByPath(path);
+    if (!f) return;
+    const cur = vault.read(f);
+    const { next, addedCount } = autoStructureMarkdown(cur);
+    if (addedCount === 0 || next === cur) {
+      notice("이미 아웃라인 구조가 잡혀 있거나 분할할 단락이 없습니다");
+      return;
+    }
+    applyDocChange(next);
+    notice(`섹션 ${addedCount}개를 자동으로 잡았습니다 (Ctrl+Z로 되돌리기)`);
+  };
+
+  const handlePromoteParagraph = (lineNo: number) => {
+    const f = vault.getFileByPath(path);
+    if (!f) return;
+    const cur = vault.read(f);
+    const next = promoteLineToSection(cur, lineNo);
+    if (next !== cur) {
+      applyDocChange(next);
+      notice("아웃라인 섹션으로 추가했습니다");
+    }
+  };
+
+  const fallbackParagraphs = useMemo(() => {
+    if (hideOutline || tab !== "outline" || nodes.length > 0) return [];
+    const f = vault.getFileByPath(path);
+    if (!f) return [];
+    const all = detectParagraphBlocks(vault.read(f));
+    const q = query.trim().toLowerCase();
+    return q
+      ? all.filter((b) => b.preview.toLowerCase().includes(q) || b.suggestedTitle.toLowerCase().includes(q))
+      : all;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hideOutline, tab, nodes.length, path, query, vaultVer]);
+
   const sMemos = useStore(slotMemoStore);
   const totalPageSlots = useMemo(
     () => sMemos.slots.filter((sl) => sl.pagePath === path && !sl.resolved).length,
@@ -713,32 +770,45 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
         </div>
       )}
 
-      {/* Unified Sub-header row across all 3 tabs: Scaffold / Library / Notes + right-aligned `+` */}
+      {/* Unified Sub-header row across all 3 tabs: Scaffold / Library / Notes + right-aligned actions */}
       <div className="gb-scaffold-subhead">
         <span className="gb-scaffold-subhead-label">
           {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Section Context"}
         </span>
-        <button
-          type="button"
-          className="jenni-panel-icon-btn"
-          aria-label={
-            tab === "outline" ? "새 섹션 추가" : tab === "library" ? "자료 추가" : "현재 커서 위치에 새 메모 추가"
-          }
-          title={
-            tab === "outline"
-              ? "새 섹션 추가"
-              : tab === "library"
-                ? "자료 추가 (볼트 · 로컬 파일 · 웹 링크 · 하이라이트)"
-                : "현재 커서 위치에 새 메모 추가 (Alt+\\)"
-          }
-          onClick={() => {
-            if (tab === "outline") addRootSection();
-            else if (tab === "library") setLibAddNonce((n) => n + 1);
-            else setNoteAddNonce((n) => n + 1);
-          }}
-        >
-          <Plus size={14} />
-        </button>
+        <div className="gb-scaffold-subhead-actions">
+          {tab === "outline" && (
+            <button
+              type="button"
+              className="jenni-panel-icon-btn"
+              aria-label="문서 구조 자동 잡기"
+              title="문서 단락을 분석해 자동으로 아웃라인 섹션 잡기"
+              onClick={handleAutoStructure}
+            >
+              <WandSparkles size={13} />
+            </button>
+          )}
+          <button
+            type="button"
+            className="jenni-panel-icon-btn"
+            aria-label={
+              tab === "outline" ? "새 섹션 추가" : tab === "library" ? "자료 추가" : "현재 커서 위치에 새 메모 추가"
+            }
+            title={
+              tab === "outline"
+                ? "새 섹션 추가"
+                : tab === "library"
+                  ? "자료 추가 (볼트 · 로컬 파일 · 웹 링크 · 하이라이트)"
+                  : "현재 커서 위치에 새 메모 추가 (Alt+\\)"
+            }
+            onClick={() => {
+              if (tab === "outline") addRootSection();
+              else if (tab === "library") setLibAddNonce((n) => n + 1);
+              else setNoteAddNonce((n) => n + 1);
+            }}
+          >
+            <Plus size={14} />
+          </button>
+        </div>
       </div>
 
       {/* Compact search box (Outline & Library) */}
@@ -769,17 +839,65 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
           onDoubleClickCapture={handleTreeDoubleClickCapture}
           title="클릭: 이동 · 더블클릭: 이름 수정 · 드래그: 순서/계층 변경"
         >
-          <div className="vibe-outliner gb-outliner-compact">
-            <OutlineEditorProvider
-              store={editor}
-              host={host}
-              rootNodes={nodes}
-              defaultView="bullets"
-            >
-              <OutlineBreadcrumb className="mb-1 px-1.5" />
-              <OutlineTree />
-            </OutlineEditorProvider>
-          </div>
+          {nodes.length === 0 ? (
+            <div className="gb-outline-fallback">
+              <div className="gb-outline-fallback-card">
+                <div className="gb-outline-fallback-desc">
+                  제목(H1~H3)이 없는 문서입니다. 단락 흐름을 자동으로 아웃라인으로 잡을 수 있어요.
+                </div>
+                <button
+                  type="button"
+                  className="gb-outline-auto-btn"
+                  onClick={handleAutoStructure}
+                >
+                  <WandSparkles size={13} />
+                  <span>자동으로 아웃라인 잡기</span>
+                </button>
+              </div>
+              {fallbackParagraphs.length > 0 && (
+                <div className="gb-outline-para-list">
+                  <div className="gb-outline-para-head">
+                    <span>감지된 단락 ({fallbackParagraphs.length})</span>
+                  </div>
+                  {fallbackParagraphs.map((blk) => (
+                    <div
+                      key={blk.lineNo}
+                      className="gb-outline-para-row"
+                      onClick={() => activeEditor.api?.scrollToLine(blk.lineNo)}
+                      title={`${blk.lineNo}번째 줄로 이동`}
+                    >
+                      <span className="gb-outline-para-dot" />
+                      <span className="gb-outline-para-text">{blk.preview}</span>
+                      <button
+                        type="button"
+                        className="gb-outline-para-promote"
+                        title="이 단락을 아웃라인 섹션으로 승격"
+                        aria-label="이 단락을 아웃라인 섹션으로 승격"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handlePromoteParagraph(blk.lineNo);
+                        }}
+                      >
+                        <Plus size={11} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="vibe-outliner gb-outliner-compact">
+              <OutlineEditorProvider
+                store={editor}
+                host={host}
+                rootNodes={nodes}
+                defaultView="bullets"
+              >
+                <OutlineBreadcrumb className="mb-1 px-1.5" />
+                <OutlineTree />
+              </OutlineEditorProvider>
+            </div>
+          )}
         </div>
       ) : tab === "notes" ? (
         <JenniNotesTab

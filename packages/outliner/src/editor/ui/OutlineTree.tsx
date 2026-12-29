@@ -5,7 +5,7 @@
  * - 끌어 놓기와 여러 불릿 선택의 상태도 여기서 한 번만 만들어 모든 행에 내려준다.
  */
 
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { type NodeId, flattenTree } from '../../core';
 import { useEditorStore, useEditorWindow, useOutlineHost, useOutlineRoots } from '../session/context';
 import { OutlineRow, type OutlineRowHandlers } from './OutlineRow';
@@ -20,6 +20,8 @@ import { getCaretCharacterOffsetWithin } from '../model/useKeyOrchestrator';
 import { useFileAttach } from '../attachments/useFileAttach';
 import { Plus } from 'lucide-react';
 
+const noGhostSubscribe = () => () => {};
+
 /** 받는 값이 없으므로, 바깥 화면이 다시 그려져도 불릿이나 편집 상태가 바뀔 때만 다시 그린다. */
 export const OutlineTree: React.FC = React.memo(function OutlineTree() {
   const rootNodes = useOutlineRoots();
@@ -30,6 +32,11 @@ export const OutlineTree: React.FC = React.memo(function OutlineTree() {
   const store = useEditorStore((s) => s);
   const host = useOutlineHost();
   const win = useEditorWindow();
+  // 인라인 AI 제안(고스트) 변경 시 트리 행을 리렌더하기 위한 구독
+  useSyncExternalStore(
+    host.subscribeInlineGhost ?? noGhostSubscribe,
+    () => host.getInlineGhostVersion?.() ?? 0
+  );
 
   const { canAttach, isDraggingFile, dropOnTree } = useFileAttach();
   const { menu, menuRef, openMenu, closeMenu } = useContextMenu();
@@ -187,17 +194,51 @@ export const OutlineTree: React.FC = React.memo(function OutlineTree() {
         </button>
       ) : (
         <>
-          {flattenedNodes.map((item) => (
-            <OutlineRow
-              key={item.id}
-              item={item}
-              getNavigableNodes={getNavigableNodes}
-              isSelected={selectedSet.has(item.id)}
-              isDragging={item.path.some((id) => draggingSet.has(id))}
-              dropPosition={dropTarget?.targetId === item.id ? dropTarget.position : null}
-              handlers={handlers}
-            />
-          ))}
+          {flattenedNodes.map((item) => {
+            const inlineGhost = host.renderInlineGhost?.({
+              id: item.id,
+              depth: item.depth,
+              text: item.node.text,
+            });
+            const isEmpty = item.node.text.trim().length === 0;
+            return (
+              <React.Fragment key={item.id}>
+                <OutlineRow
+                  item={item}
+                  getNavigableNodes={getNavigableNodes}
+                  isSelected={selectedSet.has(item.id)}
+                  isDragging={item.path.some((id) => draggingSet.has(id))}
+                  dropPosition={dropTarget?.targetId === item.id ? dropTarget.position : null}
+                  handlers={handlers}
+                  inlineGhost={isEmpty ? inlineGhost : undefined}
+                />
+                {!isEmpty && inlineGhost && (
+                  <div
+                    className="group/row flex items-start relative rounded leading-[1.7] text-sm"
+                    style={{ paddingLeft: `${(item.depth + 1) * 24}px` }}
+                    data-outline-ghost-row={item.id}
+                  >
+                    <div
+                      className="absolute top-0 bottom-0 w-[1px] bg-(--background-modifier-border) pointer-events-none"
+                      style={{ left: `${item.depth * 24 + 46}px` }}
+                    />
+                    <div className="h-[1lh] mt-(--outline-line-gap) flex items-center">
+                      <div data-row-control className="flex items-center gap-0.5 shrink-0 select-none">
+                        <span className="w-4 h-4" />
+                        <span className="w-4 h-4" />
+                        <span className="w-5 h-5 flex items-center justify-center">
+                          <span className="w-1.5 h-1.5 rounded-full bg-(--text-faint)" />
+                        </span>
+                      </div>
+                    </div>
+                    <div className="flex-1 min-w-0 py-(--outline-line-gap) px-1.5" data-outline-ghost>
+                      {inlineGhost}
+                    </div>
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
 
           {/* 목록 맨 아래: 새 불릿 추가 */}
           <button

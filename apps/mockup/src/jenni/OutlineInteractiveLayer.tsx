@@ -1,10 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { MessageSquarePlus, NotebookPen, ShieldCheck } from "lucide-react";
+import { Highlighter, Layers, MessageSquarePlus, ShieldCheck } from "lucide-react";
 import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
 import { cx, notice } from "@just-demo/ui";
 import { settings, useStore, vault } from "../app/store";
 import { readOutlineText, writeOutlineText } from "../outline/outline-document";
+import {
+  acceptOutlineGhost,
+  clearOutlineGhost,
+  getOutlineGhost,
+  showOutlineGhostForPath,
+  subscribeOutlineGhost,
+} from "../outline/outline-ghost";
+import { docLibraryStore, harvestToLibrary, pdfHighlightStore } from "./doc-library-store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { InlineNotePopover } from "./InlineNotePopover";
 import { buildSlotDraft } from "./SlotMemoOverlay";
@@ -19,6 +27,7 @@ import {
   type SlotMemoRecord,
 } from "./slot-memo-store";
 import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
+import { resolveCitationsForBadge } from "./Modals";
 import {
   commentsStore,
   openNewCommentPopover,
@@ -29,7 +38,7 @@ import {
 import type { CitationItem } from "./types";
 import { keepIfSame, markRows, useTabVisible } from "./useTracking";
 
-const CITATION_RE = /\(([^()]{2,60}?,\s*\d{4}(?:\s*,\s*p\.?\s*\d+)?)\)/g;
+const CITATION_RE = /\(([^()]{2,60}?(?:,\s*\d{4}(?:\s*,\s*p\.?\s*\d+)?|(?:,|·)\s*p\.?\s*\d+))\)/g;
 
 function uniqueRolesOf(t: CommentThread): CommentAuthorRole[] {
   const seen: CommentAuthorRole[] = [];
@@ -40,7 +49,7 @@ function uniqueRolesOf(t: CommentThread): CommentAuthorRole[] {
   return seen.length > 0 ? seen : ["user"];
 }
 
-function resolveCitationFromInline(rawMatch: string): CitationItem {
+function resolveCitationFromInline(rawMatch: string, pagePath?: string): CitationItem {
   const norm = rawMatch.trim().toLowerCase();
   const matched = Object.values(DUMMY_CITATIONS).find(
     (c) =>
@@ -50,22 +59,54 @@ function resolveCitationFromInline(rawMatch: string): CitationItem {
   if (matched) return matched;
 
   const inner = rawMatch.replace(/^\(|\)$/g, "").trim();
+  const pageMatch = inner.match(/p\.?\s*(\d+)/i);
+  const citedPage = pageMatch ? Number(pageMatch[1]) : undefined;
   const yearMatch = inner.match(/\b(19|20)\d{2}\b/);
   const year = yearMatch ? Number(yearMatch[0]) : 2026;
-  const author = inner.split(",")[0]?.trim() || inner;
+  const author = inner.split(/[,·]/)[0]?.trim() || inner;
+
+  // Resolve harvested PDF/Library highlight or source if available
+  const libItems = pagePath ? (docLibraryStore.get().byDoc[pagePath] ?? []) : [];
+  const matchedLib =
+    libItems.find(
+      (it) =>
+        it.kind === "highlight" &&
+        ((it.sourceRef && it.sourceRef.toLowerCase().includes(author.toLowerCase())) ||
+          (it.path && it.path.toLowerCase().includes(author.toLowerCase()))) &&
+        (!citedPage || it.page === citedPage),
+    ) ??
+    libItems.find(
+      (it) =>
+        (it.title && it.title.toLowerCase().includes(author.toLowerCase())) ||
+        (it.path && it.path.toLowerCase().includes(author.toLowerCase())),
+    );
+  const matchedPdfMark = pdfHighlightStore
+    .get()
+    .marks.find(
+      (m) =>
+        m.pdfPath.toLowerCase().includes(author.toLowerCase()) &&
+        (!citedPage || m.page === citedPage),
+    );
+  const resolvedPdfPath = matchedLib?.path ?? matchedPdfMark?.pdfPath;
+  const resolvedQuote = matchedLib?.excerpt ?? matchedPdfMark?.excerpt;
+
   return {
     id: `ol-cit-${inner.slice(0, 20)}-${year}`,
     inlineLabel: rawMatch,
-    narrativeLabel: `${author} (${year})`,
-    title: `${author} — 관련 참고 문헌 및 근거 자료`,
+    narrativeLabel: author,
+    title: resolvedPdfPath ? resolvedPdfPath.split("/").pop() ?? author : `${author} — 참고 자료`,
     authors: author,
-    venue: "참고 문헌 · 아웃라인 인용",
+    venue: citedPage ? `PDF 발췌 · p.${citedPage}` : "참고 문헌 · 아웃라인 인용",
     year,
-    type: "논문",
+    type: resolvedPdfPath?.endsWith(".pdf") ? "PDF" : "논문",
     openAccess: true,
-    abstract: `${rawMatch} 인용 근거입니다. 원문 열기를 눌러 오른쪽 분할 탭에서 발췌 문단과 AI 요약을 확인할 수 있습니다.`,
-    citedQuote: `${author} (${year})의 핵심 논지와 검증 근거를 본문 및 아웃라인 노드에 연결했습니다.`,
-    citedPage: 2,
+    abstract:
+      resolvedQuote ||
+      `${rawMatch} 인용 근거입니다. 원문 열기를 눌러 오른쪽 분할 탭에서 발췌 문단과 AI 요약을 확인할 수 있습니다.`,
+    citedQuote: resolvedQuote,
+    citedPage: citedPage ?? matchedLib?.page ?? 1,
+    vaultPath: resolvedPdfPath,
+    previewKind: resolvedPdfPath?.endsWith(".pdf") ? "pdf" : undefined,
   };
 }
 
@@ -93,6 +134,7 @@ export function OutlineInteractiveLayer({
     nodeId: string;
     quote: string;
     top: number;
+    left: number;
     right: number;
   } | null>(null);
   const hoveredRowElRef = useRef<HTMLElement | null>(null);
@@ -108,6 +150,7 @@ export function OutlineInteractiveLayer({
     slotId: string | null;
     top: number;
     left: number;
+    width: number;
   } | null>(null);
   const [draftMemo, setDraftMemo] = useState("");
   const [draftRefs, setDraftRefs] = useState<Record<string, InlinePromptRef>>({});
@@ -141,29 +184,49 @@ export function OutlineInteractiveLayer({
   }, [notePop, pageSlots]);
 
   const openNoteForRowEl = useCallback(
-    (rowEl: HTMLElement) => {
+    (rowEl: HTMLElement, explicitSlot?: SlotMemoRecord) => {
+      const shell = shellRef.current;
       const nodeId = rowEl.dataset.nodeId ?? "";
       const quote = getBulletText(rowEl);
-      const existing = pageSlots.find((sl) => sl.outlineNodeId === nodeId) ?? null;
+      const existing = explicitSlot ?? pageSlots.find((sl) => sl.outlineNodeId === nodeId) ?? null;
       const r = rowEl.getBoundingClientRect();
-      const popW = 310;
-      const top = Math.max(56, Math.min(window.innerHeight - 220, Math.round(r.bottom + 8)));
-      const left = Math.max(16, Math.min(window.innerWidth - popW - 16, Math.round(r.left + 20)));
-      setDraftMemo(existing?.memo ?? "");
-      setDraftRefs(existing?.inlineRefs ?? {});
-      setNotePop({
-        nodeId,
-        quote,
-        slotId: existing?.id ?? null,
-        top,
-        left,
-      });
+      if (shell) {
+        const sr = shell.getBoundingClientRect();
+        const cr = rowEl.getBoundingClientRect();
+        const width = Math.max(460, Math.min(720, Math.round(Math.min(cr.width, sr.width - 48))));
+        const left = Math.max(16, Math.min(Math.round(sr.width - width - 16), Math.round(cr.left - sr.left)));
+        const top = Math.max(16, Math.round(r.bottom - sr.top + shell.scrollTop + 8));
+        setDraftMemo(existing?.memo ?? "");
+        setDraftRefs(existing?.inlineRefs ?? {});
+        setNotePop({
+          nodeId,
+          quote,
+          slotId: existing?.id ?? null,
+          top,
+          left,
+          width,
+        });
+      } else {
+        const width = Math.min(680, Math.max(460, window.innerWidth - 64));
+        const top = Math.max(56, Math.min(window.innerHeight - 260, Math.round(r.bottom + 8)));
+        const left = Math.max(16, Math.min(window.innerWidth - width - 16, Math.round(r.left)));
+        setDraftMemo(existing?.memo ?? "");
+        setDraftRefs(existing?.inlineRefs ?? {});
+        setNotePop({
+          nodeId,
+          quote,
+          slotId: existing?.id ?? null,
+          top,
+          left,
+          width,
+        });
+      }
       if (existing) slotMemoStore.set({ activeSlotId: existing.id });
       window.requestAnimationFrame(() => {
         notePopRef.current?.querySelector<HTMLElement>('[contenteditable="true"]')?.focus();
       });
     },
-    [pageSlots],
+    [pageSlots, shellRef],
   );
 
   // `Alt+\` inside `.outline` opens the exact same Note popover as `.md`
@@ -260,6 +323,72 @@ export function OutlineInteractiveLayer({
     };
   }, [pageSlots, pageThreads, notePop?.slotId, sMemos.activeSlotId, shellRef, findRowElForSlot, tabVisible]);
 
+  // Listen to Notes sidebar clicks (`jenni:open-inline-note` / `jenni:close-inline-note`)
+  // and `...` bullet menu actions (`jenni:outline-open-context` / `jenni:outline-ai-continue`)
+  useEffect(() => {
+    const onOpenContext = (e: Event) => {
+      const d = (e as CustomEvent).detail as { path?: string; nodeId?: string };
+      if (d?.path && d.path !== path) return;
+      const shell = shellRef.current;
+      if (!shell || !d?.nodeId) return;
+      const rowEl = shell.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(d.nodeId)}"]`);
+      if (rowEl) openNoteForRowEl(rowEl);
+    };
+    const onAiContinue = (e: Event) => {
+      const d = (e as CustomEvent).detail as { path?: string; nodeId?: string; quote?: string };
+      if (d?.path && d.path !== path) return;
+      const f = path ? vault.getFileByPath(path) : null;
+      if (!f || f.extension !== "outline" || !d?.nodeId) return;
+      const existing = pageSlots.find((sl) => sl.outlineNodeId === d.nodeId) ?? null;
+      const prompt = (existing ? stripInlineRefTokens(existing.memo).trim() : "") || d.quote || "핵심 내용 이어쓰기";
+      const sources = existing?.sources ?? [];
+      const { draftText } = buildSlotDraft(prompt, sources, Boolean(existing?.revisions.length));
+      const { project } = readOutlineText(vault.read(f), f.basename);
+      if (!project) return;
+      const now = Date.now();
+      const insertChild = (nodes: OutlineNode[]): { next: OutlineNode[]; hit: boolean } => {
+        let hit = false;
+        const next = nodes.map((n) => {
+          if (n.id === d.nodeId) {
+            hit = true;
+            return {
+              ...n,
+              children: [
+                ...n.children,
+                { id: generateNodeId(), text: draftText, children: [], createdAt: now, updatedAt: now },
+              ],
+              updatedAt: now,
+            };
+          }
+          if (n.children.length) {
+            const sub = insertChild(n.children);
+            if (sub.hit) {
+              hit = true;
+              return { ...n, children: sub.next };
+            }
+          }
+          return n;
+        });
+        return { next, hit };
+      };
+      const res = insertChild(project.rootNodes);
+      const nextRoots = res.hit
+        ? res.next
+        : [
+            ...project.rootNodes,
+            { id: generateNodeId(), text: draftText, children: [], createdAt: now, updatedAt: now },
+          ];
+      vault.modify(f, writeOutlineText({ ...project, rootNodes: nextRoots, updatedAt: now }, f.basename));
+      notice("AI 이어쓰기 불릿을 추가했습니다");
+    };
+    window.addEventListener("jenni:outline-open-context", onOpenContext);
+    window.addEventListener("jenni:outline-ai-continue", onAiContinue);
+    return () => {
+      window.removeEventListener("jenni:outline-open-context", onOpenContext);
+      window.removeEventListener("jenni:outline-ai-continue", onAiContinue);
+    };
+  }, [path, pageSlots, shellRef, openNoteForRowEl]);
+
   // Listen to Notes sidebar clicks (`jenni:open-inline-note` / `jenni:close-inline-note`) -> scroll & open popover!
   useEffect(() => {
     const onOpenInline = (e: Event) => {
@@ -273,20 +402,7 @@ export function OutlineInteractiveLayer({
       if (!rowEl) return;
       rowEl.scrollIntoView({ behavior: "smooth", block: "center" });
       window.setTimeout(() => {
-        const nodeId = rowEl.dataset.nodeId ?? "";
-        const r = rowEl.getBoundingClientRect();
-        const popW = 310;
-        const top = Math.max(56, Math.min(window.innerHeight - 220, Math.round(r.bottom + 8)));
-        const left = Math.max(16, Math.min(window.innerWidth - popW - 16, Math.round(r.left + 20)));
-        setDraftMemo(slot.memo);
-        setDraftRefs(slot.inlineRefs ?? {});
-        setNotePop({
-          nodeId,
-          quote: getBulletText(rowEl),
-          slotId: slot.id,
-          top,
-          left,
-        });
+        openNoteForRowEl(rowEl, slot);
       }, 140);
     };
     const onCloseInline = () => setNotePop(null);
@@ -318,6 +434,93 @@ export function OutlineInteractiveLayer({
       document.removeEventListener("keydown", onKey);
     };
   }, [notePop]);
+
+  const showOutlineGhost = useCallback(
+    (opts: { nodeId?: string; slotId?: string; text: string; citation?: string; citationId?: string }) => {
+      const shell = shellRef.current;
+      let rowEl: HTMLElement | null = null;
+      if (shell && opts.nodeId) {
+        rowEl = shell.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(opts.nodeId)}"]`);
+      }
+      if (shell && !rowEl && opts.slotId) {
+        const slot = pageSlots.find((sl) => sl.id === opts.slotId);
+        if (slot) rowEl = findRowElForSlot(shell, slot);
+      }
+      if (shell && !rowEl) rowEl = shell.querySelector<HTMLElement>("[data-node-id]");
+      const resolvedNodeId = rowEl?.dataset.nodeId ?? opts.nodeId ?? "";
+      if (!resolvedNodeId) return;
+
+      setNotePop(null);
+      showOutlineGhostForPath(path, {
+        nodeId: resolvedNodeId,
+        slotId: opts.slotId,
+        text: opts.text,
+        citation: opts.citation,
+        citationId: opts.citationId,
+      });
+      rowEl?.scrollIntoView({ behavior: "smooth", block: "center" });
+    },
+    [path, shellRef, pageSlots, findRowElForSlot],
+  );
+
+  // Listen to sidebar "이 근거로 다듬기" (`jenni:outline-ghost-preview`)
+  useEffect(() => {
+    const onGhostPreview = (e: Event) => {
+      const d = (
+        e as CustomEvent<{
+          path?: string;
+          slotId?: string;
+          nodeId?: string;
+          text?: string;
+          citation?: string;
+          citationId?: string;
+        }>
+      ).detail;
+      if (!d?.text || (d.path && d.path !== path)) return;
+      showOutlineGhost({
+        nodeId: d.nodeId,
+        slotId: d.slotId,
+        text: d.text,
+        citation: d.citation,
+        citationId: d.citationId,
+      });
+    };
+    window.addEventListener("jenni:outline-ghost-preview", onGhostPreview);
+    return () => window.removeEventListener("jenni:outline-ghost-preview", onGhostPreview);
+  }, [path, showOutlineGhost]);
+
+  // Keyboard shortcuts (Tab / ArrowRight -> accept, Escape -> dismiss) when a native outline ghost is active
+  useEffect(() => {
+    const syncAndBind = () => {
+      if (!getOutlineGhost(path)) return undefined;
+      const onKeyDown = (e: KeyboardEvent) => {
+        if (!getOutlineGhost(path)) return;
+        if (e.key === "Escape") {
+          e.preventDefault();
+          clearOutlineGhost(path);
+          return;
+        }
+        if (e.key === "Tab" || e.key === "ArrowRight") {
+          const active = document.activeElement as HTMLElement | null;
+          if (active?.closest(".nlm-fn-popover, .jn-sp-root, input, textarea")) return;
+          e.preventDefault();
+          e.stopPropagation();
+          acceptOutlineGhost(path);
+        }
+      };
+      window.addEventListener("keydown", onKeyDown, true);
+      return () => window.removeEventListener("keydown", onKeyDown, true);
+    };
+    let unbind = syncAndBind();
+    const unsub = subscribeOutlineGhost(() => {
+      unbind?.();
+      unbind = syncAndBind();
+    });
+    return () => {
+      unbind?.();
+      unsub();
+    };
+  }, [path]);
 
   // 1) Sync warm-sand highlight classes on commented bullets + compute right-margin Figma pins
   useEffect(() => {
@@ -388,7 +591,7 @@ export function OutlineInteractiveLayer({
           const inCorridor =
             e.clientY >= ar.top - 4 &&
             e.clientY <= ar.bottom + 4 &&
-            e.clientX >= ar.left &&
+            e.clientX >= ar.left - 44 &&
             e.clientX <= Math.max(ar.right + 44, btnRightEdge);
           if (inCorridor) return;
         }
@@ -400,14 +603,15 @@ export function OutlineInteractiveLayer({
       const r = rowEl.getBoundingClientRect();
       const shellRect = shell.getBoundingClientRect();
       const top = Math.round(r.top - shellRect.top + shell.scrollTop + 4);
+      const left = Math.max(6, Math.round(r.left - shellRect.left - 28));
       const right = Math.max(12, Math.round(shellRect.right - r.right - 34));
       hoveredRowElRef.current = rowEl;
       hoveredRightRef.current = right;
       const quote = getBulletText(rowEl);
       setHoveredRow((prev) =>
-        prev && prev.nodeId === nodeId && prev.top === top && prev.right === right
+        prev && prev.nodeId === nodeId && prev.top === top && prev.left === left && prev.right === right
           ? prev
-          : { nodeId, quote, top, right },
+          : { nodeId, quote, top, left, right },
       );
     };
 
@@ -460,12 +664,35 @@ export function OutlineInteractiveLayer({
       if (e.key === "Escape") setSelBar(null);
     };
 
-    // Click on inline citation `(Author, 2026)` inside a bullet opens Citation Detail Popover
+    // Click on inline citation `(Author, 2026)` or `(문서명, p.1)` inside a bullet opens Citation Detail Popover
     const onClick = (e: MouseEvent) => {
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed) return;
       const target = e.target as HTMLElement | null;
       if (!target || target.closest("button, a, .ol-hover-comment-btn, .fg-canvas-pin, .jenni-selection-bar")) return;
+
+      const citEl = target.closest<HTMLElement>(".ol-nlm-cite-badge, .ol-inline-citation");
+      if (citEl && shell.contains(citEl)) {
+        e.preventDefault();
+        e.stopPropagation();
+        const rawCit = citEl.dataset.citation || citEl.textContent || "";
+        if (rawCit) {
+          const r = citEl.getBoundingClientRect();
+          const items = resolveCitationsForBadge(rawCit, path);
+          if (items.length > 0) {
+            openCitationPopover(
+              items,
+              {
+                top: Math.min(window.innerHeight - 360, r.bottom + 8),
+                left: Math.max(16, Math.min(window.innerWidth - 390, r.left)),
+              },
+              0,
+            );
+          }
+        }
+        return;
+      }
+
       const rowEl = target.closest<HTMLElement>("[data-node-id]");
       if (!rowEl || !shell.contains(rowEl)) return;
 
@@ -483,7 +710,7 @@ export function OutlineInteractiveLayer({
         if (offset >= m.index && offset <= m.index + m[0].length) {
           e.preventDefault();
           e.stopPropagation();
-          const item = resolveCitationFromInline(m[0]);
+          const item = resolveCitationFromInline(m[0], path);
           openCitationPopover(item, {
             top: Math.min(window.innerHeight - 280, e.clientY + 10),
             left: Math.max(16, Math.min(window.innerWidth - 360, e.clientX - 40)),
@@ -507,62 +734,38 @@ export function OutlineInteractiveLayer({
 
   return (
     <>
-      {/* Hover `[📝 | 💬+]` Note + Comment buttons per bullet */}
-      {hoveredRow && (
+      {/* Right-side Comment button per bullet */}
+      {hoveredRow && !pins.some((p) => p.thread.nodeId === hoveredRow.nodeId) && (
         <div
           className="ol-hover-actions"
           style={{
             top: hoveredRow.top,
-            right: pins.some((p) => p.thread.nodeId === hoveredRow.nodeId)
-              ? hoveredRow.right + 34
-              : hoveredRow.right,
+            right: hoveredRow.right,
           }}
         >
           <button
             type="button"
             className="ol-hover-comment-btn"
-            title="이 불릿에 메모 추가 (Alt+\)"
-            aria-label="이 불릿에 메모 추가"
+            title="이 불릿에 코멘트 남기기"
+            aria-label="이 불릿에 코멘트 남기기"
             onMouseDown={(e) => {
               e.preventDefault();
               e.stopPropagation();
             }}
             onClick={(e) => {
               e.stopPropagation();
-              const shell = shellRef.current;
-              const rowEl =
-                shell?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(hoveredRow.nodeId)}"]`) ??
-                hoveredRowElRef.current;
-              if (rowEl) openNoteForRowEl(rowEl);
+              const r = e.currentTarget.getBoundingClientRect();
+              openNewCommentPopover({
+                pagePath: path,
+                targetKind: "node",
+                nodeId: hoveredRow.nodeId,
+                quote: hoveredRow.quote,
+                rect: { top: r.top, left: r.left, right: r.right, bottom: r.bottom },
+              });
             }}
           >
-            <NotebookPen size={13} />
+            <MessageSquarePlus size={14} />
           </button>
-          {!pins.some((p) => p.thread.nodeId === hoveredRow.nodeId) && (
-            <button
-              type="button"
-              className="ol-hover-comment-btn"
-              title="이 불릿에 코멘트 남기기"
-              aria-label="이 불릿에 코멘트 남기기"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                e.stopPropagation();
-                const r = e.currentTarget.getBoundingClientRect();
-                openNewCommentPopover({
-                  pagePath: path,
-                  targetKind: "node",
-                  nodeId: hoveredRow.nodeId,
-                  quote: hoveredRow.quote,
-                  rect: { top: r.top, left: r.left, right: r.right, bottom: r.bottom },
-                });
-              }}
-            >
-              <MessageSquarePlus size={14} />
-            </button>
-          )}
         </div>
       )}
 
@@ -599,53 +802,25 @@ export function OutlineInteractiveLayer({
             const handleGenerateIntoOutline = () => {
               const clean = stripInlineRefTokens(currentMemo).trim();
               const sources = Object.values(currentRefs).map((r) => r.label);
-              const { draftText } = buildSlotDraft(clean || slotTitle, sources, Boolean(activeNoteSlot?.revisions.length));
+              const { draftText, citation, citationId } = buildSlotDraft(
+                clean || slotTitle,
+                sources,
+                Boolean(activeNoteSlot?.revisions.length),
+              );
               const rec = ensureSavedSlot();
               appendSlotRevision(rec.id, {
                 prompt: clean || slotTitle,
                 draftText,
+                citation,
               });
-              if (file && file.extension === "outline") {
-                const { project } = readOutlineText(vault.read(file), file.basename);
-                if (project) {
-                  const now = Date.now();
-                  const insertChild = (nodes: OutlineNode[]): { next: OutlineNode[]; hit: boolean } => {
-                    let hit = false;
-                    const next = nodes.map((n) => {
-                      if (n.id === notePop.nodeId) {
-                        hit = true;
-                        return {
-                          ...n,
-                          children: [
-                            ...n.children,
-                            { id: generateNodeId(), text: draftText, children: [], createdAt: now, updatedAt: now },
-                          ],
-                          updatedAt: now,
-                        };
-                      }
-                      if (n.children.length) {
-                        const sub = insertChild(n.children);
-                        if (sub.hit) {
-                          hit = true;
-                          return { ...n, children: sub.next };
-                        }
-                      }
-                      return n;
-                    });
-                    return { next, hit };
-                  };
-                  const res = insertChild(project.rootNodes);
-                  const nextRoots = res.hit
-                    ? res.next
-                    : [
-                        ...project.rootNodes,
-                        { id: generateNodeId(), text: draftText, children: [], createdAt: now, updatedAt: now },
-                      ];
-                  vault.modify(file, writeOutlineText({ ...project, rootNodes: nextRoots, updatedAt: now }, file.basename));
-                  notice("메모 내용을 바탕으로 아웃라인에 초안 불릿을 추가했습니다");
-                }
-              }
               setNotePop(null);
+              showOutlineGhost({
+                nodeId: notePop.nodeId || rec.outlineNodeId,
+                slotId: rec.id,
+                text: draftText,
+                citation,
+                citationId,
+              });
             };
 
             const handleOpenInNotesTab = () => {
@@ -668,10 +843,20 @@ export function OutlineInteractiveLayer({
                 inlineRefs={currentRefs}
                 sources={activeNoteSlot?.sources ?? Object.values(currentRefs).map((r) => r.label)}
                 excludedSourceKeys={activeNoteSlot?.excludedSourceKeys}
+                blockText={notePop.quote}
                 pagePath={path}
                 top={notePop.top}
                 left={notePop.left}
+                width={notePop.width}
+                portalHost={shellRef.current}
                 canResolve={Boolean(activeNoteSlot)}
+                onToggleExcludeSource={(key) => {
+                  const rec = ensureSavedSlot();
+                  const cur = new Set(rec.excludedSourceKeys ?? []);
+                  if (cur.has(key)) cur.delete(key);
+                  else cur.add(key);
+                  updateSlotMemoFields(rec.id, { excludedSourceKeys: [...cur] });
+                }}
                 onChange={(nextMemo, nextRefs) => {
                   if (activeNoteSlot) {
                     updateSlotMemoFields(activeNoteSlot.id, {
@@ -733,18 +918,7 @@ export function OutlineInteractiveLayer({
                 return;
               }
               if (rowEl) {
-                const r = rowEl.getBoundingClientRect();
-                const popW = 310;
-                setDraftMemo(slot.memo);
-                setDraftRefs(slot.inlineRefs ?? {});
-                setNotePop({
-                  nodeId,
-                  quote: getBulletText(rowEl),
-                  slotId: slot.id,
-                  top: Math.max(56, Math.min(window.innerHeight - 220, Math.round(r.bottom + 8))),
-                  left: Math.max(16, Math.min(window.innerWidth - popW - 16, Math.round(r.left + 20))),
-                });
-                slotMemoStore.set({ activeSlotId: slot.id });
+                openNoteForRowEl(rowEl, slot);
               }
             }}
           >
@@ -857,16 +1031,16 @@ export function OutlineInteractiveLayer({
                     className="jenni-sel-btn"
                     title="좌측 Notes 탭에서 이 불릿의 메모를 열어 수정·재생성"
                     onClick={() => {
+                      const shell = shellRef.current;
+                      const rowEl = selBar.nodeId
+                        ? shell?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(selBar.nodeId)}"]`)
+                        : shell?.querySelector<HTMLElement>("[data-node-id]");
                       setSelBar(null);
-                      slotMemoStore.set({ activeSlotId: matchedSlot.id });
-                      window.dispatchEvent(
-                        new CustomEvent("jenni:open-note-detail", {
-                          detail: { slotId: matchedSlot.id, path },
-                        }),
-                      );
+                      if (rowEl) openNoteForRowEl(rowEl);
                     }}
                   >
-                    <span>메모 열기</span>
+                    <Layers size={13} />
+                    <span>근거</span>
                   </button>
                 );
               }
@@ -874,7 +1048,7 @@ export function OutlineInteractiveLayer({
                 <button
                   type="button"
                   className="jenni-sel-btn"
-                  title="이 위치에 메모 추가 (Alt+\)"
+                  title="이 불릿의 근거(Context) 열기 (Alt+\)"
                   onClick={() => {
                     const shell = shellRef.current;
                     const rowEl = selBar.nodeId
@@ -884,10 +1058,34 @@ export function OutlineInteractiveLayer({
                     if (rowEl) openNoteForRowEl(rowEl);
                   }}
                 >
-                  <span>메모</span>
+                  <Layers size={13} />
+                  <span>근거</span>
                 </button>
               );
             })()}
+            <button
+              type="button"
+              className="jenni-sel-btn"
+              title="선택한 불릿 내용을 라이브러리 발췌 하이라이트로 수집"
+              onClick={() => {
+                const fileName = file ? file.name : "아웃라인.outline";
+                const snippet = selBar.text.slice(0, 64) + (selBar.text.length > 64 ? "…" : "");
+                harvestToLibrary({
+                  kind: "highlight",
+                  title: snippet,
+                  insertText: selBar.text,
+                  meta: `아웃라인 발췌 · ${fileName}`,
+                  excerpt: selBar.text,
+                  path: path || undefined,
+                  sourceRef: fileName,
+                  origin: "user",
+                });
+                setSelBar(null);
+              }}
+            >
+              <Highlighter size={13} />
+              <span>발췌</span>
+            </button>
             <span className="jenni-sel-count">{selBar.words}단어</span>
           </div>,
           document.body,

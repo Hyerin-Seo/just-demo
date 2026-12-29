@@ -56,6 +56,20 @@ export interface NoteSubMemo {
   included?: boolean;
 }
 
+export interface NoteClipItem {
+  id: string;
+  kind: "highlight" | "capture" | "bullet" | "link";
+  title: string;
+  excerpt?: string;
+  path?: string;
+  url?: string;
+  page?: number;
+  sourceRef?: string;
+  thumbnailDataUrl?: string;
+  /** Original Library item id when picked from Library, keeping captures distinct from full source files */
+  libraryItemId?: string;
+}
+
 export interface SlotMemoRecord {
   id: string;
   pagePath: string;
@@ -77,6 +91,8 @@ export interface SlotMemoRecord {
   /** Source keys unchecked in the NotebookLM-style source checklist for this Note */
   excludedSourceKeys?: string[];
   sources: string[];
+  /** Freeform highlights, area captures, and outline bullet clips dropped or added to this Context card */
+  clips?: NoteClipItem[];
   attachments?: NoteAttachment[];
   outlinePath: string;
   outlineNodeId: string;
@@ -363,7 +379,7 @@ export function updateSlotMemoFields(
   patch: Partial<
     Pick<
       SlotMemoRecord,
-      "memo" | "sources" | "anchorSnippet" | "attachments" | "excludedBulletIndices" | "excludedSourceKeys" | "outlineNodes" | "subMemos" | "sourcesDisabled" | "inlineRefs"
+      "memo" | "sources" | "clips" | "anchorSnippet" | "attachments" | "excludedBulletIndices" | "excludedSourceKeys" | "outlineNodes" | "subMemos" | "sourcesDisabled" | "inlineRefs"
     >
   >,
 ) {
@@ -436,3 +452,27 @@ export function deleteSlotMemo(slotId: string) {
   const cur = slotMemoStore.get().slots;
   setSlots(cur.filter((s) => s.id !== slotId));
 }
+
+// Keep Context memos attached to a document when the file or its parent folder is renamed.
+queueMicrotask(() => {
+  vault.subscribe((ev) => {
+    if (ev.type !== "rename") return;
+    const oldPath = ev.oldPath;
+    const newPath = ev.file.path;
+    if (!oldPath || !newPath || oldPath === newPath) return;
+    const cur = slotMemoStore.get().slots;
+    let changed = false;
+    const next = cur.map((s) => {
+      const mappedPage =
+        s.pagePath === oldPath
+          ? newPath
+          : s.pagePath.startsWith(`${oldPath}/`)
+            ? `${newPath}${s.pagePath.slice(oldPath.length)}`
+            : s.pagePath;
+      if (mappedPage === s.pagePath) return s;
+      changed = true;
+      return { ...s, pagePath: mappedPage };
+    });
+    if (changed) setSlots(next);
+  });
+});

@@ -15,6 +15,7 @@ import {
   List,
   ListOrdered,
   ListTodo,
+  ListTree,
   MessageCircle,
   MessageSquarePlus,
   Quote,
@@ -593,6 +594,49 @@ class BlockHandle {
           conv("표", "table", <Table />),
           conv("인용 블록", "quote", <Quote />),
         ],
+      },
+      {
+        title: b.kind === "heading" ? "아웃라인에서 빼기" : "아웃라인에 추가",
+        icon: <ListTree />,
+        disabled: !canConvert,
+        onClick: () => {
+          const fresh = blockAtLine(this.lines, b.from, this.regions);
+          if (!fresh) return;
+          if (fresh.kind === "heading") {
+            const res = convertBlock(this.lines, fresh, "paragraph");
+            if (res) applyLines(view, res, "input.outline-remove");
+            notice("아웃라인에서 제외했습니다");
+            view.focus();
+            return;
+          }
+          const firstLine = (this.lines[fresh.from] ?? "").trim();
+          const isShortStandalone =
+            fresh.from === fresh.to &&
+            firstLine.length > 0 &&
+            firstLine.length <= 40 &&
+            !/[.!?。]$/.test(firstLine) &&
+            !/^[-*+>\d]/.test(firstLine);
+          if (isShortStandalone) {
+            const res = convertBlock(this.lines, fresh, "h2");
+            if (res) applyLines(view, res, "input.outline-add");
+            notice("아웃라인 섹션으로 추가했습니다");
+            view.focus();
+            return;
+          }
+          // For longer paragraphs or lists, insert a `##` heading directly above the block
+          const cleaned = firstLine
+            .replace(/^[-*+]\s+(\[[ xX]\]\s+)?/, "")
+            .replace(/^\d+[.)]\s+/, "")
+            .replace(/\*\*(.+?)\*\*/g, "$1")
+            .replace(/\s+/g, " ")
+            .trim();
+          const title = cleaned.length > 24 ? `${cleaned.slice(0, 24).trim()}…` : cleaned || "새 섹션";
+          const nextLines = [...this.lines];
+          nextLines.splice(fresh.from, 0, `## ${title}`);
+          applyLines(view, { lines: nextLines, at: fresh.from }, "input.outline-add");
+          notice("아웃라인 섹션을 추가했습니다");
+          view.focus();
+        },
       },
       { title: "인용", icon: <AtSign />, onClick: emitBlockAction("cite") },
       {

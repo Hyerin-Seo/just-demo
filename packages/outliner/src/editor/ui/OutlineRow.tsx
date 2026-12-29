@@ -39,6 +39,8 @@ interface OutlineRowProps {
   isDragging: boolean;
   dropPosition: DropPosition | null;
   handlers: OutlineRowHandlers;
+  /** 빈 불릿 안에서 네이티브로 렌더링할 인라인 AI 제안 */
+  inlineGhost?: React.ReactNode;
 }
 
 const OutlineRowView: React.FC<OutlineRowProps> = ({
@@ -48,6 +50,7 @@ const OutlineRowView: React.FC<OutlineRowProps> = ({
   isDragging,
   dropPosition,
   handlers,
+  inlineGhost,
 }) => {
   const toggleFold = useEditorStore((s) => s.toggleFold);
   const setFoldDeep = useEditorStore((s) => s.setFoldDeep);
@@ -135,6 +138,10 @@ const OutlineRowView: React.FC<OutlineRowProps> = ({
           <div className="h-[calc(1lh+2*var(--outline-line-gap))] flex items-center px-1.5">
             <hr className="w-full border-0 border-t border-(--background-modifier-border-hover)" />
           </div>
+        ) : inlineGhost ? (
+          <div className="py-(--outline-line-gap) px-1.5" data-outline-ghost>
+            {inlineGhost}
+          </div>
         ) : (
           <div className="flex items-center min-w-0 flex-wrap">
             <OutlineInput
@@ -193,5 +200,6 @@ export const OutlineRow = React.memo(
     a.isSelected === b.isSelected &&
     a.isDragging === b.isDragging &&
     a.dropPosition === b.dropPosition &&
-    a.handlers === b.handlers
+    a.handlers === b.handlers &&
+    a.inlineGhost === b.inlineGhost
 );

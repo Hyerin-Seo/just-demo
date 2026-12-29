@@ -37,6 +37,8 @@ export interface WorkspaceProps {
   tabMenuItems?: (tab: Tab, group: TabGroup) => MenuItem[];
   acceptExternalDrag?: (types: readonly string[]) => boolean;
   onExternalDrop?: (dt: DataTransfer, target: { groupId: string; zone: DockZone; index?: number }) => void;
+  /** Optional trailing controls rendered right before the tab-list chevron button. */
+  headerTrailing?: (group: TabGroup) => ReactNode;
 }
 
 /**
@@ -461,6 +463,7 @@ function TabGroupView(p: {
           </button>
         </div>
         <div className="workspace-tab-header-spacer" />
+        {props.headerTrailing && <div className="workspace-tab-header-trailing">{props.headerTrailing(group)}</div>}
         <div className="workspace-tab-header-tab-list">
           <button className="clickable-icon" aria-label="Show tab list" title="탭 목록 및 닫기" onClick={tabListMenu}>
             <ChevronDown />

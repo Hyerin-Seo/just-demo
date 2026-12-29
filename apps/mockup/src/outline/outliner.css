@@ -76,8 +76,8 @@ input {
  * 마크다운 렌더링 샌드박스: 옵시디언 테마의 블록 레벨 요소(p, ol, ul, li, blockquote, h1~h6 등) 침투 차단
  * 아웃라인 불릿 텍스트 내부에서는 모든 자식 엘리먼트가 단일 인라인 흐름과 일정한 행간을 유지해야 함
  */
-.vibe-outliner [data-row-text] *,
-.vibe-outliner [data-node-id] * {
+.vibe-outliner [data-row-text] *:not([data-outline-ghost]):not([data-outline-ghost] *),
+.vibe-outliner [data-node-id] *:not([data-outline-ghost]):not([data-outline-ghost] *) {
   margin: 0 !important;
   margin-block: 0 !important;
   margin-inline: 0 !important;

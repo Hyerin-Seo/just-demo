@@ -57,6 +57,11 @@ export function openInlineRef(
   onOpenLightbox?: (src: string, name: string) => void,
 ) {
   if (ref.kind === "image") {
+    const imgFile = vault.getFileByPath(ref.target) ?? vault.resolveLink(ref.target, sourcePath);
+    if (imgFile) {
+      openFileBeside(imgFile.path);
+      return;
+    }
     const src = resolveImageSrc(ref.target, sourcePath);
     if (src && onOpenLightbox) {
       onOpenLightbox(src, ref.label);

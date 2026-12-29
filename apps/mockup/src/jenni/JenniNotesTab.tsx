@@ -11,6 +11,7 @@ import {
   Film,
   FolderSearch,
   Globe,
+  Highlighter,
   Image as ImageIcon,
   Library,
   ListTree,
@@ -24,9 +25,17 @@ import {
   X,
 } from "lucide-react";
 import { importAttachments, renderPdfCover } from "@just-demo/editor";
-import { cx, notice, openSuggest } from "@just-demo/ui";
+import { DRAG_MIME, cx, dragManager, notice, openSuggest } from "@just-demo/ui";
+import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
 import { activeEditor, getWritingTab, settings, useStore, vault } from "../app/store";
-import { docLibraryStore, getDocLibraryItems } from "./doc-library-store";
+import {
+  clearActiveHarvestDrag,
+  docLibraryStore,
+  getDocLibraryItems,
+  hasHarvestDrag,
+  readHarvestDragPayload,
+} from "./doc-library-store";
+import { openPdfSource, openWebBeside } from "./store";
 import {
   classifyRefKind,
   openInlineRef,
@@ -46,6 +55,7 @@ import {
   stripInlineRefTokens,
   updateSlotMemoFields,
   type InlinePromptRef,
+  type NoteClipItem,
   type SlotMemoRecord,
 } from "./slot-memo-store";
 import { buildSlotDraft, previewDraftAsGhost } from "./SlotMemoOverlay";
@@ -215,7 +225,7 @@ function ReferencedMediaDeck({
   );
 }
 
-type NoteSourceGroupId = "library" | "vault" | "external";
+type NoteSourceGroupId = "clips" | "library" | "vault" | "external";
 
 interface NoteChecklistSource {
   key: string;
@@ -223,9 +233,12 @@ interface NoteChecklistSource {
   kind: InlinePromptRef["kind"];
   target: string;
   group: NoteSourceGroupId;
+  clip?: NoteClipItem;
+  removableSource?: string;
 }
 
 const SOURCE_GROUP_META: Array<{ id: NoteSourceGroupId; label: string }> = [
+  { id: "clips", label: "발췌 · 캡처" },
   { id: "library", label: "라이브러리 소스" },
   { id: "vault", label: "볼트 소스" },
   { id: "external", label: "외부 소스" },
@@ -243,6 +256,28 @@ function collectNoteChecklistSources(
     libItems.flatMap((it) => [it.path, it.url, it.title].filter((v): v is string => Boolean(v))),
   );
 
+  // 0) Freeform clips, highlights, area captures, and outline bullets attached to this Context card
+  for (const clip of slot.clips ?? []) {
+    const key = `clip:${clip.id}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      key,
+      label: clip.title,
+      kind:
+        clip.kind === "capture"
+          ? "image"
+          : clip.kind === "bullet"
+            ? "bullet"
+            : clip.kind === "link"
+              ? "link"
+              : "quote",
+      target: clip.path ?? clip.url ?? clip.title,
+      group: "clips",
+      clip,
+    });
+  }
+
   // 1) Inline refs explicitly embedded in the prompt (`@`, `/`, `+`, drag-drop)
   const refIds = parseInlineRefIds(slot.memo);
   for (const id of refIds) {
@@ -258,7 +293,7 @@ function collectNoteChecklistSources(
     out.push({ key, label: r.label, kind: r.kind, target: r.target, group });
   }
 
-  // 2) Explicitly attached sources on this Note (`+ 자료 추가` — never pollutes prompt text)
+  // 2) Explicitly attached sources on this Note (`+ 자료 추가` or file drop — never pollutes prompt text)
   for (const src of slot.sources ?? []) {
     const trimmed = src.trim();
     if (!trimmed) continue;
@@ -275,31 +310,19 @@ function collectNoteChecklistSources(
       kind: isWeb ? "link" : classifyRefKind(trimmed, bare),
       target: trimmed,
       group,
+      removableSource: trimmed,
     });
   }
 
-  // 3) This document's Library items (external web links -> external group, vault/citation -> library group)
-  for (const it of libItems) {
-    const target = it.path ?? it.url ?? it.title;
-    const key = target;
-    if (seen.has(key) || seen.has(it.title)) continue;
-    seen.add(key);
-    const kind: InlinePromptRef["kind"] =
-      it.kind === "web"
-        ? "link"
-        : it.kind === "citation"
-          ? "quote"
-          : classifyRefKind(target, it.title);
-    const group: NoteSourceGroupId = it.kind === "web" || Boolean(it.url) ? "external" : "library";
-    out.push({ key, label: it.title, kind, target, group });
-  }
-
+  // Only show sources & clips explicitly attached to this Section Context card.
+  // New Context cards start empty rather than auto-importing the entire document Library.
   return out;
 }
 
 function NlmSourceIcon({ kind, target }: { kind: InlinePromptRef["kind"]; target: string }) {
   const isVideo = /\.(mp4|webm|mov|m4v|ogv)$/i.test(target);
   if (isVideo) return <Film size={14} className="nlm-src-ico" />;
+  if (kind === "quote") return <Highlighter size={13} className="nlm-src-ico" />;
   if (kind === "image") return <ImageIcon size={14} className="nlm-src-ico" />;
   if (kind === "pdf") return <FileText size={14} className="nlm-src-ico" />;
   if (kind === "link") return <Globe size={14} className="nlm-src-ico" />;
@@ -349,10 +372,12 @@ function NotebookLmSourceChecklist({
   onOpenLightbox: (src: string, name: string) => void;
 }) {
   const [openGroups, setOpenGroups] = useState<Record<NoteSourceGroupId, boolean>>({
+    clips: true,
     library: true,
     vault: true,
-    external: false,
+    external: true,
   });
+  const [expandedClipId, setExpandedClipId] = useState<string | null>(null);
   const items = useMemo(() => collectNoteChecklistSources(slot, docPath), [slot, docPath]);
 
   const excluded = new Set(slot.excludedSourceKeys ?? []);
@@ -375,6 +400,49 @@ function NotebookLmSourceChecklist({
     if (next.has(key)) next.delete(key);
     else next.add(key);
     updateSlotMemoFields(slot.id, { excludedSourceKeys: Array.from(next) });
+  };
+
+  const removeClip = (clipId: string) => {
+    updateSlotMemoFields(slot.id, {
+      clips: (slot.clips ?? []).filter((c) => c.id !== clipId),
+      excludedSourceKeys: (slot.excludedSourceKeys ?? []).filter((k) => k !== `clip:${clipId}`),
+    });
+  };
+
+  const removeSource = (srcTarget: string) => {
+    updateSlotMemoFields(slot.id, {
+      sources: (slot.sources ?? []).filter((s) => s !== srcTarget),
+      excludedSourceKeys: (slot.excludedSourceKeys ?? []).filter((k) => k !== srcTarget),
+    });
+  };
+
+  const openClipSource = (clip: NoteClipItem) => {
+    if (clip.thumbnailDataUrl && (!clip.path || !/\.pdf$/i.test(clip.path))) {
+      onOpenLightbox(clip.thumbnailDataUrl, clip.title);
+      return;
+    }
+    if (clip.url) {
+      openWebBeside(clip.url, clip.title);
+      return;
+    }
+    if (clip.path && /\.pdf$/i.test(clip.path)) {
+      openPdfSource(clip.path, clip.page ?? 1);
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent("jenni:pdf-scroll-highlight", {
+            detail: { path: clip.path, page: clip.page ?? 1, excerpt: clip.excerpt },
+          }),
+        );
+      }, 120);
+      return;
+    }
+    if (clip.path) {
+      openInlineRef(
+        { id: clip.id, kind: classifyRefKind(clip.path, clip.title), target: clip.path, label: clip.title },
+        docPath,
+        onOpenLightbox,
+      );
+    }
   };
 
   const grouped = SOURCE_GROUP_META.map((meta) => ({
@@ -402,7 +470,11 @@ function NotebookLmSourceChecklist({
         )}
       </div>
 
-      {items.length > 0 && (
+      {items.length === 0 ? (
+        <div className="jn-ctx-drop-hint">
+          PDF 발췌 · 영역 캡처 · 아웃라인 불릿 · 파일을 여기에 끌어다 놓으세요
+        </div>
+      ) : (
         <div className="nlm-src-groups">
           {grouped.map((g, gIdx) => {
             const isOpen = openGroups[g.id];
@@ -428,28 +500,86 @@ function NotebookLmSourceChecklist({
                   <div className="nlm-src-list">
                     {g.items.map((it) => {
                       const checked = !excluded.has(it.key);
+                      const clip = it.clip;
+                      const isClipOpen = Boolean(clip && expandedClipId === clip.id);
                       return (
-                        <div key={it.key} className="nlm-src-row">
-                          <NlmCheckBox
-                            state={checked ? "checked" : "unchecked"}
-                            label={`${it.label} 참고 포함`}
-                            onClick={() => toggleOne(it.key)}
-                          />
-                          <button
-                            type="button"
-                            className="nlm-src-main"
-                            title={it.label}
-                            onClick={() =>
-                              openInlineRef(
-                                { id: it.key, kind: it.kind, target: it.target, label: it.label },
-                                docPath,
-                                onOpenLightbox,
-                              )
-                            }
-                          >
-                            <NlmSourceIcon kind={it.kind} target={it.target} />
-                            <span className="nlm-src-label">{it.label}</span>
-                          </button>
+                        <div key={it.key} className="jn-ctx-src-item">
+                          <div className="nlm-src-row">
+                            <NlmCheckBox
+                              state={checked ? "checked" : "unchecked"}
+                              label={`${it.label} 참고 포함`}
+                              onClick={() => toggleOne(it.key)}
+                            />
+                            <button
+                              type="button"
+                              className="nlm-src-main"
+                              title={clip?.excerpt || it.label}
+                              onClick={() => {
+                                if (clip) {
+                                  setExpandedClipId((cur) => (cur === clip.id ? null : clip.id));
+                                } else {
+                                  openInlineRef(
+                                    { id: it.key, kind: it.kind, target: it.target, label: it.label },
+                                    docPath,
+                                    onOpenLightbox,
+                                  );
+                                }
+                              }}
+                            >
+                              <NlmSourceIcon kind={it.kind} target={it.target} />
+                              <span className="nlm-src-label">{it.label}</span>
+                            </button>
+                            {(clip || it.removableSource) && (
+                              <button
+                                type="button"
+                                className="jn-ctx-src-x"
+                                title="이 컨텍스트에서 제거"
+                                aria-label="제거"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  if (clip) removeClip(clip.id);
+                                  else if (it.removableSource) removeSource(it.removableSource);
+                                }}
+                              >
+                                <X size={11} />
+                              </button>
+                            )}
+                          </div>
+                          {clip && isClipOpen && (
+                            <div className="jn-ctx-clip-preview">
+                              {clip.sourceRef && (
+                                <div className="jn-ctx-clip-ref">{clip.sourceRef}</div>
+                              )}
+                              {clip.thumbnailDataUrl && (
+                                <button
+                                  type="button"
+                                  className="jn-ctx-clip-thumb-btn"
+                                  onClick={() => openClipSource(clip)}
+                                  title="원본 크게 보기"
+                                >
+                                  <img
+                                    src={clip.thumbnailDataUrl}
+                                    alt={clip.title}
+                                    className="jn-ctx-clip-thumb"
+                                  />
+                                </button>
+                              )}
+                              {clip.excerpt && (
+                                <div className="jn-ctx-clip-excerpt">
+                                  <mark className="dl-acc-hl">{clip.excerpt}</mark>
+                                </div>
+                              )}
+                              {(clip.path || clip.url || clip.thumbnailDataUrl) && (
+                                <button
+                                  type="button"
+                                  className="dl-acc-open-btn"
+                                  onClick={() => openClipSource(clip)}
+                                >
+                                  <span>원본 보기</span>
+                                </button>
+                              )}
+                            </div>
+                          )}
                         </div>
                       );
                     })}
@@ -508,10 +638,12 @@ export function JenniNotesTab({
   const [copiedSlotId, setCopiedSlotId] = useState<string | null>(null);
   const [addMenuSlotId, setAddMenuSlotId] = useState<string | null>(null);
   const [openMemoIds, setOpenMemoIds] = useState<Record<string, boolean>>({});
+  const [dropSlotId, setDropSlotId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; name: string } | null>(null);
 
+  const isMemoOpen = (slotId: string) => openMemoIds[slotId] !== false;
   const toggleMemoOpen = (slotId: string) => {
-    setOpenMemoIds((prev) => ({ ...prev, [slotId]: !prev[slotId] }));
+    setOpenMemoIds((prev) => ({ ...prev, [slotId]: prev[slotId] === false }));
   };
 
   const countMemoLines = (memo: string): number => {
@@ -680,11 +812,26 @@ export function JenniNotesTab({
       draftText,
       citation,
     });
+    if (path.endsWith(".outline")) {
+      window.dispatchEvent(
+        new CustomEvent("jenni:outline-ghost-preview", {
+          detail: {
+            path,
+            slotId: slot.id,
+            nodeId: slot.outlineNodeId,
+            text: draftText,
+            citation,
+            citationId,
+          },
+        }),
+      );
+      return;
+    }
     previewDraftAsGhost(lineNo, draftText, citation, citationId);
   };
 
   const addSourcesToChecklist = (slotId: string, targets: string[]) => {
-    const slot = allPageSlots.find((s) => s.id === slotId);
+    const slot = slotMemoStore.get().slots.find((s) => s.id === slotId);
     if (!slot || targets.length === 0) return;
     const nextSources = [...new Set([...(slot.sources ?? []), ...targets])];
     const targetSet = new Set(targets);
@@ -693,6 +840,164 @@ export function JenniNotesTab({
       sources: nextSources,
       excludedSourceKeys: nextExcluded,
     });
+  };
+
+  const addClipsToSlot = (slotId: string, newClips: Omit<NoteClipItem, "id">[]) => {
+    const slot = slotMemoStore.get().slots.find((s) => s.id === slotId);
+    if (!slot || newClips.length === 0) return;
+    const existing = slot.clips ?? [];
+    const created: NoteClipItem[] = [];
+    for (const c of newClips) {
+      const dup = existing.find(
+        (e) =>
+          (c.libraryItemId && e.libraryItemId === c.libraryItemId) ||
+          (e.title === c.title && e.excerpt === c.excerpt && e.thumbnailDataUrl === c.thumbnailDataUrl),
+      );
+      if (dup) continue;
+      created.push({
+        ...c,
+        id: `clip-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+      });
+    }
+    if (created.length === 0) return;
+    updateSlotMemoFields(slotId, {
+      clips: [...existing, ...created],
+    });
+  };
+
+  const canAcceptContextDrop = (dt: DataTransfer) =>
+    hasHarvestDrag(dt) ||
+    dt.types.includes(OUTLINE_DRAG_MIME) ||
+    dt.types.includes(DRAG_MIME) ||
+    Boolean(dragManager.draggable) ||
+    dt.types.includes("Files");
+
+  const ensureTargetSlotId = (slotId: string | null): string => {
+    if (slotId) return slotId;
+    if (openSlotId && pageSlots.some((s) => s.id === openSlotId)) return openSlotId;
+    if (pageSlots[0]) return pageSlots[0].id;
+    let lineNo = 1;
+    let anchorSnippet = "";
+    const view = activeEditor.api?.getEditorView();
+    const activeTab = getWritingTab();
+    if (view && activeTab?.view.path === path) {
+      const line = view.state.doc.lineAt(view.state.selection.main.head);
+      lineNo = line.number;
+      anchorSnippet = line.text.replace(/^#{1,6}\s+/, "").trim().slice(0, 36);
+    }
+    const saved = saveSlotMemo({
+      pagePath: path,
+      lineNo,
+      anchorSnippet: anchorSnippet || `L${lineNo} 빈칸 메모`,
+      memo: "",
+      sources: [],
+      prompt: anchorSnippet || `L${lineNo} 빈칸 메모`,
+      draftText: "",
+    });
+    setOpenSlotId(saved.id);
+    slotMemoStore.set({ activeSlotId: saved.id });
+    onSelectNoteId(saved.id);
+    return saved.id;
+  };
+
+  const handleDropOnSlot = async (e: React.DragEvent, slotId: string | null) => {
+    setDropSlotId(null);
+    const dt = e.dataTransfer;
+    if (!canAcceptContextDrop(dt)) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    const targetId = ensureTargetSlotId(slotId);
+    setOpenSlotId(targetId);
+
+    // 1) Harvest clip (PDF / Image / Video / Web highlight or area capture)
+    const clip = readHarvestDragPayload(dt);
+    if (clip) {
+      clearActiveHarvestDrag();
+      addClipsToSlot(targetId, [
+        {
+          kind: clip.thumbnailDataUrl ? "capture" : clip.url ? "link" : "highlight",
+          title: clip.title,
+          excerpt: clip.excerpt,
+          path: clip.path,
+          url: clip.url,
+          page: clip.page,
+          sourceRef: clip.sourceRef,
+          thumbnailDataUrl: clip.thumbnailDataUrl,
+        },
+      ]);
+      notice(`"${clip.title}"을(를) 이 컨텍스트 메모에 추가했습니다`);
+      return;
+    }
+
+    // 2) Outline bullet(s) from `.outline`
+    const outlineRaw = dt.getData(OUTLINE_DRAG_MIME);
+    if (outlineRaw) {
+      try {
+        const payload = JSON.parse(outlineRaw) as ExternalOutlineDragPayload;
+        if (payload.nodes?.length) {
+          const firstTitle = (payload.nodes[0].text || "아웃라인 불릿").trim();
+          const shortTitle =
+            payload.nodes.length > 1
+              ? `${firstTitle.slice(0, 32)} 외 ${payload.nodes.length - 1}개`
+              : firstTitle.slice(0, 46);
+          const sourceName = payload.sourcePath
+            ? (payload.sourcePath.split("/").pop() ?? payload.sourcePath)
+            : "아웃라인";
+          addClipsToSlot(targetId, [
+            {
+              kind: "bullet",
+              title: shortTitle,
+              excerpt: outlineNodesToMarkdown(payload.nodes).trim() || firstTitle,
+              path: payload.sourcePath || undefined,
+              sourceRef: sourceName,
+            },
+          ]);
+          notice(`"${shortTitle}" 불릿을 이 컨텍스트 메모에 추가했습니다`);
+          return;
+        }
+      } catch {
+        /* ignore malformed outline payload */
+      }
+    }
+
+    // 3) Vault file(s) from Explorer / Library
+    let paths: string[] = [];
+    const raw = dt.getData(DRAG_MIME);
+    if (raw) {
+      try {
+        paths = JSON.parse(raw) as string[];
+      } catch {
+        paths = [];
+      }
+    } else if (dragManager.draggable) {
+      const d = dragManager.draggable;
+      if (d.type === "file") paths = [d.path];
+      else if (d.type === "files") paths = d.paths;
+    }
+    if (paths.length > 0) {
+      addSourcesToChecklist(targetId, paths);
+      notice(`자료 ${paths.length}건을 이 컨텍스트 메모에 추가했습니다`);
+      return;
+    }
+
+    // 4) OS local files
+    const osFiles = dt.files ? Array.from(dt.files) : [];
+    if (osFiles.length > 0) {
+      try {
+        const created = await importAttachments(vault, osFiles, {
+          sourcePath: path,
+          attachmentFolderPath: settings.get().attachmentFolderPath,
+        });
+        addSourcesToChecklist(
+          targetId,
+          created.map((f) => f.path),
+        );
+        notice(`로컬 파일 ${created.length}건을 이 컨텍스트 메모에 추가했습니다`);
+      } catch {
+        /* ignore */
+      }
+    }
   };
 
   const handleFileInputPicked = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -767,13 +1072,33 @@ export function JenniNotesTab({
                 openSuggest({
                   placeholder: "라이브러리에서 출처에 추가할 자료 선택",
                   items: libItems.map((it) => ({
-                    id: it.path ?? it.url ?? it.title,
+                    id: it.id,
                     text: it.title,
                     note: it.meta,
                   })),
                   onChoose: (picked) => {
-                    addSourcesToChecklist(slotId, [picked.id]);
-                    notice(`"${picked.text}"을(를) 출처 목록에 추가했습니다`);
+                    const matched = libItems.find((it) => it.id === picked.id);
+                    if (!matched) return;
+                    if (matched.kind === "highlight" || matched.kind === "citation") {
+                      addClipsToSlot(slotId, [
+                        {
+                          kind: matched.thumbnailDataUrl ? "capture" : "highlight",
+                          title: matched.title,
+                          excerpt: matched.excerpt,
+                          path: matched.path,
+                          url: matched.url,
+                          page: matched.page,
+                          sourceRef: matched.sourceRef || matched.meta,
+                          thumbnailDataUrl: matched.thumbnailDataUrl,
+                          libraryItemId: matched.id,
+                        },
+                      ]);
+                      notice(`"${matched.title}" 발췌를 컨텍스트에 추가했습니다`);
+                    } else {
+                      const target = matched.path ?? matched.url ?? matched.title;
+                      addSourcesToChecklist(slotId, [target]);
+                      notice(`"${matched.title}"을(를) 컨텍스트에 추가했습니다`);
+                    }
                   },
                 });
               }}
@@ -895,8 +1220,19 @@ export function JenniNotesTab({
           </div>
         </div>
 
-        {/* Sources checklist on top (primary); Claude-style collapsible 지침·메모 below (collapsed by default) */}
-        <div className="jn-sp-exp-open-canvas">
+        {/* Sources & clips inbox on top; freeform scratchpad memo open by default below */}
+        <div
+          className={cx("jn-sp-exp-open-canvas", dropSlotId === slot.id && "is-drop-active")}
+          onDragOver={(e) => {
+            if (!canAcceptContextDrop(e.dataTransfer)) return;
+            e.preventDefault();
+            e.stopPropagation();
+            e.dataTransfer.dropEffect = "copy";
+            setDropSlotId(slot.id);
+          }}
+          onDragLeave={() => setDropSlotId((cur) => (cur === slot.id ? null : cur))}
+          onDrop={(e) => void handleDropOnSlot(e, slot.id)}
+        >
           <NotebookLmSourceChecklist
             slot={slot}
             docPath={path}
@@ -905,7 +1241,7 @@ export function JenniNotesTab({
           />
 
           {(() => {
-            const memoOpen = Boolean(openMemoIds[slot.id]);
+            const memoOpen = isMemoOpen(slot.id);
             const lineCount = countMemoLines(slot.memo);
             return (
               <div className={cx("jn-memo-acc", memoOpen && "is-open")}>
@@ -917,7 +1253,7 @@ export function JenniNotesTab({
                 >
                   <span className="jn-memo-acc-left">
                     <StickyNote size={14} className="jn-memo-acc-ico" />
-                    <span className="jn-memo-acc-label">추가 메모</span>
+                    <span className="jn-memo-acc-label">자유 메모</span>
                     {memoOpen ? (
                       <ChevronDown size={13} className="jn-memo-acc-chev" />
                     ) : (
@@ -935,7 +1271,7 @@ export function JenniNotesTab({
                       value={slot.memo}
                       inlineRefs={slot.inlineRefs ?? {}}
                       sourcePath={path}
-                      placeholder="@ 라이브러리 자료 · / 볼트 파일 검색 · 로컬 파일 드래그 (Enter 새 불릿)"
+                      placeholder="자유롭게 메모 · @ 라이브러리 · / 볼트 파일 · 발췌/캡처 드래그앤드롭"
                       onChange={(nextMemo, nextRefs) =>
                         updateSlotMemoFields(slot.id, { memo: nextMemo, inlineRefs: nextRefs })
                       }
@@ -977,9 +1313,23 @@ export function JenniNotesTab({
     );
   }
 
-  // Main Accordion List View (focused strictly on selected-area memos & sources)
+  // Main Accordion List View (open scratchpad inbox: drag-drop anywhere to attach or auto-create!)
   return (
-    <div className="jn-sp-root">
+    <div
+      className={cx("jn-sp-root", dropSlotId === "__root__" && "is-drop-active")}
+      onDragOver={(e) => {
+        if (!canAcceptContextDrop(e.dataTransfer)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = "copy";
+        setDropSlotId("__root__");
+      }}
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          setDropSlotId(null);
+        }
+      }}
+      onDrop={(e) => void handleDropOnSlot(e, null)}
+    >
       {hiddenFileInput}
 
       <div className="jn-sp-list-wrap">
@@ -987,9 +1337,7 @@ export function JenniNotesTab({
           <div className="jn-sp-empty">
             아직 등록된 메모가 없습니다.
             <span>
-              {path.endsWith(".outline")
-                ? "상단 '+' 버튼이나 불릿에서 메모를 추가해 보세요."
-                : "본문 커서에서 Alt+\\ 또는 상단 '+' 버튼으로 추가해 보세요."}
+              PDF 발췌 · 영역 캡처 · 아웃라인 불릿 · 파일을 여기에 끌어다 놓거나 상단 &apos;+&apos;로 추가해 보세요.
             </span>
           </div>
         ) : (
@@ -997,14 +1345,22 @@ export function JenniNotesTab({
             {pageSlots.map((slot, idx) => {
               const noteNum = idx + 1;
               const isOpen = openSlotId === slot.id;
-              const refCount = getActiveInlineRefs(slot).length;
 
               if (!isOpen) {
                 return (
                   <button
                     key={slot.id}
                     type="button"
-                    className="jn-sp-collapsed-row"
+                    className={cx("jn-sp-collapsed-row", dropSlotId === slot.id && "is-drop-active")}
+                    onDragOver={(e) => {
+                      if (!canAcceptContextDrop(e.dataTransfer)) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      e.dataTransfer.dropEffect = "copy";
+                      setDropSlotId(slot.id);
+                    }}
+                    onDragLeave={() => setDropSlotId((cur) => (cur === slot.id ? null : cur))}
+                    onDrop={(e) => void handleDropOnSlot(e, slot.id)}
                     onClick={() => {
                       setOpenSlotId(slot.id);
                       slotMemoStore.set({ activeSlotId: slot.id });
@@ -1023,7 +1379,23 @@ export function JenniNotesTab({
               }
 
               return (
-                <div key={slot.id} className="jn-sp-open-card">
+                <div
+                  key={slot.id}
+                  className={cx("jn-sp-open-card", dropSlotId === slot.id && "is-drop-active")}
+                  onDragOver={(e) => {
+                    if (!canAcceptContextDrop(e.dataTransfer)) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    e.dataTransfer.dropEffect = "copy";
+                    setDropSlotId(slot.id);
+                  }}
+                  onDragLeave={(e) => {
+                    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+                      setDropSlotId((cur) => (cur === slot.id ? null : cur));
+                    }
+                  }}
+                  onDrop={(e) => void handleDropOnSlot(e, slot.id)}
+                >
                   <div className="jn-sp-card-head">
                     <button
                       type="button"
@@ -1083,7 +1455,7 @@ export function JenniNotesTab({
                   />
 
                   {(() => {
-                    const memoOpen = Boolean(openMemoIds[slot.id]);
+                    const memoOpen = isMemoOpen(slot.id);
                     const lineCount = countMemoLines(slot.memo);
                     return (
                       <div className={cx("jn-memo-acc", memoOpen && "is-open")}>
@@ -1095,7 +1467,7 @@ export function JenniNotesTab({
                         >
                           <span className="jn-memo-acc-left">
                             <StickyNote size={14} className="jn-memo-acc-ico" />
-                            <span className="jn-memo-acc-label">추가 메모</span>
+                            <span className="jn-memo-acc-label">자유 메모</span>
                             {memoOpen ? (
                               <ChevronDown size={13} className="jn-memo-acc-chev" />
                             ) : (
@@ -1116,7 +1488,7 @@ export function JenniNotesTab({
                               inlineRefs={slot.inlineRefs ?? {}}
                               sourcePath={path}
                               compact
-                              placeholder="@ 라이브러리 · / 볼트 파일 검색 · Enter 새 불릿"
+                              placeholder="자유롭게 메모 · @ 라이브러리 · / 볼트 파일 · Enter 새 불릿"
                               className="jn-sp-card-ip"
                               onChange={(nextMemo, nextRefs) =>
                                 updateSlotMemoFields(slot.id, { memo: nextMemo, inlineRefs: nextRefs })

@@ -54,13 +54,15 @@ const WIKILINK_PATTERN = /\[\[[^[\]\n]+\]\]/;
 const TAG_PATTERN = /(?:^|\s)#[\p{L}\p{N}_/-]*[\p{L}_/-]/u;
 const MARKDOWN_LINK_PATTERN = /\[[^\]\n]+\]\([^)\s]+\)/;
 const WEB_URL_PATTERN = /https?:\/\/\S+/i;
+const CITATION_PATTERN = /\[\d+(?:\s*(?:\.\.|[-–,])\s*\d+)*\]|\([^()]{2,60}?(?:,\s*\d{4}(?:\s*,\s*p\.?\s*\d+)?|(?:,|·)\s*p\.?\s*\d+)\)/;
 
 function hasLinkOrTag(text: string): boolean {
   return (
     WIKILINK_PATTERN.test(text) ||
     TAG_PATTERN.test(text) ||
     MARKDOWN_LINK_PATTERN.test(text) ||
-    WEB_URL_PATTERN.test(text)
+    WEB_URL_PATTERN.test(text) ||
+    CITATION_PATTERN.test(text)
   );
 }
 
@@ -180,8 +182,8 @@ const MarkdownBulletView: React.FC<{
 
   const handleMouseDown = (e: React.MouseEvent<HTMLDivElement>) => {
     const target = e.target as HTMLElement;
-    // 위키링크나 태그를 클릭한 경우 네이티브 클릭 유지
-    if (target.closest('a, .internal-link, .tag')) {
+    // 위키링크나 태그, 인라인 인용을 클릭한 경우 네이티브 클릭 유지
+    if (target.closest('a, .internal-link, .tag, .ol-inline-citation')) {
       return;
     }
     // 일반 텍스트 영역을 누른 경우 브라우저 텍스트 드래그/밀어넣기 충돌을 방지하고 편집 모드 진입

@@ -1,10 +1,10 @@
-import { Sparkles } from "lucide-react";
+import { ChevronsRight, MessageCircle } from "lucide-react";
 import { settings, useStore } from "../app/store";
 import { jenniUi } from "./store";
 
 /**
- * Jenni AI-style compact floating "AI 채팅" launcher button.
- * Docked unobtrusively at the bottom-right corner whenever the right AI Chat panel is closed.
+ * Clean ghost launcher (`💬 AI 채팅 >>`) positioned directly above the bottom-right
+ * word counter whenever the right AI Chat panel is not open.
  */
 export function FloatingAiChatBar() {
   const s = useStore(settings);
@@ -24,13 +24,14 @@ export function FloatingAiChatBar() {
   return (
     <button
       type="button"
-      className="jenni-ai-launcher-btn"
+      className="vds-bottom-ai-chat-btn"
       aria-label="AI 채팅 열기"
-      title="AI 채팅 패널 열기"
+      title="AI 채팅 열기"
       onClick={openRightChat}
     >
-      <Sparkles size={14} className="jenni-ai-launcher-ico" />
+      <MessageCircle size={14} className="vds-bottom-ai-chat-ico" />
       <span>AI 채팅</span>
+      <ChevronsRight size={13} className="vds-bottom-ai-chat-chev" />
     </button>
   );
 }

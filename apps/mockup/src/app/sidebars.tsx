@@ -6,6 +6,12 @@ import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, importAttachments
 import { createNewOutline } from "../outline/outline-commands";
 import { explorer, layout, openFile, openSearch, settings, ui, useStore, vault, type Settings } from "./store";
 import { addChatContextChip } from "../jenni/store";
+import {
+  FileTreeGuideBubble,
+  FileTreeProbeInlineSearch,
+  ProbeMascot,
+  useFileTreeProbe,
+} from "../jenni/FileTreeProbe";
 
 function useVaultVersion() {
   const versionRef = useRef(0);
@@ -51,7 +57,17 @@ interface SideTab<T extends string> {
   render: () => ReactNode;
 }
 
-function SidebarTabs<T extends string>({ tabs, active, onChange }: { tabs: SideTab<T>[]; active: T; onChange: (t: T) => void }) {
+function SidebarTabs<T extends string>({
+  tabs,
+  active,
+  onChange,
+  extraHeaderAction,
+}: {
+  tabs: SideTab<T>[];
+  active: T;
+  onChange: (t: T) => void;
+  extraHeaderAction?: ReactNode;
+}) {
   const cur = tabs.find((t) => t.id === active) ?? tabs[0];
   return (
     <div className="workspace-tabs mod-sidebar">
@@ -61,6 +77,7 @@ function SidebarTabs<T extends string>({ tabs, active, onChange }: { tabs: SideT
             {t.icon}
           </button>
         ))}
+        {extraHeaderAction}
       </div>
       <div className="sidebar-content">{cur.render()}</div>
     </div>
@@ -71,56 +88,105 @@ export const LeftSidebar = memo(function LeftSidebar() {
   const activeTab = useStore(settings, (s) => s.leftTab);
   const confirmDelete = useStore(settings, (s) => s.confirmDelete);
   const activePath = useActivePath();
+  const probe = useFileTreeProbe();
   return (
-    <SidebarTabs<Settings["leftTab"]>
-      active={activeTab}
-      onChange={(leftTab) => settings.set({ leftTab })}
-      tabs={[
-        {
-          id: "files",
-          label: "Files",
-          icon: <Folder />,
-          render: () => (
-            <FileExplorer
-              vault={vault}
-              model={explorer}
-              activePath={activePath}
-              confirmDelete={confirmDelete}
-              onConfirmDeleteChange={(confirmDelete) => settings.set({ confirmDelete })}
-              onOpen={(path, mode) => openFile(path, mode)}
-              isSupported={(ext) => SUPPORTED.has(ext)}
-              onImportFiles={(files, folder, subfolders) => void importDropped(files, folder, subfolders)}
-              folderMenuItems={(folder) => [
-                { title: "새 아웃라인", icon: <ListTree />, onClick: () => createNewOutline(folder) },
-                {
-                  title: "AI 채팅 컨텍스트에 추가",
-                  icon: <MessageSquare />,
-                  onClick: () => {
-                    const name = folder.split("/").pop() || folder;
-                    addChatContextChip({ kind: "folder", label: `${name}/`, path: folder, detail: folder });
-                    notice(`"${name}/" 폴더를 AI 채팅에 추가했습니다`);
+    <>
+      <SidebarTabs<Settings["leftTab"]>
+        active={activeTab}
+        onChange={(leftTab) => settings.set({ leftTab })}
+        tabs={[
+          {
+            id: "files",
+            label: "Files",
+            icon: <Folder />,
+            render: () => (
+              <FileExplorer
+                vault={vault}
+                model={explorer}
+                activePath={activePath}
+                highlightedPath={probe.open && probe.stage === "tour" ? (probe.current?.path ?? null) : null}
+                spotlightPaths={probe.spotlightPaths}
+                onSpotlightClick={probe.jumpToCandidate}
+                headerActions={
+                  <button
+                    type="button"
+                    className={cx("clickable-icon nav-action-button vds-mascot-tab-btn", probe.open && "is-active")}
+                    aria-label="작업 리마인더 가이드 (`)"
+                    title="무엇을 도와드릴까요? (`)"
+                    onClick={probe.toggleProbe}
+                  >
+                    <ProbeMascot size={18} active={probe.open} mood={probe.open ? "happy" : "idle"} />
+                  </button>
+                }
+                topSlot={
+                  probe.open ? (
+                    <FileTreeProbeInlineSearch
+                      query={probe.query}
+                      attachedChips={probe.attachedChips}
+                      onQueryChange={probe.setQuery}
+                      onAddAttachedPaths={probe.addAttachedPaths}
+                      onRemoveAttachedChip={probe.removeAttachedChip}
+                      onSubmit={() => probe.startTour("search", probe.query.trim(), probe.attachedChips)}
+                      onClose={probe.closeProbe}
+                    />
+                  ) : null
+                }
+                confirmDelete={confirmDelete}
+                onConfirmDeleteChange={(confirmDelete) => settings.set({ confirmDelete })}
+                onOpen={(path, mode) => openFile(path, mode)}
+                isSupported={(ext) => SUPPORTED.has(ext)}
+                onImportFiles={(files, folder, subfolders) => void importDropped(files, folder, subfolders)}
+                folderMenuItems={(folder) => [
+                  { title: "새 아웃라인", icon: <ListTree />, onClick: () => createNewOutline(folder) },
+                  {
+                    title: "AI 채팅 컨텍스트에 추가",
+                    icon: <MessageSquare />,
+                    onClick: () => {
+                      const name = folder.split("/").pop() || folder;
+                      addChatContextChip({ kind: "folder", label: `${name}/`, path: folder, detail: folder });
+                      notice(`"${name}/" 폴더를 AI 채팅에 추가했습니다`);
+                    },
                   },
-                },
-              ]}
-              onCreateNote={(path) => {
-                openFile(path, layout.getActiveTab()?.view.type === "empty" ? "current" : "tab", { focus: false });
-                setTimeout(() => {
-                  const el = document.querySelector(".workspace-leaf.mod-active .inline-title") as HTMLElement | null;
-                  if (!el) return;
-                  el.focus();
-                  const r = document.createRange();
-                  r.selectNodeContents(el);
-                  getSelection()?.removeAllRanges();
-                  getSelection()?.addRange(r);
-                }, 30);
-              }}
-            />
-          ),
-        },
-        { id: "search", label: "Search", icon: <SearchIcon />, render: () => <SearchPane /> },
-        { id: "tags", label: "Tags", icon: <Hash />, render: () => <TagsPane /> },
-      ]}
-    />
+                ]}
+                onCreateNote={(path) => {
+                  openFile(path, layout.getActiveTab()?.view.type === "empty" ? "current" : "tab", { focus: false });
+                  setTimeout(() => {
+                    const el = document.querySelector(".workspace-leaf.mod-active .inline-title") as HTMLElement | null;
+                    if (!el) return;
+                    el.focus();
+                    const r = document.createRange();
+                    r.selectNodeContents(el);
+                    getSelection()?.removeAllRanges();
+                    getSelection()?.addRange(r);
+                  }, 30);
+                }}
+              />
+            ),
+          },
+          { id: "search", label: "Search", icon: <SearchIcon />, render: () => <SearchPane /> },
+          { id: "tags", label: "Tags", icon: <Hash />, render: () => <TagsPane /> },
+        ]}
+      />
+      {probe.open && activeTab === "files" && (
+        <FileTreeGuideBubble
+          stage={probe.stage}
+          mode={probe.mode}
+          query={probe.query}
+          attachedChips={probe.attachedChips}
+          candidate={probe.current}
+          index={probe.index}
+          total={probe.candidates.length}
+          remindCount={probe.remindCount}
+          onStartTour={probe.startTour}
+          onBackToAsk={probe.backToAsk}
+          onQueryChange={probe.setQuery}
+          onAddAttachedPaths={probe.addAttachedPaths}
+          onRemoveAttachedChip={probe.removeAttachedChip}
+          onStep={probe.step}
+          onClose={probe.closeProbe}
+        />
+      )}
+    </>
   );
 });
 

@@ -1,4 +1,4 @@
-import { createStore } from "../app/store";
+import { createStore, vault } from "../app/store";
 import { createVibeDocsSeedThreads } from "./vibe-docs-report";
 import { createParisSeedThreads } from "./paris-travel-seed";
 
@@ -755,3 +755,30 @@ export function formatRelativeTime(ts: number): string {
   if (hr < 24) return `${hr}h ago`;
   return `${Math.floor(hr / 24)}d ago`;
 }
+
+// Keep comment threads attached to a document when the file or its parent folder is renamed.
+queueMicrotask(() => {
+  vault.subscribe((ev) => {
+    if (ev.type !== "rename") return;
+    const oldPath = ev.oldPath;
+    const newPath = ev.file.path;
+    if (!oldPath || !newPath || oldPath === newPath) return;
+    const cur = commentsStore.get().threads;
+    let changed = false;
+    const next = cur.map((t) => {
+      const mappedPage =
+        t.pagePath === oldPath
+          ? newPath
+          : t.pagePath.startsWith(`${oldPath}/`)
+            ? `${newPath}${t.pagePath.slice(oldPath.length)}`
+            : t.pagePath;
+      if (mappedPage === t.pagePath) return t;
+      changed = true;
+      return { ...t, pagePath: mappedPage };
+    });
+    if (changed) {
+      saveThreads(next);
+      commentsStore.set({ threads: next });
+    }
+  });
+});

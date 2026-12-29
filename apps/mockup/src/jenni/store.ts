@@ -44,7 +44,12 @@ export interface JenniUiState {
   citationStyle: string;
   referencesExpanded: boolean;
   savedCitationIds: string[];
-  activeCitation: { item: CitationItem; rect?: { top: number; left: number } } | null;
+  activeCitation: {
+    item: CitationItem;
+    items?: CitationItem[];
+    index?: number;
+    rect?: { top: number; left: number };
+  } | null;
   citationSearchOpen: boolean;
   sourceReader: { item: CitationItem; page: number; scrollNonce: number } | null;
   aiEditRequest: AiEditRequest | null;
@@ -87,11 +92,37 @@ export const jenniUi = createStore<JenniUiState>({
   noteFlowVariant: "v1",
 });
 
-export function openCitationPopover(idOrItem: string | CitationItem, rect?: { top: number; left: number }) {
-  const item = typeof idOrItem === "string" ? DUMMY_CITATIONS[idOrItem] : idOrItem;
-  if (!item) return;
+export function openCitationPopover(
+  idOrItem: string | CitationItem | CitationItem[],
+  rect?: { top: number; left: number },
+  initialIndex = 0,
+) {
+  let items: CitationItem[] = [];
+  if (Array.isArray(idOrItem)) {
+    items = idOrItem.filter(Boolean);
+  } else {
+    const single = typeof idOrItem === "string" ? DUMMY_CITATIONS[idOrItem] : idOrItem;
+    if (single) items = [single];
+  }
+  if (items.length === 0) return;
+  const idx = Math.max(0, Math.min(initialIndex, items.length - 1));
   window.dispatchEvent(new CustomEvent("hover-preview:hide"));
-  jenniUi.set({ activeCitation: { item, rect } });
+  jenniUi.set({ activeCitation: { item: items[idx], items, index: idx, rect } });
+}
+
+export function setActiveCitationIndex(nextIndex: number) {
+  const cur = jenniUi.get().activeCitation;
+  if (!cur) return;
+  const items = cur.items && cur.items.length > 0 ? cur.items : [cur.item];
+  const wrapped = ((nextIndex % items.length) + items.length) % items.length;
+  jenniUi.set({
+    activeCitation: {
+      ...cur,
+      item: items[wrapped],
+      items,
+      index: wrapped,
+    },
+  });
 }
 
 export function closeCitationPopover() {

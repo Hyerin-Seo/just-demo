@@ -2,7 +2,7 @@
  * What the outliner asks of its host — the mockup's version of the plugin's obsidianHost.ts and
  * obsidianFiles.ts (VibePatchNote apps/outliner-obsidian/src/host/).
  */
-import { findNode, isWebTarget, type OutlineNode } from "@vibe/outliner/core";
+import { findNode, generateNodeId, isWebTarget, type OutlineNode } from "@vibe/outliner/core";
 import { outlineNodesToMarkdown, type DroppedItem, type OutlineFileHost, type OutlineHost } from "@vibe/outliner/editor";
 import { renderMarkdown, embedFor, importAttachments, mountEmbeds, renderPdfCover, searchForEmbed } from "@just-demo/editor";
 import { dragManager, notice, openConfirm, openSuggest } from "@just-demo/ui";
@@ -10,10 +10,18 @@ import { dirname, type TFile } from "@just-demo/vault";
 import { openWebBeside } from "../jenni/store";
 import { layout, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
 import { addChatContextChip } from "../jenni/store";
+import { getDocLibraryItems } from "../jenni/doc-library-store";
 import { openNewCommentPopover } from "../jenni/comments-store";
+import { buildSlotDraft } from "../jenni/SlotMemoOverlay";
+import { slotMemoStore, stripInlineRefTokens } from "../jenni/slot-memo-store";
 import { migrateOutlineLibraryToDoc } from "../jenni/doc-library-store";
 import { buildNodeLink, createSiblingFile } from "./outline-document";
 import { attachWikilinkSuggest } from "./outline-suggest";
+import {
+  getOutlineGhostVersion,
+  renderOutlineGhostForNode,
+  subscribeOutlineGhost,
+} from "./outline-ghost";
 import {
   detachMirrorInTree,
   getMirrorCount,
@@ -103,6 +111,54 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
       }, { frontmatter: false });
       // The outliner reads a tag's href for its search ("#tag"), as Obsidian renders it.
       el.querySelectorAll<HTMLAnchorElement>("a.tag[data-tag]").forEach((a) => a.setAttribute("href", `#${a.dataset.tag}`));
+      // Render inline citations (`[1]`, `[1..3]`, `(Author, 2026)`, `(문서명, p.1)`) as compact NotebookLM pill badges
+      const citRe = /\[\d+(?:\s*(?:\.\.|[-–,])\s*\d+)*\]|\([^()]{2,60}?(?:,\s*\d{4}(?:\s*,\s*p\.?\s*\d+)?|(?:,|·)\s*p\.?\s*\d+)\)/g;
+      const libItems = src ? getDocLibraryItems(src) : [];
+      const formatBadgeLabel = (rawCit: string): string => {
+        const bracket = rawCit.match(/^\[([\d\s.,\-–]+)\]$/);
+        if (bracket) {
+          const inner = bracket[1].replace(/\s+/g, "");
+          const parts = inner.split(",").filter(Boolean);
+          if (parts.length > 2) return `${parts[0]}..${parts[parts.length - 1]}`;
+          return inner;
+        }
+        const inner = rawCit.replace(/^\(|\)$/g, "").trim();
+        const head = inner.split(/[,·]/)[0]?.trim().toLowerCase() || "";
+        const idx = libItems.findIndex(
+          (it) =>
+            it.title.toLowerCase().includes(head) ||
+            (it.path && it.path.toLowerCase().includes(head)) ||
+            (it.sourceRef && it.sourceRef.toLowerCase().includes(head)),
+        );
+        return String(idx >= 0 ? idx + 1 : 1);
+      };
+      const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+      const textNodes: Text[] = [];
+      let cur: Node | null;
+      while ((cur = walker.nextNode())) {
+        if (cur.parentElement?.closest("a, code, pre, .ol-inline-citation, .ol-nlm-cite-badge")) continue;
+        if (citRe.test(cur.textContent ?? "")) textNodes.push(cur as Text);
+        citRe.lastIndex = 0;
+      }
+      for (const tn of textNodes) {
+        const raw = tn.textContent ?? "";
+        citRe.lastIndex = 0;
+        const frag = el.ownerDocument.createDocumentFragment();
+        let last = 0;
+        let m: RegExpExecArray | null;
+        while ((m = citRe.exec(raw)) !== null) {
+          if (m.index > last) frag.appendChild(el.ownerDocument.createTextNode(raw.slice(last, m.index)));
+          const span = el.ownerDocument.createElement("span");
+          span.className = "ol-nlm-cite-badge";
+          span.dataset.citation = m[0];
+          span.title = m[0];
+          span.textContent = formatBadgeLabel(m[0]);
+          frag.appendChild(span);
+          last = m.index + m[0].length;
+        }
+        if (last < raw.length) frag.appendChild(el.ownerDocument.createTextNode(raw.slice(last)));
+        tn.replaceWith(frag);
+      }
       mountEmbeds(el, {});
     },
     hoverLink: (_event, targetEl, linktext) => {
@@ -115,12 +171,87 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
     mirrorCount: (nodeId) => getMirrorCount(nodeId),
     subscribeMirrors: (listener) => subscribeMirrors(listener),
     showMirrors: (nodeId) => showMirrorLocations(nodeId),
+    renderInlineGhost: ({ id }) => renderOutlineGhostForNode(sourcePath(), id),
+    getInlineGhostVersion: () => getOutlineGhostVersion(),
+    subscribeInlineGhost: (listener) => subscribeOutlineGhost(listener),
     nodeMenuItems: (nodeId, targetIds) => {
       const items: Array<{ label: string; run: () => void }> = [];
       if (getRoots) {
         const node = findNode(getRoots(), nodeId);
         if (node) {
           const effectiveIds = targetIds && targetIds.length > 0 ? targetIds : [nodeId];
+          items.push({
+            label: "AI 이어쓰기",
+            run: () => {
+              const p = sourcePath() || layout.getActiveTab()?.view.path || "";
+              if (getRoots && onCommitRoots) {
+                const existing = slotMemoStore
+                  .get()
+                  .slots.find((sl) => sl.pagePath === p && !sl.resolved && sl.outlineNodeId === nodeId);
+                const prompt =
+                  (existing ? stripInlineRefTokens(existing.memo).trim() : "") ||
+                  (node.text || "").trim() ||
+                  "핵심 내용 이어쓰기";
+                const sources = existing?.sources ?? [];
+                const { draftText } = buildSlotDraft(prompt, sources, Boolean(existing?.revisions.length));
+                const now = Date.now();
+                const insertChild = (nodes: OutlineNode[]): { next: OutlineNode[]; hit: boolean } => {
+                  let hit = false;
+                  const next = nodes.map((n) => {
+                    if (n.id === nodeId) {
+                      hit = true;
+                      return {
+                        ...n,
+                        collapsed: false,
+                        children: [
+                          ...n.children,
+                          { id: generateNodeId(), text: draftText, children: [], createdAt: now, updatedAt: now },
+                        ],
+                        updatedAt: now,
+                      };
+                    }
+                    if (n.children.length) {
+                      const sub = insertChild(n.children);
+                      if (sub.hit) {
+                        hit = true;
+                        return { ...n, children: sub.next };
+                      }
+                    }
+                    return n;
+                  });
+                  return { next, hit };
+                };
+                const res = insertChild(getRoots());
+                if (res.hit) {
+                  onCommitRoots(res.next);
+                  notice("AI 이어쓰기 불릿을 추가했습니다");
+                  return;
+                }
+              }
+              window.dispatchEvent(
+                new CustomEvent("jenni:outline-ai-continue", {
+                  detail: {
+                    path: p,
+                    nodeId,
+                    quote: (node.text || "").trim(),
+                  },
+                }),
+              );
+            },
+          });
+          items.push({
+            label: "근거 (Context)",
+            run: () => {
+              window.dispatchEvent(
+                new CustomEvent("jenni:outline-open-context", {
+                  detail: {
+                    path: sourcePath() || layout.getActiveTab()?.view.path || "",
+                    nodeId,
+                  },
+                }),
+              );
+            },
+          });
           items.push({
             label: "코멘트 남기기",
             run: () => {

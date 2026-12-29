@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { importAttachments, setLibraryHighlight } from "@just-demo/editor";
 import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
+import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
 import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
 import { activeEditor, settings, ui, useStore, vault } from "../app/store";
 import { readOutlineText, writeOutlineText } from "../outline/outline-document";
@@ -24,13 +25,21 @@ import { DUMMY_CITATIONS } from "./dummy-data";
 import { openFileBeside, openPdfSource, openSourceReader, openWebBeside } from "./store";
 import type { CitationItem } from "./types";
 import {
+  HARVEST_CLIP_MIME,
   addDocLibraryItem,
+  clearActiveHarvestDrag,
   docLibraryStore,
+  harvestToLibrary,
+  hasHarvestDrag,
+  readHarvestDragPayload,
   removeDocLibraryItem,
+  setActiveHarvestDrag,
   setAllDocLibraryAiSelect,
+  setHarvestTarget,
   toggleDocLibraryAiSelect,
   type DocLibraryItem,
   type DocLibraryKind,
+  type HarvestClipDragPayload,
 } from "./doc-library-store";
 
 interface EnrichedLibItem extends DocLibraryItem {
@@ -129,6 +138,7 @@ export function DocLibraryTab({
   }, [activeFile, path, libState, vaultRev]);
 
   const [menuOpenId, setMenuOpenId] = useState<string | null>(null);
+  const [expandedItemId, setExpandedItemId] = useState<string | null>(null);
   const [clickedMatchKey, setClickedMatchKey] = useState<string | null>(null);
   const [addMode, setAddMode] = useState<null | "menu" | "vault" | "url" | "highlight">(null);
   const [vaultPickQuery, setVaultPickQuery] = useState("");
@@ -137,8 +147,30 @@ export function DocLibraryTab({
   const [urlExcerpt, setUrlExcerpt] = useState("");
   const [hlText, setHlText] = useState("");
   const [hlSourceRef, setHlSourceRef] = useState("");
+  const [manualHlOpen, setManualHlOpen] = useState(false);
+  const [openAfterPick, setOpenAfterPick] = useState(false);
   const [dropActive, setDropActive] = useState(false);
   const localFileInputRef = useRef<HTMLInputElement>(null);
+
+  const openSourceForHarvest = (target: {
+    path?: string;
+    url?: string;
+    page?: number;
+    title: string;
+    kind?: DocLibraryKind;
+  }) => {
+    setHarvestTarget(path, true);
+    const docName = path.split("/").pop() ?? path;
+    if (target.path && /\.pdf$/i.test(target.path)) {
+      openPdfSource(target.path, target.page ?? 1);
+    } else if (target.path) {
+      openFileBeside(target.path, {}, false);
+    } else if (target.url) {
+      openWebBeside(target.url, target.title);
+    }
+    setAddMode(null);
+    notice(`"${target.title}"을(를) 열었습니다 — 발췌 시 "${docName}" 라이브러리에 자동 수집됩니다.`);
+  };
 
   useEffect(() => {
     if (addTriggerNonce > 0) {
@@ -418,12 +450,61 @@ export function DocLibraryTab({
     [storedItems],
   );
 
+  const findOutlineRowsForNeedle = (needle: string): HTMLElement[] => {
+    if (!needle || needle.length < 2) return [];
+    const lower = needle.toLowerCase();
+    const views = Array.from(document.querySelectorAll<HTMLElement>(".outline-view"));
+    const matches: HTMLElement[] = [];
+    for (const v of views) {
+      for (const row of v.querySelectorAll<HTMLElement>("[data-node-id]")) {
+        const textEl = row.querySelector<HTMLElement>("[data-row-text]") ?? row;
+        const txt = (textEl.textContent ?? "").toLowerCase();
+        if (txt.includes(lower)) matches.push(row);
+      }
+    }
+    return matches;
+  };
+
   const setEditorCrossHighlight = (needle: string | null) => {
+    if (activeFile?.extension === "outline") {
+      for (const el of document.querySelectorAll<HTMLElement>(".ol-lib-hover-hl")) {
+        el.classList.remove("ol-lib-hover-hl");
+      }
+      if (needle) {
+        for (const row of findOutlineRowsForNeedle(needle)) {
+          row.classList.add("ol-lib-hover-hl");
+        }
+      }
+      return;
+    }
     const view = activeEditor.api?.getEditorView();
-    if (view) view.dispatch({ effects: setLibraryHighlight.of(needle) });
+    if (view && activeFile?.extension === "md") {
+      view.dispatch({ effects: setLibraryHighlight.of(needle) });
+    }
   };
 
   const jumpToOccurrence = (item: EnrichedLibItem) => {
+    if (activeFile?.extension === "outline") {
+      const rows = findOutlineRowsForNeedle(item.matchText || item.title);
+      if (rows.length === 0) {
+        notice(`"${item.title}"이(가) 아웃라인 본문에 없습니다`);
+        return;
+      }
+      const prevIdx = jumpCursorRef.current.get(item.id) ?? -1;
+      const nextIdx = (prevIdx + 1) % rows.length;
+      jumpCursorRef.current.set(item.id, nextIdx);
+      const targetRow = rows[nextIdx];
+      targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+      targetRow.classList.remove("ol-lib-jump-hl");
+      void targetRow.offsetWidth;
+      targetRow.classList.add("ol-lib-jump-hl");
+      window.setTimeout(() => targetRow.classList.remove("ol-lib-jump-hl"), 1800);
+      setClickedMatchKey(item.matchText.toLowerCase());
+      if (rows.length > 1) {
+        notice(`"${item.title}" 아웃라인 위치 (${nextIdx + 1}/${rows.length})`);
+      }
+      return;
+    }
     const view = activeEditor.api?.getEditorView();
     if (!view || item.positions.length === 0) return;
     const prevIdx = jumpCursorRef.current.get(item.id) ?? -1;
@@ -488,7 +569,14 @@ export function DocLibraryTab({
       return;
     }
     if (item.path && (item.kind === "pdf" || /\.pdf$/i.test(item.path))) {
-      openPdfSource(item.path, item.page);
+      openPdfSource(item.path, item.page ?? 1);
+      window.setTimeout(() => {
+        window.dispatchEvent(
+          new CustomEvent("jenni:pdf-scroll-highlight", {
+            detail: { path: item.path, page: item.page ?? 1, excerpt: item.excerpt },
+          }),
+        );
+      }, 120);
       return;
     }
     if (item.path) {
@@ -534,6 +622,65 @@ export function DocLibraryTab({
   const handleDrop = (e: React.DragEvent) => {
     setDropActive(false);
     const dt = e.dataTransfer;
+    const clip = readHarvestDragPayload(dt);
+    if (clip) {
+      e.preventDefault();
+      e.stopPropagation();
+      harvestToLibrary(
+        {
+          kind: clip.kind,
+          origin: "user",
+          title: clip.title,
+          insertText: clip.insertText,
+          meta: clip.sourceRef ? `발췌 · ${clip.sourceRef}` : "발췌 하이라이트",
+          excerpt: clip.excerpt,
+          path: clip.path,
+          url: clip.url,
+          page: clip.page,
+          sourceRef: clip.sourceRef,
+          thumbnailDataUrl: clip.thumbnailDataUrl,
+        },
+        { targetDocPath: path },
+      );
+      clearActiveHarvestDrag();
+      return;
+    }
+    // Outline bullet(s) dragged directly from an `.outline` file → add as Highlight/Excerpt
+    const outlineRaw = dt.getData(OUTLINE_DRAG_MIME);
+    if (outlineRaw) {
+      try {
+        const payload = JSON.parse(outlineRaw) as ExternalOutlineDragPayload;
+        if (payload.nodes?.length) {
+          e.preventDefault();
+          e.stopPropagation();
+          const firstTitle = (payload.nodes[0].text || "아웃라인 불릿").trim();
+          const shortTitle =
+            payload.nodes.length > 1
+              ? `${firstTitle.slice(0, 32)} 외 ${payload.nodes.length - 1}개`
+              : firstTitle.slice(0, 46);
+          const sourceName = payload.sourcePath
+            ? (payload.sourcePath.split("/").pop() ?? payload.sourcePath).replace(/\.outline$/i, "")
+            : "아웃라인";
+          const excerpt = outlineNodesToMarkdown(payload.nodes).trim() || firstTitle;
+          harvestToLibrary(
+            {
+              kind: "highlight",
+              origin: "user",
+              title: shortTitle,
+              insertText: `> ${firstTitle} (${sourceName})`,
+              meta: `아웃라인 발췌 · ${sourceName}`,
+              excerpt,
+              path: payload.sourcePath || undefined,
+              sourceRef: `${sourceName}.outline`,
+            },
+            { targetDocPath: path },
+          );
+          return;
+        }
+      } catch {
+        /* ignore malformed outline drag payload */
+      }
+    }
     let paths: string[] = [];
     const raw = dt.getData(DRAG_MIME);
     if (raw) {
@@ -566,6 +713,7 @@ export function DocLibraryTab({
   const renderItem = (item: EnrichedLibItem) => {
     const isCrossActive = activeCrossId === item.id;
     const isMenuOpen = menuOpenId === item.id;
+    const isExpanded = expandedItemId === item.id;
     return (
       <div
         key={item.id}
@@ -573,6 +721,7 @@ export function DocLibraryTab({
           "dl-card",
           isCrossActive && "is-cross-active",
           isMenuOpen && "is-menu-open",
+          isExpanded && "is-expanded",
         )}
         onMouseEnter={() => {
           if (item.positions.length > 0) setEditorCrossHighlight(item.matchText);
@@ -583,19 +732,75 @@ export function DocLibraryTab({
       >
         <div
           className="dl-card-row"
+          draggable
           title={item.excerpt ? `${item.title}\n${item.excerpt}` : item.title}
-          onClick={() => openItemSource(item)}
+          onDragStart={(e) => {
+            if (item.kind === "highlight" || item.kind === "citation" || item.thumbnailDataUrl) {
+              const payload: HarvestClipDragPayload = {
+                kind: "highlight",
+                title: item.title,
+                excerpt: item.excerpt || item.title,
+                insertText: item.insertText,
+                path: item.path,
+                url: item.url,
+                page: item.page,
+                sourceRef: item.sourceRef || item.meta,
+                thumbnailDataUrl: item.thumbnailDataUrl,
+              };
+              setActiveHarvestDrag(payload);
+              try {
+                e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+                e.dataTransfer.setData("text/plain", item.insertText || item.excerpt || item.title);
+              } catch {
+                /* ignore */
+              }
+            } else if (item.path) {
+              try {
+                e.dataTransfer.setData(DRAG_MIME, JSON.stringify([item.path]));
+                e.dataTransfer.setData("text/plain", item.insertText || item.title);
+              } catch {
+                /* ignore */
+              }
+            }
+            e.dataTransfer.effectAllowed = "copy";
+          }}
+          onDragEnd={() => clearActiveHarvestDrag()}
+          onClick={() => setExpandedItemId((cur) => (cur === item.id ? null : item.id))}
         >
-          {!item.ephemeral && (
-            <input
-              type="checkbox"
-              className="dl-checkbox"
-              checked={item.selectedForAi}
-              title={item.selectedForAi ? "RAG 근거 활성 (클릭해 제외)" : "RAG 근거 비활성 (클릭해 포함)"}
-              onClick={(e) => e.stopPropagation()}
-              onChange={() => toggleDocLibraryAiSelect(path, item.id)}
-            />
-          )}
+          <input
+            type="checkbox"
+            className="dl-checkbox"
+            checked={!item.ephemeral && item.selectedForAi}
+            title={
+              item.ephemeral
+                ? "본문에서 자동 감지된 인용 (클릭해 라이브러리 RAG에 등록)"
+                : item.selectedForAi
+                  ? "RAG 근거 활성 (클릭해 제외)"
+                  : "RAG 근거 비활성 (클릭해 포함)"
+            }
+            onClick={(e) => e.stopPropagation()}
+            onChange={() => {
+              if (item.ephemeral) {
+                addDocLibraryItem(path, {
+                  kind: item.kind,
+                  title: item.title,
+                  insertText: item.insertText,
+                  meta: item.meta,
+                  excerpt: item.excerpt,
+                  path: item.path,
+                  url: item.url,
+                  citationId: item.citationId,
+                  origin: item.origin,
+                  sourceRef: item.sourceRef,
+                  page: item.page,
+                  selectedForAi: true,
+                });
+                notice(`"${item.title}"을(를) 라이브러리 RAG에 등록했습니다`);
+              } else {
+                toggleDocLibraryAiSelect(path, item.id);
+              }
+            }}
+          />
           <KindIcon kind={item.kind} />
           <span className="dl-card-title">{item.title}</span>
 
@@ -610,6 +815,16 @@ export function DocLibraryTab({
           </span>
 
           <div className="dl-row-hover-acts" onClick={(e) => e.stopPropagation()}>
+            {item.kind !== "highlight" && (item.path || item.url) && (
+              <button
+                type="button"
+                className="dl-row-ico-btn"
+                title="오른쪽 분할 탭에 열어 이 문서로 바로 발췌 수집"
+                onClick={() => openSourceForHarvest(item)}
+              >
+                <Highlighter size={12} />
+              </button>
+            )}
             <button
               type="button"
               className="dl-row-ico-btn"
@@ -671,6 +886,31 @@ export function DocLibraryTab({
             </div>
           </div>
         </div>
+        {isExpanded && (
+          <div className="dl-acc-body" onClick={(e) => e.stopPropagation()}>
+            {(item.sourceRef || item.path || item.meta) && (
+              <div className="dl-acc-sub">{item.sourceRef || item.path || item.meta}</div>
+            )}
+            {item.thumbnailDataUrl && (
+              <div className="dl-acc-thumb-wrap" onClick={() => openItemSource(item)}>
+                <img src={item.thumbnailDataUrl} alt={item.title} className="dl-card-thumb" />
+              </div>
+            )}
+            {item.excerpt && (
+              <div className="dl-acc-excerpt">
+                <mark className="dl-acc-hl">{item.excerpt}</mark>
+              </div>
+            )}
+            <button
+              type="button"
+              className="dl-acc-open-btn"
+              onClick={() => openItemSource(item)}
+            >
+              <span>분할 탭에서 크게 보기</span>
+              <ExternalLink size={11} />
+            </button>
+          </div>
+        )}
       </div>
     );
   };
@@ -679,8 +919,14 @@ export function DocLibraryTab({
     <div
       className={cx("dl-root", dropActive && "is-drop-active")}
       onDragOver={(e) => {
-        if (e.dataTransfer.types.includes(DRAG_MIME) || dragManager.draggable) {
+        if (
+          hasHarvestDrag(e.dataTransfer) ||
+          e.dataTransfer.types.includes(OUTLINE_DRAG_MIME) ||
+          e.dataTransfer.types.includes(DRAG_MIME) ||
+          dragManager.draggable
+        ) {
           e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
           setDropActive(true);
         }
       }}
@@ -704,7 +950,12 @@ export function DocLibraryTab({
               attachmentFolderPath: settings.get().attachmentFolderPath,
             });
             for (const f of created) addVaultFileToLibrary(f.path);
-            notice(`로컬 파일 ${created.length}건을 라이브러리에 추가했습니다`);
+            if (openAfterPick && created[0]) {
+              setOpenAfterPick(false);
+              openSourceForHarvest({ path: created[0].path, title: created[0].name });
+            } else {
+              notice(`로컬 파일 ${created.length}건을 라이브러리에 추가했습니다`);
+            }
           } catch {
             /* ignore */
           }
@@ -759,9 +1010,9 @@ export function DocLibraryTab({
             <Globe size={12} />
             <span>웹 링크 · 원문 스크랩</span>
           </button>
-          <button type="button" className="dl-add-option" onClick={() => setAddMode("highlight")}>
+          <button type="button" className="dl-add-option" onClick={() => { setManualHlOpen(false); setAddMode("highlight"); }}>
             <Highlighter size={12} />
-            <span>하이라이트 · 발췌 직접 추가</span>
+            <span>소스 열어서 하이라이트 · 발췌 수집</span>
           </button>
         </div>
       )}
@@ -790,8 +1041,13 @@ export function DocLibraryTab({
                 className="dl-add-option"
                 onClick={() => {
                   addVaultFileToLibrary(f.path);
+                  const shouldOpen = openAfterPick;
+                  setOpenAfterPick(false);
                   setAddMode(null);
                   setVaultPickQuery("");
+                  if (shouldOpen) {
+                    openSourceForHarvest({ path: f.path, title: f.name });
+                  }
                 }}
               >
                 <FileText size={12} />
@@ -863,53 +1119,114 @@ export function DocLibraryTab({
       {addMode === "highlight" && (
         <div className="dl-add-box">
           <div className="dl-add-box-head">
-            <span>하이라이트 · 발췌 추가</span>
+            <span>소스 열어서 발췌 수집</span>
             <button type="button" onClick={() => setAddMode(null)}>
               <X size={12} />
             </button>
           </div>
-          <textarea
-            rows={3}
-            className="dl-mini-input"
-            placeholder="밑줄 친 문장이나 핵심 발췌 내용을 붙여넣으세요..."
-            autoFocus
-            value={hlText}
-            onChange={(e) => setHlText(e.target.value)}
-          />
-          <input
-            type="text"
-            className="dl-mini-input"
-            placeholder="출처 (예: 파리 가이드.pdf p.2, 인터뷰 메모)"
-            value={hlSourceRef}
-            onChange={(e) => setHlSourceRef(e.target.value)}
-          />
-          <button
-            type="button"
-            className="dl-action-btn is-primary"
-            disabled={!hlText.trim()}
-            onClick={() => {
-              const snippet = hlText.trim();
-              if (!snippet) return;
-              const src = hlSourceRef.trim() || "직접 발췌";
-              const shortTitle = snippet.length > 42 ? `${snippet.slice(0, 40)}…` : snippet;
-              addDocLibraryItem(path, {
-                kind: "highlight",
-                origin: "user",
-                title: shortTitle,
-                insertText: `> ${snippet}${hlSourceRef.trim() ? ` (${hlSourceRef.trim()})` : ""}`,
-                meta: `내 밑줄 · ${src}`,
-                sourceRef: src,
-                excerpt: snippet,
-                selectedForAi: true,
-              });
-              setHlText("");
-              setHlSourceRef("");
-              setAddMode(null);
-              notice("하이라이트를 라이브러리에 저장했습니다");
-            }}
-          >
-            저장
-          </button>
+          <div className="dl-hl-hint">
+            소스를 선택하면 분할 탭에 열리고, 드래그·영역 선택 시 이 문서 라이브러리에 바로 수집됩니다.
+          </div>
+
+          {sourceItems.filter((it) => it.path || it.url).length > 0 && (
+            <div className="dl-vault-pick-list">
+              {sourceItems
+                .filter((it) => it.path || it.url)
+                .slice(0, 8)
+                .map((it) => (
+                  <button
+                    key={it.id}
+                    type="button"
+                    className="dl-add-option"
+                    onClick={() => openSourceForHarvest(it)}
+                  >
+                    <KindIcon kind={it.kind} />
+                    <span className="dl-pick-name">{it.title}</span>
+                  </button>
+                ))}
+            </div>
+          )}
+
+          <div className="dl-hl-quick-actions">
+            <button
+              type="button"
+              className="dl-add-option"
+              onClick={() => {
+                setOpenAfterPick(true);
+                setAddMode("vault");
+              }}
+            >
+              <FileText size={12} />
+              <span>볼트에서 PDF · 파일 열어서 발췌하기</span>
+            </button>
+            <button
+              type="button"
+              className="dl-add-option"
+              onClick={() => {
+                setOpenAfterPick(true);
+                setAddMode(null);
+                localFileInputRef.current?.click();
+              }}
+            >
+              <Upload size={12} />
+              <span>로컬 PDF · 이미지 · 영상 올려서 바로 발췌</span>
+            </button>
+            <button
+              type="button"
+              className="dl-hl-manual-toggle"
+              onClick={() => setManualHlOpen((v) => !v)}
+            >
+              {manualHlOpen ? "직접 텍스트 입력 접기" : "또는 텍스트 직접 붙여넣기..."}
+            </button>
+          </div>
+
+          {manualHlOpen && (
+            <>
+              <textarea
+                rows={3}
+                className="dl-mini-input"
+                placeholder="밑줄 친 문장이나 핵심 발췌 내용을 붙여넣으세요..."
+                autoFocus
+                value={hlText}
+                onChange={(e) => setHlText(e.target.value)}
+              />
+              <input
+                type="text"
+                className="dl-mini-input"
+                placeholder="출처 (예: 파리 가이드.pdf p.2, 인터뷰 메모)"
+                value={hlSourceRef}
+                onChange={(e) => setHlSourceRef(e.target.value)}
+              />
+              <button
+                type="button"
+                className="dl-action-btn is-primary"
+                disabled={!hlText.trim()}
+                onClick={() => {
+                  const snippet = hlText.trim();
+                  if (!snippet) return;
+                  const src = hlSourceRef.trim() || "직접 발췌";
+                  const shortTitle = snippet.length > 42 ? `${snippet.slice(0, 40)}…` : snippet;
+                  addDocLibraryItem(path, {
+                    kind: "highlight",
+                    origin: "user",
+                    title: shortTitle,
+                    insertText: `> ${snippet}${hlSourceRef.trim() ? ` (${hlSourceRef.trim()})` : ""}`,
+                    meta: `내 밑줄 · ${src}`,
+                    sourceRef: src,
+                    excerpt: snippet,
+                    selectedForAi: true,
+                  });
+                  setHlText("");
+                  setHlSourceRef("");
+                  setManualHlOpen(false);
+                  setAddMode(null);
+                  notice("하이라이트를 라이브러리에 저장했습니다");
+                }}
+              >
+                저장
+              </button>
+            </>
+          )}
         </div>
       )}
 

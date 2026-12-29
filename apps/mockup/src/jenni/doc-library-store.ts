@@ -1,5 +1,6 @@
 import type { OutlineNode } from "@vibe/outliner/core";
-import { createStore, vault } from "../app/store";
+import { notice } from "@just-demo/ui";
+import { createStore, getWritingTab, layout, vault, visibleTabs } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { createVibeDocsLibrarySeed, VIBE_DOCS_REPORT_PATH } from "./vibe-docs-report";
 import {
@@ -42,6 +43,10 @@ export interface DocLibraryItem {
   sourceRef?: string;
   /** 1-based page number for PDF jump */
   page?: number;
+  /** Cropped PNG thumbnail data URL for PDF area / image / video frame harvests */
+  thumbnailDataUrl?: string;
+  /** Video/audio timestamp in seconds for media frame harvests */
+  timestampSec?: number;
 }
 
 interface DocLibraryState {
@@ -192,12 +197,297 @@ export function addDocLibraryItem(docPath: string, item: Omit<DocLibraryItem, "i
       }
       return [created, ...list];
     }
-    if (list.some((x) => x.insertText === created.insertText || (created.path && x.path === created.path))) {
+    if (created.kind === "highlight") {
+      // Allow multiple highlights/clips from the same PDF/image/video/doc; only skip exact duplicates.
+      if (
+        !created.thumbnailDataUrl &&
+        list.some(
+          (x) =>
+            x.kind === "highlight" &&
+            x.excerpt === created.excerpt &&
+            (x.sourceRef ?? "") === (created.sourceRef ?? ""),
+        )
+      ) {
+        return list;
+      }
+      return [created, ...list];
+    }
+    if (
+      list.some(
+        (x) =>
+          x.kind !== "highlight" &&
+          (x.insertText === created.insertText ||
+            (created.path && x.path === created.path) ||
+            (created.url && x.url === created.url)),
+      )
+    ) {
       return list;
     }
     return [created, ...list];
   });
   return created;
+}
+
+/** Shared target-library session across PDF, Image, Video, Web, and AI managers. */
+export interface HarvestSessionState {
+  targetDocPath: string | null;
+  /** True when user clicked "열어서 발췌하기" from a specific document's Library tab. */
+  pinned: boolean;
+}
+
+export const harvestSessionStore = createStore<HarvestSessionState>({
+  targetDocPath: null,
+  pinned: false,
+});
+
+export function setHarvestTarget(docPath: string | null, pinned = false) {
+  harvestSessionStore.set({ targetDocPath: docPath, pinned });
+}
+
+/** Persistent visual highlight marks rendered directly over PDF pages (Heptabase / PDF++ style). */
+export type PdfHighlightColor = "yellow" | "green" | "blue";
+
+export interface PdfHighlightRectPct {
+  leftPct: number;
+  topPct: number;
+  widthPct: number;
+  heightPct: number;
+}
+
+export interface PdfHighlightMark {
+  id: string;
+  pdfPath: string;
+  page: number;
+  rects: PdfHighlightRectPct[];
+  color?: PdfHighlightColor;
+  targetDocPath?: string;
+  title?: string;
+  excerpt: string;
+  thumbnailDataUrl?: string;
+}
+
+export const HARVEST_CLIP_MIME = "application/x-vibe-harvest-clip";
+
+export interface HarvestClipDragPayload {
+  kind: "highlight" | "pdf" | "image" | "video" | "web" | "note" | "outline";
+  title: string;
+  excerpt: string;
+  insertText: string;
+  path?: string;
+  url?: string;
+  page?: number;
+  sourceRef?: string;
+  thumbnailDataUrl?: string;
+  color?: PdfHighlightColor;
+}
+
+let activeHarvestDrag: HarvestClipDragPayload | null = null;
+
+export function setActiveHarvestDrag(payload: HarvestClipDragPayload | null) {
+  activeHarvestDrag = payload;
+}
+
+export function getActiveHarvestDrag(): HarvestClipDragPayload | null {
+  return activeHarvestDrag;
+}
+
+export function clearActiveHarvestDrag() {
+  activeHarvestDrag = null;
+}
+
+export function readHarvestDragPayload(dt: DataTransfer | null | undefined): HarvestClipDragPayload | null {
+  if (activeHarvestDrag) return activeHarvestDrag;
+  if (!dt) return null;
+  try {
+    const raw = dt.getData(HARVEST_CLIP_MIME);
+    if (raw) return JSON.parse(raw) as HarvestClipDragPayload;
+  } catch {
+    /* ignore */
+  }
+  return null;
+}
+
+export function hasHarvestDrag(dt: DataTransfer | null | undefined): boolean {
+  if (activeHarvestDrag) return true;
+  if (!dt) return false;
+  return Array.from(dt.types).includes(HARVEST_CLIP_MIME);
+}
+
+/** Save a cropped PNG data URL into the vault so `.outline` / `.md` can embed it natively. */
+export function saveClipImageToVault(dataUrl: string, baseName: string): string | null {
+  if (!dataUrl.startsWith("data:image/")) return null;
+  const safe = baseName.replace(/[\\/:*?"<>|]/g, "_").slice(0, 36) || "clip";
+  const folder = "attachments";
+  if (!vault.getFolderByPath(folder)) {
+    vault.createFolder(folder);
+  }
+  const stamp = Date.now().toString(36);
+  const filePath = `${folder}/${safe}-${stamp}.png`;
+  const created = vault.create(filePath, dataUrl);
+  return created?.path ?? null;
+}
+
+const PDF_HL_KEY = "just-demo:pdf-highlights:v1";
+
+function loadPdfHighlights(): PdfHighlightMark[] {
+  try {
+    const raw = localStorage.getItem(PDF_HL_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) return parsed as PdfHighlightMark[];
+    }
+  } catch {
+    /* ignore */
+  }
+  return [];
+}
+
+function persistPdfHighlights(marks: PdfHighlightMark[]) {
+  try {
+    localStorage.setItem(PDF_HL_KEY, JSON.stringify(marks));
+  } catch {
+    /* ignore */
+  }
+  pdfHighlightStore.set({ marks });
+}
+
+export const pdfHighlightStore = createStore<{ marks: PdfHighlightMark[] }>({
+  marks: loadPdfHighlights(),
+});
+
+export function addPdfHighlightMark(mark: Omit<PdfHighlightMark, "id">): PdfHighlightMark {
+  const created: PdfHighlightMark = {
+    color: "yellow",
+    ...mark,
+    id: `pdfhl-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  };
+  persistPdfHighlights([...pdfHighlightStore.get().marks, created]);
+  return created;
+}
+
+export function updatePdfHighlightColor(id: string, color: PdfHighlightColor) {
+  persistPdfHighlights(
+    pdfHighlightStore.get().marks.map((m) => (m.id === id ? { ...m, color } : m)),
+  );
+}
+
+export function removePdfHighlightMark(id: string) {
+  persistPdfHighlights(pdfHighlightStore.get().marks.filter((m) => m.id !== id));
+}
+
+export function listHarvestCandidateDocs(): Array<{ path: string; name: string; isOpen: boolean }> {
+  const openPaths = new Set<string>();
+  const ordered: Array<{ path: string; name: string; isOpen: boolean }> = [];
+  const pushDoc = (p: string, isOpen: boolean) => {
+    if (!p || !(p.endsWith(".md") || p.endsWith(".outline"))) return;
+    if (ordered.some((d) => d.path === p)) return;
+    const f = vault.getFileByPath(p);
+    if (!f) return;
+    ordered.push({ path: f.path, name: f.name, isOpen });
+    if (isOpen) openPaths.add(f.path);
+  };
+  const writing = getWritingTab();
+  if (writing?.view.path) pushDoc(writing.view.path, true);
+  for (const t of visibleTabs()) if (t.view.path) pushDoc(t.view.path, true);
+  for (const g of layout.getGroups()) {
+    for (const t of g.tabs) if (t.view.path) pushDoc(t.view.path, true);
+  }
+  for (const f of vault.getFiles()) {
+    if ((f.extension === "md" || f.extension === "outline") && !openPaths.has(f.path)) {
+      pushDoc(f.path, false);
+    }
+  }
+  return ordered;
+}
+
+/** Resolve which writing document (`.md` or `.outline`) should receive a harvested clip/source. */
+export function resolveHarvestTargetDocPath(explicitTarget?: string): string | null {
+  if (explicitTarget && (explicitTarget.endsWith(".md") || explicitTarget.endsWith(".outline"))) {
+    return explicitTarget;
+  }
+  const sessionTarget = harvestSessionStore.get().targetDocPath;
+  if (sessionTarget && vault.getFileByPath(sessionTarget)) {
+    return sessionTarget;
+  }
+  const writing = getWritingTab();
+  if (writing?.view.path && (writing.view.type === "markdown" || writing.view.type === "outline")) {
+    return writing.view.path;
+  }
+  const vis = visibleTabs().find((t) => (t.view.type === "markdown" || t.view.type === "outline") && t.view.path);
+  if (vis?.view.path) return vis.view.path;
+  const anyTab = layout
+    .getGroups()
+    .flatMap((g) => g.tabs)
+    .find((t) => (t.view.type === "markdown" || t.view.type === "outline") && t.view.path);
+  if (anyTab?.view.path) return anyTab.view.path;
+  const fallback = vault.getFileByPath(DEMO_DOC_PATH);
+  return fallback?.path ?? null;
+}
+
+/**
+ * Unified Harvesting entry point across PDF, Markdown, Outline, Image, Video, Audio, and Web.
+ * Saves either a full source (`kind !== "highlight"`) or an excerpt/clip (`kind === "highlight"`)
+ * into the selected target document's Library.
+ */
+export function harvestToLibrary(
+  item: Omit<DocLibraryItem, "id" | "selectedForAi"> & { selectedForAi?: boolean },
+  opts?: { targetDocPath?: string; silent?: boolean; ensureParentSource?: boolean },
+): { targetDocPath: string; targetDocName: string; item: DocLibraryItem } | null {
+  const targetDocPath = resolveHarvestTargetDocPath(opts?.targetDocPath);
+  if (!targetDocPath) {
+    if (!opts?.silent) notice("수집할 대상 문서(.md 또는 .outline)를 먼저 선택하거나 열어주세요.");
+    return null;
+  }
+  // Remember last used target unless already pinned elsewhere
+  if (!harvestSessionStore.get().pinned || opts?.targetDocPath) {
+    harvestSessionStore.set({ targetDocPath, pinned: harvestSessionStore.get().pinned });
+  }
+
+  // When harvesting a highlight from a vault file (PDF/image/video/doc), ensure the parent full source is also linked.
+  if (
+    item.kind === "highlight" &&
+    opts?.ensureParentSource !== false &&
+    item.path &&
+    item.path !== targetDocPath
+  ) {
+    const parentFile = vault.getFileByPath(item.path);
+    if (parentFile) {
+      const ext = parentFile.extension.toLowerCase();
+      const parentKind: DocLibraryKind =
+        ext === "pdf"
+          ? "pdf"
+          : ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(ext)
+            ? "image"
+            : ["mp4", "webm", "mov", "m4v", "ogv"].includes(ext)
+              ? "video"
+              : ext === "outline"
+                ? "outline"
+                : ext === "md"
+                  ? "note"
+                  : "file";
+      addDocLibraryItem(targetDocPath, {
+        kind: parentKind,
+        title: parentFile.name,
+        insertText: parentKind === "image" || parentKind === "video" ? `![[${parentFile.path}]]` : `[[${parentFile.path}]]`,
+        meta: `${ext.toUpperCase()} 전문 · ${parentFile.path}`,
+        excerpt: `${parentFile.name} 원본 소스`,
+        path: parentFile.path,
+        selectedForAi: true,
+      });
+    }
+  }
+
+  const created = addDocLibraryItem(targetDocPath, {
+    ...item,
+    origin: item.kind === "highlight" ? (item.origin ?? "user") : item.origin,
+    selectedForAi: item.selectedForAi ?? true,
+  });
+  const targetDocName = targetDocPath.split("/").pop() ?? targetDocPath;
+  if (!opts?.silent) {
+    const label = item.kind === "highlight" ? "발췌 하이라이트" : "전문 소스";
+    notice(`"${targetDocName}" 라이브러리에 ${label}를 수집했습니다.`);
+  }
+  return { targetDocPath, targetDocName, item: created };
 }
 
 export function removeDocLibraryItem(docPath: string, itemId: string) {
@@ -347,3 +637,71 @@ export function matchLibraryOrMediaForFile(
     libItem,
   };
 }
+
+/** Migrate Library items, PDF highlight marks, and active harvest target when any file/folder is renamed. */
+function remapPath(p: string, oldPath: string, newPath: string): string {
+  if (p === oldPath) return newPath;
+  if (p.startsWith(`${oldPath}/`)) return `${newPath}${p.slice(oldPath.length)}`;
+  return p;
+}
+
+queueMicrotask(() => {
+  vault.subscribe((ev) => {
+    if (ev.type !== "rename") return;
+    const oldPath = ev.oldPath;
+    const newPath = ev.file.path;
+    if (!oldPath || !newPath || oldPath === newPath) return;
+
+    // 1. Migrate docLibraryStore keys & referenced source paths
+    const curMap = docLibraryStore.get().byDoc;
+    const nextMap: Record<string, DocLibraryItem[]> = {};
+    let libChanged = false;
+    for (const [docKey, items] of Object.entries(curMap)) {
+      const mappedKey = remapPath(docKey, oldPath, newPath);
+      if (mappedKey !== docKey) libChanged = true;
+      const mappedItems = items.map((it) => {
+        if (!it.path) return it;
+        const nextItemPath = remapPath(it.path, oldPath, newPath);
+        if (nextItemPath === it.path) return it;
+        libChanged = true;
+        return { ...it, path: nextItemPath };
+      });
+      if (nextMap[mappedKey]) {
+        const existingIds = new Set(nextMap[mappedKey].map((x) => x.id));
+        nextMap[mappedKey] = [
+          ...nextMap[mappedKey],
+          ...mappedItems.filter((x) => !existingIds.has(x.id)),
+        ];
+      } else {
+        nextMap[mappedKey] = mappedItems;
+      }
+    }
+    if (libChanged) {
+      saveState(nextMap);
+      docLibraryStore.set({ byDoc: nextMap });
+    }
+
+    // 2. Migrate PDF highlight marks
+    const curMarks = pdfHighlightStore.get().marks;
+    let marksChanged = false;
+    const nextMarks = curMarks.map((m) => {
+      const nextPdf = remapPath(m.pdfPath, oldPath, newPath);
+      const nextTarget = m.targetDocPath ? remapPath(m.targetDocPath, oldPath, newPath) : m.targetDocPath;
+      if (nextPdf === m.pdfPath && nextTarget === m.targetDocPath) return m;
+      marksChanged = true;
+      return { ...m, pdfPath: nextPdf, targetDocPath: nextTarget };
+    });
+    if (marksChanged) {
+      persistPdfHighlights(nextMarks);
+    }
+
+    // 3. Migrate active harvest target session
+    const sess = harvestSessionStore.get();
+    if (sess.targetDocPath) {
+      const nextTarget = remapPath(sess.targetDocPath, oldPath, newPath);
+      if (nextTarget !== sess.targetDocPath) {
+        harvestSessionStore.set({ targetDocPath: nextTarget, pinned: sess.pinned });
+      }
+    }
+  });
+});

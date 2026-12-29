@@ -1,5 +1,5 @@
 import { RangeSetBuilder, StateEffect, StateField, type Extension } from "@codemirror/state";
-import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
+import { Decoration, EditorView, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
 /** Highlight every occurrence of a Library item (citation label or filename) in the editor on hover. */
 export const setLibraryHighlight = StateEffect.define<string | null>();
@@ -14,11 +14,50 @@ const libraryHighlightField = StateField.define<string | null>({
   },
 });
 
-/** Matches clean parenthetical academic citations such as `(배재한, 2015)` or `(Gorin 외, 2025, p 3)`. */
-const CITATION_RE = /\([^()\n]{2,56},\s*(?:19|20)\d{2}[a-z]?(?:,\s*p\.?\s*\d+(?:[-–]\d+)?)?\)/g;
+/** Matches NotebookLM-style bracket citations `[1]`, `[1..3]`, `[1, 2]` AND parenthetical citations `(배재한, 2015)` / `(문서명, p.1)`. */
+const CITATION_RE = /\[\d+(?:\s*(?:\.\.|[-–,])\s*\d+)*\]|\([^()\n]{2,56}(?:,\s*(?:19|20)\d{2}[a-z]?(?:,\s*p\.?\s*\d+(?:[-–]\d+)?)?|(?:,|·)\s*p\.?\s*\d+)\)/g;
+
+function formatCompactBadge(raw: string): string {
+  const bracket = raw.match(/^\[([\d\s.,\-–]+)\]$/);
+  if (bracket) {
+    const compact = bracket[1].replace(/\s+/g, "");
+    const parts = compact.split(",").filter(Boolean);
+    if (parts.length > 2) return `${parts[0]}..${parts[parts.length - 1]}`;
+    return compact;
+  }
+  return "1";
+}
+
+class NlmCitationBadgeWidget extends WidgetType {
+  constructor(
+    readonly rawLabel: string,
+    readonly displayText: string,
+  ) {
+    super();
+  }
+
+  eq(other: NlmCitationBadgeWidget): boolean {
+    return this.rawLabel === other.rawLabel && this.displayText === other.displayText;
+  }
+
+  toDOM(): HTMLElement {
+    const span = document.createElement("span");
+    span.className = "cm-nlm-cite-badge cm-jenni-citation";
+    span.dataset.citationLabel = this.rawLabel;
+    span.title = this.rawLabel;
+    span.textContent = this.displayText;
+    return span;
+  }
+
+  ignoreEvent(): boolean {
+    return false;
+  }
+}
 
 function buildCitationDecos(view: EditorView): DecorationSet {
   const b = new RangeSetBuilder<Decoration>();
+  const sel = view.state.selection.main;
+  let seqCounter = 0;
   for (const { from, to } of view.visibleRanges) {
     const text = view.state.sliceDoc(from, to);
     CITATION_RE.lastIndex = 0;
@@ -26,14 +65,27 @@ function buildCitationDecos(view: EditorView): DecorationSet {
     while ((m = CITATION_RE.exec(text)) !== null) {
       const start = from + m.index;
       const end = start + m[0].length;
-      b.add(
-        start,
-        end,
-        Decoration.mark({
-          class: "cm-jenni-citation",
-          attributes: { "data-citation-label": m[0] },
-        }),
-      );
+      seqCounter++;
+      const cursorInside = sel.from <= end && sel.to >= start;
+      if (cursorInside) {
+        b.add(
+          start,
+          end,
+          Decoration.mark({
+            class: "cm-jenni-citation",
+            attributes: { "data-citation-label": m[0] },
+          }),
+        );
+      } else {
+        const display = m[0].startsWith("[") ? formatCompactBadge(m[0]) : String(seqCounter);
+        b.add(
+          start,
+          end,
+          Decoration.replace({
+            widget: new NlmCitationBadgeWidget(m[0], display),
+          }),
+        );
+      }
     }
   }
   return b.finish();
@@ -46,7 +98,7 @@ const citationMarkPlugin = ViewPlugin.fromClass(
       this.decorations = buildCitationDecos(view);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.viewportChanged) {
+      if (update.docChanged || update.viewportChanged || update.selectionSet) {
         this.decorations = buildCitationDecos(update.view);
       }
     }

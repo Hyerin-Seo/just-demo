@@ -57,12 +57,15 @@ export interface ExplorerState {
   autoReveal: boolean;
   /** Folder path currently highlighted as a drop target ("" = vault root). */
   dropTarget: string | null;
+  /** Folder path currently zoomed into as the explorer root ("" = full vault). */
+  zoomRoot: string;
 }
 
 export interface ExplorerPersisted {
   expanded: string[];
   sortOrder: SortOrder;
   autoReveal: boolean;
+  zoomRoot?: string;
 }
 
 /**
@@ -77,6 +80,7 @@ export class ExplorerModel {
     readonly vault: Vault,
     init: Partial<ExplorerPersisted> = {},
   ) {
+    const initialZoom = init.zoomRoot && vault.getFolderByPath(init.zoomRoot) ? init.zoomRoot : "";
     this.state = {
       expanded: new Set(init.expanded ?? []),
       selected: new Set(),
@@ -86,6 +90,7 @@ export class ExplorerModel {
       renaming: null,
       autoReveal: init.autoReveal ?? false,
       dropTarget: null,
+      zoomRoot: initialZoom,
     };
   }
 
@@ -100,7 +105,19 @@ export class ExplorerModel {
     this.subs.forEach((s) => s());
   }
   persisted(): ExplorerPersisted {
-    return { expanded: [...this.state.expanded], sortOrder: this.state.sortOrder, autoReveal: this.state.autoReveal };
+    return {
+      expanded: [...this.state.expanded],
+      sortOrder: this.state.sortOrder,
+      autoReveal: this.state.autoReveal,
+      zoomRoot: this.state.zoomRoot,
+    };
+  }
+
+  /* ---------- zoom ---------- */
+  setZoomRoot(folderPath: string) {
+    const next = folderPath && this.vault.getFolderByPath(folderPath) ? folderPath : "";
+    if (next === this.state.zoomRoot) return;
+    this.set({ zoomRoot: next, selected: new Set(), focused: null, anchor: null });
   }
 
   /* ---------- rows ---------- */
@@ -123,7 +140,8 @@ export class ExplorerModel {
         if (expanded) walk(child as TFolder, depth + 1);
       }
     };
-    walk(this.vault.getRoot(), 0);
+    const rootFolder = (this.state.zoomRoot && this.vault.getFolderByPath(this.state.zoomRoot)) || this.vault.getRoot();
+    walk(rootFolder, 0);
     return out;
   }
 
@@ -144,11 +162,17 @@ export class ExplorerModel {
     this.set({ expanded: new Set() });
   }
   expandAll() {
-    this.set({ expanded: new Set(this.vault.getAllFolders().map((f) => f.path)) });
+    const z = this.state.zoomRoot;
+    const folders = this.vault.getAllFolders().filter((f) => !z || (f.path !== z && isSameOrDescendant(f.path, z)));
+    const next = new Set(this.state.expanded);
+    for (const f of folders) next.add(f.path);
+    this.set({ expanded: next });
   }
-  /** True when every folder is collapsed — drives the toolbar's collapse/expand toggle. */
+  /** True when every visible folder is collapsed — drives the toolbar's collapse/expand toggle. */
   isAllCollapsed(): boolean {
-    return this.vault.getAllFolders().every((f) => !this.state.expanded.has(f.path));
+    const z = this.state.zoomRoot;
+    const folders = this.vault.getAllFolders().filter((f) => !z || (f.path !== z && isSameOrDescendant(f.path, z)));
+    return folders.every((f) => !this.state.expanded.has(f.path));
   }
   /** Expand every ancestor so `path` is visible ("Reveal file in navigation"). */
   reveal(path: string, focus = true) {
@@ -158,7 +182,9 @@ export class ExplorerModel {
       next.add(dir);
       dir = dirname(dir);
     }
-    this.set({ expanded: next, ...(focus ? { focused: path } : {}) });
+    // When explicitly revealing a file outside the current zoom root, zoom out so it's visible.
+    const nextZoom = focus && this.state.zoomRoot && !isSameOrDescendant(path, this.state.zoomRoot) ? "" : this.state.zoomRoot;
+    this.set({ expanded: next, zoomRoot: nextZoom, ...(focus ? { focused: path } : {}) });
   }
 
   /* ---------- selection (mouse) ---------- */
@@ -231,11 +257,11 @@ export class ExplorerModel {
     if (entry.kind === "folder") {
       if (this.state.expanded.has(path)) return this.setExpanded(path, false);
       const parent = dirname(path);
-      if (parent) this.set({ focused: parent });
+      if (parent && parent !== this.state.zoomRoot) this.set({ focused: parent });
       return;
     }
     const parent = dirname(path);
-    if (!parent) return this.collapseAll();
+    if (!parent || parent === this.state.zoomRoot) return this.collapseAll();
     const next = new Set(this.state.expanded);
     next.delete(parent);
     this.set({ expanded: next, focused: parent });
@@ -270,9 +296,9 @@ export class ExplorerModel {
   /* ---------- drag and drop ---------- */
   /** The folder a drop on `overPath` lands in: the folder itself, or a file's parent. */
   dropFolderFor(overPath: string | null): string {
-    if (overPath === null || overPath === "") return "";
+    if (overPath === null || overPath === "") return this.state.zoomRoot;
     const e = this.vault.getAbstractFileByPath(overPath);
-    if (!e) return "";
+    if (!e) return this.state.zoomRoot;
     return e.kind === "folder" ? e.path : dirname(e.path);
   }
   /** Refuse drops into self/descendants and drops that would not move anything. */
@@ -299,17 +325,24 @@ export class ExplorerModel {
       selected: new Set([...this.state.selected].map(map)),
       focused: this.state.focused === null ? null : map(this.state.focused),
       anchor: this.state.anchor === null ? null : map(this.state.anchor),
+      zoomRoot: this.state.zoomRoot ? map(this.state.zoomRoot) : "",
       renaming: null,
     });
   }
   onDelete(path: string) {
     const keep = (p: string) => !isSameOrDescendant(p, path);
+    let nextZoom = this.state.zoomRoot;
+    if (nextZoom && !keep(nextZoom)) {
+      const parent = dirname(path);
+      nextZoom = parent && this.vault.getFolderByPath(parent) ? parent : "";
+    }
     this.set({
       expanded: new Set([...this.state.expanded].filter(keep)),
       selected: new Set([...this.state.selected].filter(keep)),
       focused: this.state.focused && keep(this.state.focused) ? this.state.focused : null,
       anchor: this.state.anchor && keep(this.state.anchor) ? this.state.anchor : null,
       renaming: this.state.renaming && keep(this.state.renaming) ? this.state.renaming : null,
+      zoomRoot: nextZoom,
     });
   }
 }

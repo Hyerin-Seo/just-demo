@@ -2,9 +2,15 @@ import { forwardRef, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
   ArrowRight,
+  BookOpen,
+  Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
   FileText,
   FolderSearch,
+  Image as ImageIcon,
   Library,
   Maximize2,
   Plus,
@@ -15,6 +21,7 @@ import { embedFor, importAttachments, renderPdfCover } from "@just-demo/editor";
 import { cx, notice, openSuggest } from "@just-demo/ui";
 import { settings, useStore, vault } from "../app/store";
 import { docLibraryStore, getDocLibraryItems } from "./doc-library-store";
+import { DUMMY_CITATIONS } from "./dummy-data";
 import { classifyRefKind } from "./InlinePromptEditor";
 import { InlineOutlinePrompt, type InlineOutlinePromptHandle } from "./InlineOutlinePrompt";
 import {
@@ -24,6 +31,7 @@ import {
   type SlotMemoRecord,
 } from "./slot-memo-store";
 import { openFileBeside, openSourceReader, openWebBeside } from "./store";
+import type { CitationItem } from "./types";
 
 /**
  * Visual Thumbnail & Chip Deck for files/images/PDFs/links referenced inside a Note.
@@ -35,6 +43,8 @@ export function InlineNoteThumbDeck({
   sources = [],
   excludedSourceKeys = [],
   pagePath,
+  activeTarget,
+  onSelectSource,
   onOpenLightbox,
 }: {
   memo: string;
@@ -42,6 +52,10 @@ export function InlineNoteThumbDeck({
   sources?: string[];
   excludedSourceKeys?: string[];
   pagePath: string;
+  /** Currently expanded target/label in the right Peek panel (highlights matching thumbnail/chip). */
+  activeTarget?: string | null;
+  /** Intercept click to expand the corresponding item in the right Peek panel first. */
+  onSelectSource?: (target: string, label: string) => boolean;
   onOpenLightbox?: (src: string, name: string) => void;
 }) {
   useStore(docLibraryStore);
@@ -109,29 +123,6 @@ export function InlineNoteThumbDeck({
       });
     }
 
-    // Also include checked Library items (matching NotebookLM checklist in left Notes sidebar!)
-    for (const it of getDocLibraryItems(pagePath)) {
-      const target = it.path ?? it.url ?? it.title;
-      const bare = it.title.split("/").pop() ?? it.title;
-      if (excluded.has(target) || excluded.has(it.title) || excluded.has(bare)) continue;
-      if (seen.has(target) || seen.has(it.title) || seen.has(bare)) continue;
-      seen.add(target);
-      seen.add(it.title);
-      seen.add(bare);
-      const isPdf = it.kind === "pdf" || /\.pdf$/i.test(target);
-      const isImg = it.kind === "image" || /\.(png|jpe?g|gif|webp|svg)$/i.test(target);
-      const isWeb = it.kind === "web" || Boolean(it.url);
-      const f = isWeb ? null : vault.getFileByPath(target) ?? vault.resolveLink(target, pagePath);
-      const emb = f && isImg ? embedFor(vault, f) : null;
-      out.push({
-        id: `lib-${it.id}`,
-        kind: isImg ? "image" : isPdf ? "pdf" : isWeb ? "link" : "file",
-        label: it.title,
-        target: f?.path ?? target,
-        imgSrc: emb && emb.kind === "image" ? emb.src : undefined,
-      });
-    }
-
     return out;
   }, [memo, inlineRefs, sources, excludedSourceKeys, pagePath]);
 
@@ -157,10 +148,11 @@ export function InlineNoteThumbDeck({
   const chips = refItems.filter((it) => it.kind !== "image" && it.kind !== "pdf");
 
   const openRef = (it: (typeof refItems)[number]) => {
-    if (it.kind === "image" && it.imgSrc && onOpenLightbox) {
-      onOpenLightbox(it.imgSrc, it.label);
+    // 1) First try expanding the matching source in the right Peek panel
+    if (onSelectSource && onSelectSource(it.target, it.label)) {
       return;
     }
+    // 2) Fallback: open in right split tab (including images — no center lightbox modal)
     if (it.kind === "link" && /^https?:\/\//i.test(it.target)) {
       openWebBeside(it.target, it.label);
       return;
@@ -168,6 +160,10 @@ export function InlineNoteThumbDeck({
     const f = vault.getFileByPath(it.target) ?? vault.resolveLink(it.target, pagePath);
     if (f) {
       openFileBeside(f.path, {}, false);
+      return;
+    }
+    if (it.kind === "image" && it.imgSrc && onOpenLightbox) {
+      onOpenLightbox(it.imgSrc, it.label);
       return;
     }
     openSourceReader({
@@ -191,12 +187,19 @@ export function InlineNoteThumbDeck({
         <div className="nlm-fn-thumb-deck">
           {visual.map((it) => {
             const thumbSrc = it.kind === "image" ? it.imgSrc : pdfCovers[it.target];
+            const isSelected = Boolean(
+              activeTarget &&
+                (activeTarget === it.target ||
+                  activeTarget === it.label ||
+                  activeTarget.endsWith(`/${it.label}`) ||
+                  it.label.toLowerCase().includes(activeTarget.toLowerCase())),
+            );
             return (
               <button
                 key={it.id}
                 type="button"
-                className={cx("nlm-fn-thumb", it.kind === "pdf" && "is-pdf")}
-                title={`${it.label} (${it.kind === "image" ? "크게 보기" : "열기"})`}
+                className={cx("nlm-fn-thumb", it.kind === "pdf" && "is-pdf", isSelected && "is-selected")}
+                title={`${it.label} — 클릭해 오른쪽 출처 패널에서 미리보기`}
                 onClick={() => openRef(it)}
               >
                 {thumbSrc ? (
@@ -239,6 +242,8 @@ export interface InlineNotePopoverProps {
   sources?: string[];
   excludedSourceKeys?: string[];
   pagePath: string;
+  /** Full text of the anchored block so inline citations like `(Cooper, 2025, p 4)` are auto-collected into the Peek panel. */
+  blockText?: string;
   top: number;
   left: number;
   width?: number;
@@ -247,6 +252,7 @@ export interface InlineNotePopoverProps {
   canResolve?: boolean;
   onChange: (nextMemo: string, nextRefs: Record<string, InlinePromptRef>) => void;
   onAddSources?: (targets: string[]) => void;
+  onToggleExcludeSource?: (key: string) => void;
   onGenerate: () => void;
   onOpenInSidebar: () => void;
   onResolve?: () => void;
@@ -271,6 +277,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
       sources,
       excludedSourceKeys,
       pagePath,
+      blockText,
       top,
       left,
       width,
@@ -278,6 +285,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
       canResolve,
       onChange,
       onAddSources,
+      onToggleExcludeSource,
       onGenerate,
       onOpenInSidebar,
       onResolve,
@@ -289,6 +297,186 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
     const editorRef = useRef<InlineOutlinePromptHandle>(null);
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [addMenuOpen, setAddMenuOpen] = useState(false);
+    const [expandedPeekId, setExpandedPeekId] = useState<string | null>(null);
+    const libState = useStore(docLibraryStore);
+
+    // Collect the EXACT same sources as JenniNotesTab's `collectNoteChecklistSources` (1:1 match!)
+    // plus any extra inline citations in the anchored block.
+    const peekReferences = useMemo(() => {
+      type PeekRef = {
+        id: string;
+        sourceKey: string;
+        label: string;
+        sublabel: string;
+        count: number;
+        excerpt: string;
+        kind: "citation" | "image" | "file" | "link";
+        imgSrc?: string;
+        citationItem?: CitationItem;
+        filePath?: string;
+        webUrl?: string;
+      };
+      const out: PeekRef[] = [];
+      const seenKeys = new Set<string>();
+      const seenPaths = new Set<string>();
+      const seenTitles = new Set<string>();
+      const allCitations = Object.values(DUMMY_CITATIONS);
+
+      const markSeen = (key: string, title?: string, filePath?: string) => {
+        seenKeys.add(key);
+        if (title) {
+          seenTitles.add(title.toLowerCase());
+          const bare = title.split("/").pop()?.toLowerCase();
+          if (bare) seenTitles.add(bare);
+        }
+        if (filePath) {
+          seenPaths.add(filePath);
+          const bare = filePath.split("/").pop()?.toLowerCase();
+          if (bare) seenTitles.add(bare);
+        }
+      };
+
+      const isAlreadySeen = (key: string, title?: string, filePath?: string) => {
+        if (seenKeys.has(key)) return true;
+        if (filePath && seenPaths.has(filePath)) return true;
+        if (title && seenTitles.has(title.toLowerCase())) return true;
+        const bare = (title ?? key).split("/").pop()?.toLowerCase();
+        if (bare && seenTitles.has(bare)) return true;
+        return false;
+      };
+
+      const buildFilePeek = (
+        id: string,
+        sourceKey: string,
+        label: string,
+        target: string,
+        fallbackSub: string,
+        fallbackExcerpt?: string,
+      ): PeekRef => {
+        const isWeb = /^https?:\/\//i.test(target);
+        if (isWeb) {
+          return {
+            id,
+            sourceKey,
+            label,
+            sublabel: target,
+            count: 1,
+            excerpt: fallbackExcerpt || `"${label}" 웹 출처가 이 블록의 Context 근거로 연결되어 있습니다.`,
+            kind: "link",
+            webUrl: target,
+          };
+        }
+        const f = vault.getFileByPath(target) ?? vault.resolveLink(target, pagePath);
+        const emb = f ? embedFor(vault, f) : null;
+        const rawText =
+          f && f.extension === "md"
+            ? vault.read(f).replace(/^---[\s\S]*?---\n?/, "").replace(/[#>*_`]/g, "").trim().slice(0, 140)
+            : undefined;
+        return {
+          id,
+          sourceKey,
+          label,
+          sublabel: f ? f.path : fallbackSub,
+          count: 1,
+          excerpt:
+            fallbackExcerpt ||
+            rawText ||
+            (emb && emb.kind === "image"
+              ? `${label} 시각 자료 — 클릭해 크게 보기`
+              : `"${label}" 참고 자료가 이 블록의 Context 근거로 연결되어 있습니다.`),
+          kind: emb && emb.kind === "image" ? "image" : "file",
+          imgSrc: emb && emb.kind === "image" ? emb.src : undefined,
+          filePath: f?.path ?? target,
+        };
+      };
+
+      // 1) Inline refs explicitly embedded in the prompt
+      const refIds = parseInlineRefIds(memo);
+      for (const id of refIds) {
+        const r = inlineRefs[id];
+        if (!r) continue;
+        const key = r.target || r.label;
+        const f = /^https?:\/\//i.test(r.target) ? null : vault.getFileByPath(r.target) ?? vault.resolveLink(r.target, pagePath);
+        if (isAlreadySeen(key, r.label, f?.path)) continue;
+        markSeen(key, r.label, f?.path);
+        out.push(buildFilePeek(`ref-${key}`, key, r.label, r.target, "첨부 자료"));
+      }
+
+      // 2) Explicitly attached sources on this Note (`+ 자료 추가`)
+      for (const src of sources ?? []) {
+        const trimmed = src.trim();
+        if (!trimmed) continue;
+        const bare = trimmed.split("/").pop() ?? trimmed;
+        const isWeb = /^https?:\/\//i.test(trimmed);
+        const f = isWeb ? null : vault.getFileByPath(trimmed) ?? vault.resolveLink(trimmed, pagePath);
+        if (isAlreadySeen(trimmed, bare, f?.path)) continue;
+        markSeen(trimmed, bare, f?.path);
+        out.push(buildFilePeek(`src-${trimmed}`, trimmed, isWeb ? trimmed : bare, trimmed, "볼트 소스"));
+      }
+
+      // 3) Extra inline citations inside the anchored block not already listed above
+      if (blockText) {
+        const citRe = /\(([^()\n]{2,42},\s*(?:19|20)\d{2}(?:,\s*p\.?\s*\d+)?)\)/g;
+        let m: RegExpExecArray | null;
+        while ((m = citRe.exec(blockText)) !== null) {
+          const rawLabel = `(${m[1].trim()})`;
+          const authorHead = m[1].split(",")[0].trim().toLowerCase();
+          const f = vault.getFiles().find((vf) => vf.basename.toLowerCase() === authorHead);
+          if (isAlreadySeen(rawLabel, rawLabel, f?.path) || (authorHead && seenTitles.has(authorHead))) continue;
+          const existingByAuthor = out.find(
+            (x) =>
+              x.label.toLowerCase().includes(authorHead) ||
+              (x.filePath && x.filePath.toLowerCase().includes(authorHead)),
+          );
+          if (existingByAuthor) {
+            existingByAuthor.count += 1;
+            continue;
+          }
+          markSeen(rawLabel, rawLabel, f?.path);
+          const matched = allCitations.find(
+            (c) =>
+              c.inlineLabel.toLowerCase() === rawLabel.toLowerCase() ||
+              c.authors.toLowerCase().includes(authorHead) ||
+              c.narrativeLabel.toLowerCase().includes(authorHead),
+          );
+          if (matched) {
+            out.push({
+              id: `cit-${matched.id}-${rawLabel}`,
+              sourceKey: rawLabel,
+              label: rawLabel,
+              sublabel: matched.title,
+              count: 1,
+              excerpt: matched.abstract,
+              kind: "citation",
+              citationItem: matched,
+            });
+          } else {
+            out.push(
+              buildFilePeek(
+                `raw-cit-${rawLabel}`,
+                f?.path ?? rawLabel,
+                rawLabel,
+                f?.path ?? rawLabel,
+                f ? f.name : "문서 인용 출처",
+                f
+                  ? `"${f.name}" 자료에서 발췌되어 본문 블록의 근거로 인용되었습니다.`
+                  : `${rawLabel} 출처에서 발췌된 핵심 근거 문장입니다.`,
+              ),
+            );
+          }
+        }
+      }
+
+      return out;
+      // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [blockText, memo, inlineRefs, sources, pagePath, libState]);
+
+    const activePeekId = expandedPeekId ?? peekReferences[0]?.id ?? null;
+    const hasPeek = peekReferences.length > 0;
+    const excludedSet = useMemo(() => new Set(excludedSourceKeys ?? []), [excludedSourceKeys]);
+    const includedPeekCount = peekReferences.filter((p) => {
+      return !excludedSet.has(p.sourceKey) && !excludedSet.has(p.label);
+    }).length;
 
     useEffect(() => {
       if (!addMenuOpen) return;
@@ -333,7 +521,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
     return createPortal(
       <div
         ref={fwdRef}
-        className="nlm-fn-popover is-fg-matched"
+        className={cx("nlm-fn-popover is-fg-matched", hasPeek && "has-peek")}
         style={{
           ...(portalHost ? { position: "absolute" } : {}),
           top,
@@ -350,19 +538,25 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
           onChange={(e) => void handleLocalFiles(e)}
         />
 
-        <div className="fg-popover-head">
+        {/* Unified Full-Width Header (Antigravity Peek style) */}
+        <div className="fg-popover-head nlm-fn-unified-head">
           <div className="nlm-fn-head-left">
             <span className="nlm-fn-num">{num}</span>
             <span className="fg-popover-title nlm-fn-title" title={cleanTitle}>
               {cleanTitle}
             </span>
+            {hasPeek && (
+              <span className="nlm-fn-head-meta">
+                출처 {includedPeekCount}/{peekReferences.length}
+              </span>
+            )}
           </div>
           <div className="fg-popover-head-actions">
             <button
               type="button"
               className="fg-icon-btn"
-              title="좌측 Notes 사이드바에서 크게 보기"
-              aria-label="메모 보기"
+              title="좌측 Context 사이드바에서 크게 보기"
+              aria-label="사이드바에서 크게 보기"
               onClick={onOpenInSidebar}
             >
               <Maximize2 size={14} />
@@ -390,23 +584,67 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
           </div>
         </div>
 
-        <div className="nlm-fn-body">
-          {/* 1. 참고 자료 */}
-          <div className="nlm-fn-section">
-            <div className="nlm-fn-section-head">
-              <span className="nlm-fn-section-label">참고 자료</span>
-            </div>
-            <InlineNoteThumbDeck
-              memo={memo}
-              inlineRefs={inlineRefs}
-              sources={sources}
-              excludedSourceKeys={excludedSourceKeys}
-              pagePath={pagePath}
-              onOpenLightbox={onOpenLightbox}
-            />
-          </div>
+        <div className="nlm-fn-split">
+          <div className="nlm-fn-left">
+            <div className="nlm-fn-body">
+              {/* 1. 참고 자료 — Checklist synced 1:1 with left Context sidebar */}
+              {hasPeek && (
+                <div className="nlm-fn-section">
+                  <div className="nlm-fn-section-head">
+                    <span className="nlm-fn-section-label">참고 자료</span>
+                    <span className="nlm-fn-section-count">
+                      {includedPeekCount}/{peekReferences.length}
+                    </span>
+                  </div>
+                  <div className="nlm-fn-checklist">
+                    {peekReferences.map((item) => {
+                      const srcKey = item.sourceKey;
+                      const isExcluded = excludedSet.has(srcKey) || excludedSet.has(item.label);
+                      const isActive = activePeekId === item.id;
+                      return (
+                        <div
+                          key={item.id}
+                          className={cx(
+                            "nlm-fn-check-row",
+                            isActive && "is-active",
+                            isExcluded && "is-excluded",
+                          )}
+                        >
+                          <button
+                            type="button"
+                            className={cx("nlm-fn-check-box", !isExcluded && "is-checked")}
+                            title={isExcluded ? "꺼짐 — 클릭해 근거에 포함" : "켜짐 — 클릭해 근거에서 제외"}
+                            aria-pressed={!isExcluded}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              onToggleExcludeSource?.(srcKey);
+                            }}
+                          >
+                            {!isExcluded && <Check size={10} strokeWidth={3} />}
+                          </button>
+                          <button
+                            type="button"
+                            className="nlm-fn-check-label-btn"
+                            title={`${item.sublabel} — 클릭해 오른쪽에서 미리보기`}
+                            onClick={() => setExpandedPeekId(item.id)}
+                          >
+                            {item.kind === "image" ? (
+                              <ImageIcon size={13} className="nlm-fn-check-ico" />
+                            ) : item.kind === "citation" ? (
+                              <BookOpen size={13} className="nlm-fn-check-ico" />
+                            ) : (
+                              <FileText size={13} className="nlm-fn-check-ico" />
+                            )}
+                            <span className="nlm-fn-check-label">{item.label}</span>
+                          </button>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
-          {/* 2. 추가 메모 */}
+              {/* 2. 추가 메모 */}
           <div className="nlm-fn-section">
             <div className="nlm-fn-section-head">
               <span className="nlm-fn-section-label">추가 메모</span>
@@ -525,6 +763,93 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
               <ArrowRight size={14} />
             </button>
           </div>
+        </div>
+          </div>
+
+          {hasPeek && (
+            <aside className="nlm-fn-peek" aria-label="블록 출처 및 인용 미리보기">
+              <div className="nlm-fn-peek-list">
+                {peekReferences.map((item) => {
+                  const isOpen = activePeekId === item.id;
+                  return (
+                    <div key={item.id} className={cx("nlm-fn-peek-item", isOpen && "is-open")}>
+                      <div className="nlm-fn-peek-row">
+                        <button
+                          type="button"
+                          className="nlm-fn-peek-toggle"
+                          onClick={() => setExpandedPeekId(isOpen ? "" : item.id)}
+                        >
+                          {isOpen ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                          <span className="nlm-fn-peek-label" title={item.sublabel}>
+                            {item.label}
+                          </span>
+                          <span className="nlm-fn-peek-count">{item.count}</span>
+                        </button>
+                        <button
+                          type="button"
+                          className="nlm-fn-peek-open-btn"
+                          title="분할 탭에서 크게 보기"
+                          aria-label="분할 탭에서 크게 보기"
+                          onClick={() => {
+                            if (item.citationItem) {
+                              openSourceReader(item.citationItem);
+                            } else if (item.filePath) {
+                              openFileBeside(item.filePath, {}, false);
+                            } else if (item.kind === "image" && item.imgSrc && onOpenLightbox) {
+                              onOpenLightbox(item.imgSrc, item.label);
+                            }
+                          }}
+                        >
+                          <ExternalLink size={11} />
+                        </button>
+                      </div>
+                      {isOpen && (
+                        <div className="nlm-fn-peek-preview">
+                          {item.sublabel && item.sublabel !== item.label && (
+                            <div className="nlm-fn-peek-sub">{item.sublabel}</div>
+                          )}
+                          {item.kind === "image" && item.imgSrc ? (
+                            <button
+                              type="button"
+                              className="nlm-fn-peek-img-btn"
+                              title="클릭해 분할 탭에서 크게 보기"
+                              onClick={() => {
+                                if (item.filePath) {
+                                  openFileBeside(item.filePath, {}, false);
+                                } else if (onOpenLightbox) {
+                                  onOpenLightbox(item.imgSrc!, item.label);
+                                }
+                              }}
+                            >
+                              <img src={item.imgSrc} alt={item.label} />
+                            </button>
+                          ) : (
+                            <div className="nlm-fn-peek-excerpt">
+                              <mark className="nlm-fn-peek-hl">{item.excerpt}</mark>
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            className="nlm-fn-peek-expand-link"
+                            onClick={() => {
+                              if (item.citationItem) {
+                                openSourceReader(item.citationItem);
+                              } else if (item.filePath) {
+                                openFileBeside(item.filePath, {}, false);
+                              }
+                            }}
+                          >
+                            <span>분할 탭에서 크게 보기</span>
+                            <ExternalLink size={10} />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </aside>
+          )}
         </div>
       </div>,
       portalHost ?? document.body,
