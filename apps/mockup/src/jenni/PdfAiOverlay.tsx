@@ -579,12 +579,12 @@ export function PdfAiOverlay({
   };
 
   const openCommentForExcerpt = (quote: string, page: number, top: number, left: number) => {
-    const targetDoc = resolveHarvestTargetDocPath() ?? path ?? "";
+    const targetDoc = path || resolveHarvestTargetDocPath() || "";
     openNewCommentPopover({
       pagePath: targetDoc,
       targetKind: "selection",
       quote: `${quote} (${title} p.${page})`,
-      rect: { top: top + 36, left, right: left + 160, bottom: top + 58 },
+      rect: { top, left, right: left + 160, bottom: top + 24 },
     });
   };
 

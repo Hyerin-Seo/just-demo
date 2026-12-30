@@ -21,6 +21,7 @@ import {
   Quote,
   RefreshCw,
   ShieldCheck,
+  StickyNote,
   Table,
   Trash2,
   Type,
@@ -314,8 +315,12 @@ class BlockHandle {
     this.dom.style.transform = `translate(${Math.round(x)}px, ${Math.round(y)}px)`;
     this.dom.classList.add("is-visible");
 
-    // Position GitBook-style "Comment on block" button cleanly in the right margin outside the text
-    const cx = content.right - host.left + scrollLeft + 14;
+    // Position GitBook-style "Comment on block" button cleanly inside the dedicated right gutter (aligned with slim comment pins)
+    const padRight = parseFloat(getComputedStyle(this.view.contentDOM).paddingRight) || 0;
+    const textRight = content.right - padRight;
+    const rawCx = textRight - host.left + scrollLeft + 10;
+    const maxCx = Math.max(8, this.view.scrollDOM.clientWidth + scrollLeft - 36);
+    const cx = Math.min(rawCx, maxCx);
     const cy = (box.top + box.bottom) / 2 - host.top + scrollTop - 13;
     this.commentBtn.style.transform = `translate(${Math.round(cx)}px, ${Math.round(cy)}px)`;
     this.commentBtn.classList.add("is-visible");
@@ -575,6 +580,9 @@ class BlockHandle {
     };
     const canConvert = b.kind !== "hr" && b.kind !== "math";
     const highlighted = isBlockHighlighted(this.lines, b);
+    const hasBodyText = Boolean(
+      blockText.replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s*(?:\[.\]\s*)?/, "").trim(),
+    );
     const items: MenuItem[] = [
       { heading: b.kind === "heading" ? `제목 ${b.level}` : BLOCK_KIND_LABEL[b.kind] },
       {
@@ -649,21 +657,10 @@ class BlockHandle {
         ],
       },
       { separator: true },
+      { title: "AI 편집", icon: <WandSparkles />, onClick: emitBlockAction("ai-edit") },
       {
-        title: "AI 이어쓰기",
-        icon: <WandSparkles />,
-        onClick: () => {
-          const line = this.view.state.doc.line(Math.max(1, Math.min(b.to + 1, this.view.state.doc.lines)));
-          this.view.dispatch({ selection: EditorSelection.cursor(line.to) });
-          this.view.focus();
-          window.requestAnimationFrame(() => {
-            window.dispatchEvent(new CustomEvent("jenni:trigger-ghost"));
-          });
-        },
-      },
-      {
-        title: "메모",
-        icon: <Type />,
+        title: "포스트잇",
+        icon: <StickyNote />,
         onClick: () => {
           const line = this.view.state.doc.line(Math.max(1, Math.min(b.to + 1, this.view.state.doc.lines)));
           this.view.dispatch({ selection: EditorSelection.cursor(line.to) });
@@ -671,8 +668,7 @@ class BlockHandle {
         },
       },
       { title: "코멘트 남기기", icon: <MessageSquarePlus />, onClick: () => this.commentOnBlock(b) },
-      { title: "AI 채팅", icon: <MessageCircle />, onClick: emitBlockAction("ai-chat") },
-      { title: "AI 편집", icon: <WandSparkles />, onClick: emitBlockAction("ai-edit") },
+      { title: "채팅에서 인용", icon: <MessageCircle />, onClick: emitBlockAction("ai-chat") },
       {
         title: "검토",
         icon: <ShieldCheck />,

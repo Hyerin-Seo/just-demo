@@ -7,13 +7,20 @@ import { embedFor, ghostSuggestionField, renderPdfCover, setGhostSuggestion, set
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
+import {
+  HARVEST_CLIP_MIME,
+  clearActiveHarvestDrag,
+  setActiveHarvestDrag,
+  type HarvestClipDragPayload,
+} from "./doc-library-store";
 import { jenniUi, openFileBeside, openSourceReader, openWebBeside } from "./store";
 import { triggerGhostAtCursor } from "./useInlineGhost";
-import { InlineNotePopover } from "./InlineNotePopover";
+import { InlineNotePopover, type NoteGenerateMode } from "./InlineNotePopover";
 import { useTabVisible } from "./useTracking";
 import {
   appendSlotRevision,
   closeSlotMemoPopover,
+  deleteSlotMemo,
   findSlotForLine,
   hydrateSlotsFromOutline,
   parseInlineRefIds,
@@ -44,6 +51,7 @@ export function buildSlotDraft(
   memo: string,
   sources: string[],
   isRefinement: boolean,
+  originalText?: string,
 ): { draftText: string; citation?: string; citationId?: string } {
   const cleanMemo = stripInlineRefTokens(memo)
     .split("\n")
@@ -61,9 +69,23 @@ export function buildSlotDraft(
       )
     : undefined;
   const topic = cleanMemo || (firstSource ? `${firstSource.replace(/\.[^.]+$/, "")}의 핵심 내용` : "핵심 논지");
-  const draftText = isRefinement
-    ? `${topic}을(를) 반영해 핵심 주장과 근거를 더 명확하고 간결하게 다듬어 연결합니다`
-    : `${topic}을(를) 바탕으로 핵심 기준과 실행 절차를 명확히 정리하고, 독자가 바로 검증할 수 있도록 근거를 연결합니다`;
+  const cleanOrig = (originalText ?? "")
+    .replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s*(?:\[.\]\s*)?/, "")
+    .trim();
+
+  let draftText: string;
+  if (isRefinement && cleanOrig.length >= 8) {
+    // Realistic in-place refinement: keep the lead of the original sentence and refine the tail so word-level Diff highlights only changed words!
+    const words = cleanOrig.split(/\s+/);
+    const keepCount = Math.max(2, Math.floor(words.length * 0.65));
+    const kept = words.slice(0, keepCount).join(" ");
+    draftText = `${kept} — ${topic} 관점을 반영해 근거와 표현을 더 명확하게 다듬었습니다.`;
+  } else if (isRefinement) {
+    draftText = `${topic}을(를) 반영해 핵심 주장과 근거를 더 명확하고 간결하게 다듬어 연결합니다`;
+  } else {
+    draftText = `${topic}을(를) 바탕으로 핵심 기준과 실행 절차를 명확히 정리하고, 독자가 바로 검증할 수 있도록 근거를 연결합니다`;
+  }
+
   const citation =
     sources.length > 1
       ? `[1..${sources.length}]`
@@ -109,7 +131,7 @@ export function previewDraftAsGhost(
     text: nextText,
     citation,
     citationId,
-    sourceBadge: opts?.sourceBadge ?? "근거: Context 1건",
+    sourceBadge: opts?.sourceBadge ?? "포스트잇 1건",
     sourceBadgeTitle: opts?.sourceBadgeTitle,
     sourceSlotId: opts?.sourceSlotId,
     sourcePath: opts?.sourcePath,
@@ -137,8 +159,49 @@ export function previewDraftAsGhost(
   });
   if (!opts?.silent) {
     view.focus();
-    notice("메모 근거로 회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영");
+    notice("포스트잇 내용으로 회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영");
   }
+}
+
+export function previewDraftAsDiff(
+  lineNo: number,
+  draftText: string,
+  citation?: string,
+  citationId?: string,
+  opts?: { sourceBadge?: string; sourceBadgeTitle?: string; sourceSlotId?: string; sourcePath?: string },
+) {
+  const view = activeEditor.api?.getEditorView();
+  if (!view) return;
+  const doc = view.state.doc;
+  const clampedLine = Math.max(1, Math.min(lineNo, doc.lines));
+  const line = doc.line(clampedLine);
+  // Keep leading markdown list/heading/blockquote prefix intact so Diff only replaces the sentence body
+  const prefixMatch = line.text.match(/^(\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s*(?:\[.\]\s*)?)/);
+  const prefixLen = prefixMatch ? prefixMatch[1].length : 0;
+  const from = line.from + prefixLen;
+  const to = line.to;
+  const original = line.text.slice(prefixLen).trim();
+  if (!original) {
+    previewDraftAsGhost(lineNo, draftText, citation, citationId, opts);
+    return;
+  }
+  const replacement = citation ? `${draftText} ${citation}` : draftText;
+  view.dispatch({
+    effects: [
+      setGhostSuggestion.of(null),
+      setInlineDiff.of({
+        from,
+        to,
+        original,
+        replacement,
+        onAccept: () => notice("포스트잇 내용으로 다듬은 결과를 본문에 반영했습니다"),
+        onSwitchToContinue: () => previewDraftAsGhost(lineNo, draftText, citation, citationId, opts),
+      }),
+      EditorView.scrollIntoView(from, { y: "center" }),
+    ],
+  });
+  view.focus();
+  notice("기존 블록을 포스트잇 내용으로 다듬어 인라인 Diff로 띄웠습니다 — [수락] 또는 [이어쓰기]로 전환");
 }
 
 /**
@@ -193,6 +256,58 @@ export function EditorSlotMemoLayer({
   useEffect(() => {
     hydrateSlotsFromOutline(path);
   }, [path]);
+
+  // Ephemeral Sticky Notes: auto-delete any sticky note whose anchored text/block was deleted from the document
+  useEffect(() => {
+    let timer: number | null = null;
+    const pruneOrphanedStickies = () => {
+      const f = vault.getFileByPath(path);
+      if (!f) return;
+      const full = vault.read(f);
+      const lines = full.split("\n");
+      const activeSlots = slotMemoStore
+        .get()
+        .slots.filter((sl) => sl.pagePath === path && !sl.resolved);
+      if (activeSlots.length === 0) return;
+
+      for (const slot of activeSlots) {
+        // Don't prune a sticky while the user is actively editing its card
+        if (card && (card.slotId === slot.id || card.lineNo === slot.lineNo)) continue;
+        const latestDraft = slot.revisions[slot.revisions.length - 1]?.draftText ?? "";
+        const rawAnchor = (latestDraft || slot.anchorSnippet || "").trim();
+        const cleanAnchor = rawAnchor
+          .replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s*(?:\[.\]\s*)?/, "")
+          .trim();
+        const hadRealAnchor = Boolean(cleanAnchor.length >= 2 && !/^L\d+$/.test(rawAnchor));
+
+        if (hadRealAnchor) {
+          const needle = cleanAnchor.slice(0, 14).trim();
+          if (needle.length >= 4 && full.includes(needle)) continue;
+          const lineRaw = lines[slot.lineNo - 1] ?? "";
+          const lineBody = lineRaw
+            .replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6}|>)\s*(?:\[.\]\s*)?/, "")
+            .trim();
+          if (slot.lineNo > lines.length || lineBody.length === 0) {
+            deleteSlotMemo(slot.id);
+            if (openInlineNoteId === slot.id) setOpenInlineNoteId(null);
+          }
+        } else if (slot.lineNo > lines.length) {
+          deleteSlotMemo(slot.id);
+          if (openInlineNoteId === slot.id) setOpenInlineNoteId(null);
+        }
+      }
+    };
+
+    const unsub = vault.subscribe((e) => {
+      if (e.type !== "modify" || e.file.path !== path) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(pruneOrphanedStickies, 280);
+    });
+    return () => {
+      unsub();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [path, card, openInlineNoteId]);
   const activeSlot = useMemo(() => {
     if (!card) return null;
     if (card.slotId) return pageSlots.find((sl) => sl.id === card.slotId) ?? null;
@@ -826,15 +941,37 @@ export function EditorSlotMemoLayer({
                     <button
                       key={slot.id}
                       type="button"
+                      draggable
                       className={cx("fg-note-footnote", isActive && "is-active")}
-                      title={`노트 ${num}: ${slot.title} (클릭해 인라인 메모 열기)`}
-                      aria-label={`노트 ${num}: ${slot.title}`}
+                      title={`포스트잇 ${num}: ${slot.title} (클릭: 열기 · 드래그: AI 채팅/코멘트에 첨부)`}
+                      aria-label={`포스트잇 ${num}: ${slot.title}`}
                       onMouseEnter={() => setHoveredSlotId(slot.id)}
                       onMouseLeave={() => setHoveredSlotId((cur) => (cur === slot.id ? null : cur))}
                       onMouseDown={(e) => {
-                        e.preventDefault();
                         e.stopPropagation();
                       }}
+                      onDragStart={(e) => {
+                        e.stopPropagation();
+                        const detail = [
+                          stripInlineRefTokens(slot.memo).trim(),
+                          slot.sources.length > 0 ? `참고 자료: ${slot.sources.join(", ")}` : "",
+                        ]
+                          .filter(Boolean)
+                          .join("\n") || slot.title;
+                        const payload: HarvestClipDragPayload = {
+                          kind: "note",
+                          title: `포스트잇 #${num}: ${slot.title}`,
+                          excerpt: detail,
+                          insertText: detail,
+                          path,
+                          sourceRef: `Sticky #${num}`,
+                        };
+                        setActiveHarvestDrag(payload);
+                        e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+                        e.dataTransfer.setData("text/plain", detail);
+                        e.dataTransfer.effectAllowed = "copy";
+                      }}
+                      onDragEnd={() => clearActiveHarvestDrag()}
                       onClick={(e) => {
                         e.stopPropagation();
                         const nextId = openInlineNoteId === slot.id ? null : slot.id;
@@ -886,13 +1023,14 @@ export function EditorSlotMemoLayer({
                   const next = prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key];
                   updateSlotMemoFields(slot.id, { excludedSourceKeys: next });
                 }}
-                onGenerate={() => {
+                onGenerate={(genMode) => {
                   const slot = activeInlineAnchor.slot;
-                  const isRefinement = slot.revisions.length > 0;
+                  const isRefinement = genMode === "refine" || slot.revisions.length > 0;
                   const { draftText, citation, citationId } = buildSlotDraft(
                     slot.memo || slot.title,
                     slot.sources,
                     isRefinement,
+                    genMode === "refine" ? activeInlineAnchor.blockText : undefined,
                   );
                   appendSlotRevision(slot.id, {
                     prompt:
@@ -902,13 +1040,23 @@ export function EditorSlotMemoLayer({
                     citation,
                   });
                   setOpenInlineNoteId(null);
-                  previewDraftAsGhost(activeInlineAnchor.lineNo, draftText, citation, citationId);
+                  const previewOpts = {
+                    sourceBadge: `포스트잇 1건${slot.sources.length ? ` · 자료 ${slot.sources.length}` : ""}`,
+                    sourceBadgeTitle: `${slot.title} (클릭해서 열기)`,
+                    sourceSlotId: slot.id,
+                    sourcePath: path,
+                  };
+                  if (genMode === "refine") {
+                    previewDraftAsDiff(activeInlineAnchor.lineNo, draftText, citation, citationId, previewOpts);
+                  } else {
+                    previewDraftAsGhost(activeInlineAnchor.lineNo, draftText, citation, citationId, previewOpts);
+                  }
                 }}
                 onOpenInSidebar={() => zoomNoteInSidebar(activeInlineAnchor.slot)}
                 onResolve={() => {
                   resolveSlotMemo(activeInlineAnchor.slot.id, true);
                   setOpenInlineNoteId(null);
-                  notice("근거를 완료 처리했습니다. Context 완료 히스토리에서 다시 열 수 있어요.");
+                  notice("포스트잇을 완료 처리했습니다. Sticky 완료 히스토리에서 다시 열 수 있어요.");
                 }}
                 onClose={() => setOpenInlineNoteId(null)}
                 onOpenLightbox={(src, name) => setLightbox({ src, name })}
@@ -1036,7 +1184,7 @@ export function EditorSlotMemoLayer({
     );
   };
 
-  const handleSubmitFill = () => {
+  const handleSubmitFill = (genMode: NoteGenerateMode = "continue") => {
     if (!card) return;
     const cleanMemo = stripInlineRefTokens(currentMemo)
       .split("\n")
@@ -1068,11 +1216,12 @@ export function EditorSlotMemoLayer({
       ...new Set([...includedSlots.flatMap((sl) => sl.sources), ...currentSources]),
     ];
 
-    const isRefinement = Boolean(activeSlot && activeSlot.revisions.length > 0);
+    const isRefinement = genMode === "refine" || Boolean(activeSlot && activeSlot.revisions.length > 0);
     const { draftText, citation, citationId } = buildSlotDraft(
       combinedMemo || slotTitle,
       combinedSources,
       isRefinement,
+      genMode === "refine" ? (card.selection?.text || lineText) : undefined,
     );
 
     const promptSeed =
@@ -1107,10 +1256,16 @@ export function EditorSlotMemoLayer({
 
     const targetLine = card.lineNo;
     const rewriteSelection = card.mode === "rewrite" ? card.selection : undefined;
+    const previewOpts = {
+      sourceBadge: `포스트잇 1건${currentSources.length ? ` · 자료 ${currentSources.length}` : ""}`,
+      sourceBadgeTitle: cleanMemo ? `포스트잇: ${cleanMemo} (클릭해서 열기)` : `${slotTitle} (클릭해서 열기)`,
+      sourceSlotId: savedSlotId,
+      sourcePath: path,
+    };
     closeCard();
 
-    // V2 드래그 "메모로 고치기": 선택한 문장을 근거 메모 기반 인라인 Diff로 제안
-    if (rewriteSelection && view) {
+    // 1) V2 드래그 "메모로 고치기" (선택 범위 정밀 Diff)
+    if (rewriteSelection && view && genMode === "refine") {
       const docLen = view.state.doc.length;
       const from = Math.max(0, Math.min(rewriteSelection.from, docLen));
       const to = Math.max(from, Math.min(rewriteSelection.to, docLen));
@@ -1118,12 +1273,14 @@ export function EditorSlotMemoLayer({
       const replacement = citation ? `${draftText} ${citation}` : draftText;
       view.dispatch({
         effects: [
+          setGhostSuggestion.of(null),
           setInlineDiff.of({
             from,
             to,
             original,
             replacement,
             onAccept: () => notice("메모 근거로 수정한 내용을 본문에 반영했습니다"),
+            onSwitchToContinue: () => previewDraftAsGhost(targetLine, draftText, citation, citationId, previewOpts),
           }),
           EditorView.scrollIntoView(from, { y: "center" }),
         ],
@@ -1133,17 +1290,19 @@ export function EditorSlotMemoLayer({
       notice(
         totalNotes > 1
           ? `선택 블록의 기존 노트 ${includedSlots.length}건 + 새 메모를 함께 반영해 인라인 Diff를 띄웠습니다`
-          : "메모를 Notes에 저장하고 선택 문장에 인라인 Diff를 띄웠습니다",
+          : "메모를 저장하고 선택 문장에 인라인 Diff를 띄웠습니다",
       );
       return;
     }
 
-    previewDraftAsGhost(targetLine, draftText, citation, citationId, {
-      sourceBadge: `근거: Context 1건${currentSources.length ? ` · 자료 ${currentSources.length}` : ""}`,
-      sourceBadgeTitle: cleanMemo ? `메모: ${cleanMemo} (클릭해서 열기)` : `${slotTitle} (클릭해서 열기)`,
-      sourceSlotId: savedSlotId,
-      sourcePath: path,
-    });
+    // 2) 쓰여진 블록 + '다듬기' 모드 → 해당 블록 인라인 Diff (원클릭 이어쓰기 전환 포함)
+    if (genMode === "refine" && lineText) {
+      previewDraftAsDiff(targetLine, draftText, citation, citationId, previewOpts);
+      return;
+    }
+
+    // 3) 빈 블록 또는 '이어쓰기' 모드 → 회색 Ghost Text 제안
+    previewDraftAsGhost(targetLine, draftText, citation, citationId, previewOpts);
   };
 
   return (

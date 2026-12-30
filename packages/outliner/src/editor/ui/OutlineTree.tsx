@@ -201,6 +201,7 @@ export const OutlineTree: React.FC = React.memo(function OutlineTree() {
               text: item.node.text,
             });
             const isEmpty = item.node.text.trim().length === 0;
+            const isInlineDiff = Boolean(inlineGhost && host.isInlineDiff?.(item.id));
             return (
               <React.Fragment key={item.id}>
                 <OutlineRow
@@ -210,9 +211,9 @@ export const OutlineTree: React.FC = React.memo(function OutlineTree() {
                   isDragging={item.path.some((id) => draggingSet.has(id))}
                   dropPosition={dropTarget?.targetId === item.id ? dropTarget.position : null}
                   handlers={handlers}
-                  inlineGhost={isEmpty ? inlineGhost : undefined}
+                  inlineGhost={isEmpty || isInlineDiff ? inlineGhost : undefined}
                 />
-                {!isEmpty && inlineGhost && (
+                {!isEmpty && !isInlineDiff && inlineGhost && (
                   <div
                     className="group/row flex items-start relative rounded leading-[1.7] text-sm"
                     style={{ paddingLeft: `${(item.depth + 1) * 24}px` }}

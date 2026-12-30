@@ -49,6 +49,8 @@ export interface JenniUiState {
     items?: CitationItem[];
     index?: number;
     rect?: { top: number; left: number };
+    /** The hovered chip. The card is placed beside it, never over it, and stays while the pointer is on either. */
+    anchorEl?: HTMLElement;
   } | null;
   citationSearchOpen: boolean;
   sourceReader: { item: CitationItem; page: number; scrollNonce: number } | null;
@@ -96,6 +98,7 @@ export function openCitationPopover(
   idOrItem: string | CitationItem | CitationItem[],
   rect?: { top: number; left: number },
   initialIndex = 0,
+  anchorEl?: HTMLElement,
 ) {
   let items: CitationItem[] = [];
   if (Array.isArray(idOrItem)) {
@@ -107,7 +110,7 @@ export function openCitationPopover(
   if (items.length === 0) return;
   const idx = Math.max(0, Math.min(initialIndex, items.length - 1));
   window.dispatchEvent(new CustomEvent("hover-preview:hide"));
-  jenniUi.set({ activeCitation: { item: items[idx], items, index: idx, rect } });
+  jenniUi.set({ activeCitation: { item: items[idx], items, index: idx, rect, anchorEl } });
 }
 
 export function setActiveCitationIndex(nextIndex: number) {
@@ -211,15 +214,30 @@ export function focusSourcePassage(item: CitationItem, passageId: string, page: 
  * The one way anything opens next to the document: fold the left side, then stack it as a tab in the
  * column beside the document. A match that is already open is reused, never opened twice.
  */
+function findEditorScroller(view?: { dom: HTMLElement } | null): HTMLElement | null {
+  if (!view) return null;
+  let el: HTMLElement | null = view.dom.parentElement;
+  while (el) {
+    if (el.classList.contains("jenni-md-main") || el.classList.contains("view-scroller") || el.classList.contains("cm-scroller")) {
+      const style = window.getComputedStyle(el);
+      if (style.overflowY === "auto" || style.overflowY === "scroll" || el.scrollHeight > el.clientHeight + 2) {
+        return el;
+      }
+    }
+    el = el.parentElement;
+  }
+  return view.dom.closest<HTMLElement>(".jenni-md-main, .view-scroller, .cm-scroller") ?? null;
+}
+
 function openBeside(view: ViewState, isSame: (v: ViewState) => boolean, fold = true) {
   // Capture the writing editor's exact visible anchor line BEFORE splitting narrows the pane
   const preView = activeEditor.api?.getEditorView();
-  const preScroller = preView?.dom.closest<HTMLElement>(".view-scroller") ?? null;
+  const preScroller = findEditorScroller(preView);
   let savedAnchorPos: number | null = null;
   let savedOffsetInScroller = 0;
   if (preView && preScroller) {
     const scrollerRect = preScroller.getBoundingClientRect();
-    const anchorY = scrollerRect.top + 80;
+    const anchorY = scrollerRect.top + 120;
     const lb = preView.lineBlockAtHeight(Math.max(0, anchorY - preView.documentTop));
     savedAnchorPos = lb.from;
     savedOffsetInScroller = preView.documentTop + lb.top - scrollerRect.top;
@@ -252,19 +270,21 @@ function openBeside(view: ViewState, isSame: (v: ViewState) => boolean, fold = t
   if (savedAnchorPos !== null) {
     const restoreAnchor = () => {
       const v = activeEditor.api?.getEditorView();
-      const scroller = v?.dom.closest<HTMLElement>(".view-scroller") ?? null;
+      const scroller = findEditorScroller(v);
       if (!v || !scroller) return;
+      v.requestMeasure();
       const clamped = Math.max(0, Math.min(savedAnchorPos!, v.state.doc.length));
       const lb = v.lineBlockAt(clamped);
       const scrollerRect = scroller.getBoundingClientRect();
       const currentOffset = v.documentTop + lb.top - scrollerRect.top;
       const delta = currentOffset - savedOffsetInScroller;
-      if (Math.abs(delta) > 4) {
+      if (Math.abs(delta) > 2) {
         scroller.scrollTop += delta;
       }
     };
     window.requestAnimationFrame(restoreAnchor);
-    window.setTimeout(restoreAnchor, 90);
+    window.setTimeout(restoreAnchor, 60);
+    window.setTimeout(restoreAnchor, 180);
   }
 }
 
@@ -500,7 +520,7 @@ export function sendDummyChatMessage(prompt: string, segments?: ChatSegment[]) {
             : "요청하신 내용 정리 (더미 응답)",
         paragraphs: [
           noteUpdated
-            ? `좌측 Notes 탭의 [${noteUpdated.cardTitle}] 카드에 요청하신 내용을 바로 반영했습니다. 앞으로 이 문서에서 생성·검토할 때 업데이트된 기준이 자동 참조됩니다.`
+            ? `좌측 Sticky 탭의 [${noteUpdated.cardTitle}] 포스트잇에 요청하신 내용을 바로 반영했습니다. 앞으로 이 문서에서 생성·검토할 때 업데이트된 내용이 자동 참조됩니다.`
             : attachedImages.length > 0
               ? `첨부하신 PDF 캡처 [${imgLabels}]${imgSnippet ? ` ("${imgSnippet}…")` : ""} 영역의 핵심 내용을 분석했습니다. 실제 AI 연결 시 캡처 이미지와 해당 페이지 텍스트가 함께 멀티모달 컨텍스트로 전달됩니다.`
               : chipNames

@@ -13,6 +13,7 @@ import {
   Image as ImageIcon,
   Library,
   Maximize2,
+  MessageCircle,
   Plus,
   Upload,
   X,
@@ -30,7 +31,7 @@ import {
   type InlinePromptRef,
   type SlotMemoRecord,
 } from "./slot-memo-store";
-import { openFileBeside, openSourceReader, openWebBeside } from "./store";
+import { addChatContextChip, openFileBeside, openSourceReader, openWebBeside } from "./store";
 import type { CitationItem } from "./types";
 
 /**
@@ -234,6 +235,8 @@ export function InlineNoteThumbDeck({
   );
 }
 
+export type NoteGenerateMode = "refine" | "continue";
+
 export interface InlineNotePopoverProps {
   num: number;
   title: string;
@@ -253,7 +256,7 @@ export interface InlineNotePopoverProps {
   onChange: (nextMemo: string, nextRefs: Record<string, InlinePromptRef>) => void;
   onAddSources?: (targets: string[]) => void;
   onToggleExcludeSource?: (key: string) => void;
-  onGenerate: () => void;
+  onGenerate: (mode: NoteGenerateMode) => void;
   onOpenInSidebar: () => void;
   onResolve?: () => void;
   onClose: () => void;
@@ -298,6 +301,11 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
     const fileInputRef = useRef<HTMLInputElement>(null);
     const [addMenuOpen, setAddMenuOpen] = useState(false);
     const [expandedPeekId, setExpandedPeekId] = useState<string | null>(null);
+    const hasBlockText = Boolean(
+      (blockText ?? "")
+        .replace(/^\s*(?:[-*+]|\d+[.)]|#{1,6})\s*(?:\[.\]\s*)?/, "")
+        .trim(),
+    );
     const libState = useStore(docLibraryStore);
 
     // Collect the EXACT same sources as JenniNotesTab's `collectNoteChecklistSources` (1:1 match!)
@@ -361,7 +369,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
             label,
             sublabel: target,
             count: 1,
-            excerpt: fallbackExcerpt || `"${label}" 웹 출처가 이 블록의 Context 근거로 연결되어 있습니다.`,
+            excerpt: fallbackExcerpt || `"${label}" 웹 출처가 이 블록의 포스트잇에 연결되어 있습니다.`,
             kind: "link",
             webUrl: target,
           };
@@ -383,7 +391,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
             rawText ||
             (emb && emb.kind === "image"
               ? `${label} 시각 자료 — 클릭해 크게 보기`
-              : `"${label}" 참고 자료가 이 블록의 Context 근거로 연결되어 있습니다.`),
+              : `"${label}" 참고 자료가 이 블록의 포스트잇에 연결되어 있습니다.`),
           kind: emb && emb.kind === "image" ? "image" : "file",
           imgSrc: emb && emb.kind === "image" ? emb.src : undefined,
           filePath: f?.path ?? target,
@@ -555,7 +563,27 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
             <button
               type="button"
               className="fg-icon-btn"
-              title="좌측 Context 사이드바에서 크게 보기"
+              title="채팅에서 인용 (이 포스트잇 전체를 AI 채팅창에 첨부)"
+              aria-label="채팅에서 인용"
+              onClick={() => {
+                const cleanMemo = stripInlineRefTokens(memo).trim();
+                const srcLine = (sources ?? []).length > 0 ? `참고 자료: ${(sources ?? []).join(", ")}` : "";
+                const detail = [cleanMemo, srcLine].filter(Boolean).join("\n") || cleanTitle;
+                addChatContextChip({
+                  kind: "quote",
+                  label: `포스트잇 #${num}: ${cleanTitle}`,
+                  path: pagePath,
+                  detail,
+                });
+                notice(`포스트잇 #${num} 전체를 AI 채팅 입력창에 인라인 칩으로 추가했습니다.`);
+              }}
+            >
+              <MessageCircle size={14} />
+            </button>
+            <button
+              type="button"
+              className="fg-icon-btn"
+              title="좌측 Sticky 사이드바에서 크게 보기"
               aria-label="사이드바에서 크게 보기"
               onClick={onOpenInSidebar}
             >
@@ -644,10 +672,10 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
                 </div>
               )}
 
-              {/* 2. 추가 메모 */}
+              {/* 2. 포스트잇 메모 */}
           <div className="nlm-fn-section">
             <div className="nlm-fn-section-head">
-              <span className="nlm-fn-section-label">추가 메모</span>
+              <span className="nlm-fn-section-label">포스트잇 메모</span>
             </div>
             <InlineOutlinePrompt
               ref={editorRef}
@@ -656,7 +684,7 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
               value={memo}
               inlineRefs={inlineRefs}
               sourcePath={pagePath}
-              placeholder="자료만으로 바로 다듬거나, 덧붙이고 싶은 방향을 적어두세요..."
+              placeholder="포스트잇에 아이디어나 수정 방향을 자유롭게 적어두세요..."
               onChange={onChange}
               onOpenLightbox={onOpenLightbox}
             />
@@ -753,15 +781,37 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
               )}
             </div>
 
-            <button
-              type="button"
-              className={cx("nlm-fn-send-btn", hasContent && "is-ready")}
-              title="이 근거로 다듬기"
-              aria-label="이 근거로 다듬기"
-              onClick={onGenerate}
-            >
-              <ArrowRight size={14} />
-            </button>
+            <div className="nlm-fn-foot-right">
+              {hasBlockText ? (
+                <>
+                  <button
+                    type="button"
+                    className="nlm-fn-action-btn is-secondary"
+                    title="기존 문장을 유지하고 뒤에 다음 문장 이어쓰기"
+                    onClick={() => onGenerate("continue")}
+                  >
+                    이어쓰기
+                  </button>
+                  <button
+                    type="button"
+                    className={cx("nlm-fn-action-btn is-primary", hasContent && "is-ready")}
+                    title="포스트잇 내용을 현재 블록에 적용 (인라인 Diff)"
+                    onClick={() => onGenerate("refine")}
+                  >
+                    적용
+                  </button>
+                </>
+              ) : (
+                <button
+                  type="button"
+                  className={cx("nlm-fn-action-btn is-primary", hasContent && "is-ready")}
+                  title="빈 블록에 초안 작성"
+                  onClick={() => onGenerate("continue")}
+                >
+                  초안 쓰기
+                </button>
+              )}
+            </div>
           </div>
         </div>
           </div>

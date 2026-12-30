@@ -6,9 +6,11 @@ import {
   Highlighter,
   Layers,
   ListFilter,
+  MessageCircle,
   MessageSquarePlus,
   Plus,
   ShieldCheck,
+  StickyNote,
   X,
 } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
@@ -389,11 +391,67 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       <button
         type="button"
         className="jenni-sel-btn is-accent"
-        title="선택 영역을 AI 채팅창에 인용 첨부 (Ctrl+L)"
-        onClick={() => quoteSelectionToChat(bar.text)}
+        title="포스트잇 없이 선택한 문장을 바로 AI 편집·다듬기"
+        onClick={() => {
+          const view = activeEditor.api?.getEditorView();
+          const sel = view?.state.selection.main;
+          jenniUi.set({ selectionBar: null });
+          window.dispatchEvent(
+            new CustomEvent("jenni:block-action", {
+              detail: {
+                action: "ai-edit",
+                text: bar.text,
+                from: sel?.from,
+                to: sel?.to,
+                rect: { top: bar.top + 44, left: bar.left, width: 520 },
+              },
+            }),
+          );
+        }}
       >
         <span>AI 편집</span>
       </button>
+      {(() => {
+        const activePath = getWritingTab()?.view.path ?? "";
+        const view = activeEditor.api?.getEditorView();
+        const sel = view?.state.selection.main;
+        const startLine = view && sel ? view.state.doc.lineAt(sel.from).number : 0;
+        const endLine = view && sel ? view.state.doc.lineAt(sel.to).number : startLine;
+        const matchedSlots = activePath
+          ? findSlotsInRange(activePath, startLine, endLine, bar.text)
+          : [];
+        return (
+          <button
+            type="button"
+            className="jenni-sel-btn"
+            title={
+              matchedSlots.length > 0
+                ? `이 블록의 포스트잇 ${matchedSlots.length}건 열기`
+                : "이 블록에 포스트잇 붙이기 (선택 사항)"
+            }
+            onClick={() => {
+              const first = matchedSlots[0];
+              jenniUi.set({ selectionBar: null });
+              window.dispatchEvent(
+                new CustomEvent("jenni:open-slot-fill", {
+                  detail: {
+                    lineNo: first?.lineNo ?? (endLine || startLine || undefined),
+                    mode: sel && !sel.empty ? "rewrite" : "note",
+                    selection: sel && !sel.empty ? { from: sel.from, to: sel.to, text: bar.text } : undefined,
+                    includedSlotIds: matchedSlots.map((sl) => sl.id),
+                  },
+                }),
+              );
+            }}
+          >
+            <StickyNote size={13} />
+            <span>포스트잇</span>
+            {matchedSlots.length > 0 && (
+              <span className="jenni-sel-note-chip">{matchedSlots.length}</span>
+            )}
+          </button>
+        );
+      })()}
       <button
         type="button"
         className="jenni-sel-btn"
@@ -431,7 +489,16 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         }}
       >
         <MessageSquarePlus size={13} />
-        <span>댓글</span>
+        <span>코멘트</span>
+      </button>
+      <button
+        type="button"
+        className="jenni-sel-btn"
+        title="선택 영역을 AI 채팅창에 인용 첨부 (Ctrl+L)"
+        onClick={() => quoteSelectionToChat(bar.text)}
+      >
+        <MessageCircle size={13} />
+        <span>채팅에서 인용</span>
       </button>
       <button
         type="button"
@@ -444,48 +511,6 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         <ShieldCheck size={13} />
         <span>검토</span>
       </button>
-      {(() => {
-        const activePath = getWritingTab()?.view.path ?? "";
-        const view = activeEditor.api?.getEditorView();
-        const sel = view?.state.selection.main;
-        const startLine = view && sel ? view.state.doc.lineAt(sel.from).number : 0;
-        const endLine = view && sel ? view.state.doc.lineAt(sel.to).number : startLine;
-        const matchedSlots = activePath
-          ? findSlotsInRange(activePath, startLine, endLine, bar.text)
-          : [];
-        return (
-          <>
-            <button
-              type="button"
-              className="jenni-sel-btn"
-              title={
-                matchedSlots.length > 0
-                  ? `이 블록의 근거 ${matchedSlots.length}건 열기·편집`
-                  : "선택한 블록에 근거·자료 연결"
-              }
-              onClick={() => {
-                const first = matchedSlots[0];
-                jenniUi.set({ selectionBar: null });
-                window.dispatchEvent(
-                  new CustomEvent("jenni:open-slot-fill", {
-                    detail: {
-                      lineNo: first?.lineNo ?? (endLine || startLine || undefined),
-                      mode: "note",
-                      includedSlotIds: matchedSlots.map((sl) => sl.id),
-                    },
-                  }),
-                );
-              }}
-            >
-              <Layers size={13} />
-              <span>근거</span>
-              {matchedSlots.length > 0 && (
-                <span className="jenni-sel-note-chip">{matchedSlots.length}</span>
-              )}
-            </button>
-          </>
-        );
-      })()}
       <button
         type="button"
         className="jenni-sel-btn"

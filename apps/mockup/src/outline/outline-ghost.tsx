@@ -1,4 +1,20 @@
-import { ArrowRight, ChevronLeft, ChevronRight, Sparkles, ThumbsDown, ThumbsUp } from "lucide-react";
+import {
+  ArrowRight,
+  Check,
+  CheckCheck,
+  ChevronLeft,
+  ChevronRight,
+  CornerDownRight,
+  Eye,
+  EyeOff,
+  Sparkles,
+  ThumbsDown,
+  ThumbsUp,
+  Undo2,
+  X,
+} from "lucide-react";
+import { createPortal } from "react-dom";
+import { computeDiffChunks, resolveDiffHunk } from "@just-demo/editor";
 import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
 import { cx, notice } from "@just-demo/ui";
 import { vault } from "../app/store";
@@ -14,6 +30,11 @@ export interface OutlineGhostState {
   path: string;
   nodeId: string;
   slotId?: string;
+  mode?: "ghost" | "diff";
+  hideOriginal?: boolean;
+  /** Working original text when individual hunks are partially resolved */
+  diffOriginal?: string;
+  activeHunk?: { id: number; del: string; top: number; left: number } | null;
   variants: OutlineGhostVariant[];
   variantIndex: number;
   liked?: boolean;
@@ -46,6 +67,7 @@ export function showOutlineGhostForPath(
   opts: {
     nodeId: string;
     slotId?: string;
+    mode?: "ghost" | "diff";
     text: string;
     citation?: string;
     citationId?: string;
@@ -57,18 +79,86 @@ export function showOutlineGhostForPath(
     citation: opts.citation,
     citationId: opts.citationId,
   };
-  const sameNode = prev && prev.nodeId === opts.nodeId;
+  const nextMode = opts.mode ?? "ghost";
+  const sameNode = prev && prev.nodeId === opts.nodeId && (prev.mode ?? "ghost") === nextMode;
   const variants = sameNode ? [...prev.variants, nextVariant] : [nextVariant];
   ghostsByPath.set(path, {
     path,
     nodeId: opts.nodeId,
     slotId: opts.slotId ?? prev?.slotId,
+    mode: nextMode,
     variants,
     variantIndex: variants.length - 1,
     liked: false,
   });
   emit();
-  notice("메모 근거로 회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영");
+  notice(
+    nextMode === "diff"
+      ? "기존 불릿을 메모 근거로 다듬어 인라인 Diff로 띄웠습니다 — [✓] 수락 또는 [→ 이어쓰기]로 전환"
+      : "메모 근거로 회색 AI 제안을 띄웠습니다 — Tab/→ 또는 [수락]으로 반영",
+  );
+}
+
+export function switchOutlineGhostMode(path: string, mode: "ghost" | "diff") {
+  const cur = ghostsByPath.get(path);
+  if (!cur) return;
+  ghostsByPath.set(path, { ...cur, mode });
+  emit();
+}
+
+export function toggleOutlineGhostHideOriginal(path: string) {
+  const cur = ghostsByPath.get(path);
+  if (!cur) return;
+  ghostsByPath.set(path, { ...cur, hideOriginal: !cur.hideOriginal, activeHunk: null });
+  emit();
+}
+
+export function setOutlineActiveHunk(
+  path: string,
+  hunk: { id: number; del: string; top: number; left: number } | null,
+) {
+  const cur = ghostsByPath.get(path);
+  if (!cur) return;
+  ghostsByPath.set(path, { ...cur, activeHunk: hunk });
+  emit();
+}
+
+export function resolveOutlineDiffHunk(
+  path: string,
+  baseOriginal: string,
+  hunkId: number,
+  action: "accept" | "reject",
+) {
+  const cur = ghostsByPath.get(path);
+  if (!cur) return;
+  const activeVariant = cur.variants[cur.variantIndex] ?? cur.variants[0];
+  if (!activeVariant) return;
+  const curOrig = cur.diffOriginal ?? baseOriginal;
+  const curRepl = activeVariant.citation
+    ? `${activeVariant.text} ${activeVariant.citation}`
+    : activeVariant.text;
+  const chunks = computeDiffChunks(curOrig, curRepl);
+  const res = resolveDiffHunk(chunks, hunkId, action);
+  const nextVariants = cur.variants.map((v, idx) =>
+    idx === cur.variantIndex ? { ...v, text: res.replacement, citation: undefined } : v,
+  );
+  if (res.done) {
+    ghostsByPath.set(path, {
+      ...cur,
+      diffOriginal: res.original,
+      variants: nextVariants,
+      activeHunk: null,
+    });
+    acceptOutlineGhost(path);
+    return;
+  }
+  ghostsByPath.set(path, {
+    ...cur,
+    diffOriginal: res.original,
+    variants: nextVariants,
+    activeHunk: null,
+  });
+  emit();
 }
 
 export function clearOutlineGhost(path: string) {
@@ -119,8 +209,8 @@ export function acceptOutlineGhost(path: string): boolean {
       const next = nodes.map((n) => {
         if (n.id === ghost.nodeId) {
           hit = true;
-          // 빈 불릿이면 그 불릿에 바로 채우고, 이미 글자가 있으면 바로 아래 첫 번째 하위 불릿으로 삽입
-          if (n.text.trim().length === 0) {
+          // diff 모드이거나 빈 불릿이면 현재 불릿 텍스트를 바로 교체, 이어쓰기(ghost) 모드면 하위 첫 불릿으로 삽입
+          if (ghost.mode === "diff" || n.text.trim().length === 0) {
             return { ...n, text: insertion, updatedAt: now };
           }
           return {
@@ -160,12 +250,153 @@ export function acceptOutlineGhost(path: string): boolean {
   return true;
 }
 
-export function renderOutlineGhostForNode(path: string, nodeId: string) {
+export function renderOutlineGhostForNode(path: string, nodeId: string, originalText = "") {
   const ghost = ghostsByPath.get(path);
   if (!ghost || ghost.nodeId !== nodeId) return null;
   const activeVariant = ghost.variants[ghost.variantIndex] ?? ghost.variants[0];
   if (!activeVariant) return null;
   const total = ghost.variants.length;
+
+  if (ghost.mode === "diff") {
+    const curOrig = ghost.diffOriginal ?? originalText;
+    const replacement = activeVariant.citation
+      ? `${activeVariant.text} ${activeVariant.citation}`
+      : activeVariant.text;
+    const chunks = computeDiffChunks(curOrig, replacement);
+    const activeHunk = ghost.activeHunk ?? null;
+    return (
+      <span
+        className="cm-inline-diff-wrap ol-native-diff"
+        data-outline-ghost="diff"
+        onMouseDown={(e) => e.stopPropagation()}
+      >
+        {chunks.map((ch, i) => {
+          if (ch.kind === "equal") {
+            return (
+              <span key={i} className="cm-inline-diff-eq">
+                {ch.text}
+              </span>
+            );
+          }
+          const isHunkActive = activeHunk?.id === ch.id;
+          return (
+            <span
+              key={`h-${ch.id}`}
+              className={cx("cm-inline-diff-hunk", isHunkActive && "is-hunk-active")}
+              title="클릭해 이 부분만 Accept (A) / Reject (R)"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                e.stopPropagation();
+                if (isHunkActive) {
+                  setOutlineActiveHunk(path, null);
+                  return;
+                }
+                const r = e.currentTarget.getBoundingClientRect();
+                setOutlineActiveHunk(path, {
+                  id: ch.id,
+                  del: ch.del,
+                  top: Math.min(window.innerHeight - 130, Math.max(12, Math.round(r.bottom + 6))),
+                  left: Math.min(window.innerWidth - 210, Math.max(12, Math.round(r.left))),
+                });
+              }}
+            >
+              {ch.del && !ghost.hideOriginal && <span className="cm-inline-diff-del">{ch.del}</span>}
+              {ch.add && <span className="cm-inline-diff-add">{ch.add}</span>}
+            </span>
+          );
+        })}
+        <span className="cm-inline-diff-toolbar">
+          <button
+            type="button"
+            className="cm-inline-diff-btn is-accept"
+            title="전체 수락 (불릿에 반영)"
+            aria-label="전체 수락"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              acceptOutlineGhost(path);
+            }}
+          >
+            <CheckCheck size={14} strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            className="cm-inline-diff-btn is-reject"
+            title="전체 취소 (원문 유지)"
+            aria-label="전체 취소"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              clearOutlineGhost(path);
+            }}
+          >
+            <X size={14} strokeWidth={2} />
+          </button>
+          <button
+            type="button"
+            className={cx("cm-inline-diff-btn is-eye", ghost.hideOriginal && "is-active")}
+            title={ghost.hideOriginal ? "원문 삭제 표시 같이 보기" : "결과 문장만 미리보기"}
+            aria-label="원문 보기 전환"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              toggleOutlineGhostHideOriginal(path);
+            }}
+          >
+            {ghost.hideOriginal ? <EyeOff size={14} strokeWidth={1.9} /> : <Eye size={14} strokeWidth={1.9} />}
+          </button>
+          <button
+            type="button"
+            className="cm-inline-diff-btn is-switch"
+            title="원문을 유지하고 뒤에 이어쓰기로 전환"
+            aria-label="이어쓰기로 전환"
+            onMouseDown={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              switchOutlineGhostMode(path, "ghost");
+            }}
+          >
+            <CornerDownRight size={13} strokeWidth={2} />
+          </button>
+        </span>
+        {activeHunk &&
+          createPortal(
+            <div
+              className="cm-diff-hunk-pop"
+              style={{ top: activeHunk.top, left: activeHunk.left }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                className="cm-diff-hunk-row is-accept"
+                onClick={() => resolveOutlineDiffHunk(path, originalText, activeHunk.id, "accept")}
+              >
+                <span className="cm-diff-hunk-row-left">
+                  <Check size={13} strokeWidth={2.1} />
+                  <span>Accept</span>
+                </span>
+                <kbd className="cm-diff-hunk-kbd">A</kbd>
+              </button>
+              <button
+                type="button"
+                className="cm-diff-hunk-row is-reject"
+                onClick={() => resolveOutlineDiffHunk(path, originalText, activeHunk.id, "reject")}
+              >
+                <span className="cm-diff-hunk-row-left">
+                  <Undo2 size={13} strokeWidth={2} />
+                  <span>Reject</span>
+                </span>
+                <kbd className="cm-diff-hunk-kbd">R</kbd>
+              </button>
+              {activeHunk.del.trim() && (
+                <div className="cm-diff-hunk-orig">{activeHunk.del.trim()}</div>
+              )}
+            </div>,
+            document.body,
+          )}
+      </span>
+    );
+  }
 
   return (
     <span

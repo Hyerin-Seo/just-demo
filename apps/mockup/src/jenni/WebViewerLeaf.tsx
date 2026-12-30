@@ -22,6 +22,29 @@ function titleFromUrl(url: string): string {
   }
 }
 
+const IFRAME_BLOCKED_HOSTS = [
+  "notebooklm.google.com",
+  "accounts.google.com",
+  "docs.google.com",
+  "drive.google.com",
+  "mail.google.com",
+  "google.com",
+  "github.com",
+  "notion.so",
+  "figma.com",
+  "x.com",
+  "twitter.com",
+];
+
+function isIframeBlockedUrl(url: string): boolean {
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^www\./, "");
+    return IFRAME_BLOCKED_HOSTS.some((h) => host === h || host.endsWith(`.${h}`));
+  } catch {
+    return false;
+  }
+}
+
 export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
   const initialUrl = String(ctx.tab.view.url ?? "");
   const [history, setHistory] = useState<string[]>(() => (initialUrl ? [initialUrl] : []));
@@ -228,14 +251,37 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
 
       <div className="ob-webviewer-body">
         {currentUrl ? (
-          <iframe
-            key={`${currentUrl}-${reloadKey}`}
-            src={currentUrl}
-            title={String(ctx.tab.view.title ?? currentUrl)}
-            className="ob-webviewer-frame"
-            sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-            referrerPolicy="no-referrer"
-          />
+          isIframeBlockedUrl(currentUrl) ? (
+            <div className="ob-webviewer-blocked">
+              <div className="ob-webviewer-blocked-card">
+                <Globe size={28} className="ob-webviewer-blocked-ico" />
+                <div className="ob-webviewer-blocked-title">{titleFromUrl(currentUrl)}</div>
+                <div className="ob-webviewer-blocked-url">{currentUrl}</div>
+                <p className="ob-webviewer-blocked-desc">
+                  이 사이트는 브라우저 보안 정책(<code>X-Frame-Options</code> / 인증 리디렉션)으로 웹 목업 내 iframe 표시를 차단합니다.
+                  <br />
+                  데스크톱 앱에서는 내장 웹뷰로 바로 열리며, 지금 바로 확인하려면 아래 버튼으로 새 탭에서 열어보세요.
+                </p>
+                <button
+                  type="button"
+                  className="ob-webviewer-blocked-btn"
+                  onClick={() => window.open(currentUrl, "_blank", "noopener,noreferrer")}
+                >
+                  <span>새 탭에서 열기</span>
+                  <ExternalLink size={13} />
+                </button>
+              </div>
+            </div>
+          ) : (
+            <iframe
+              key={`${currentUrl}-${reloadKey}`}
+              src={currentUrl}
+              title={String(ctx.tab.view.title ?? currentUrl)}
+              className="ob-webviewer-frame"
+              sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+              referrerPolicy="no-referrer"
+            />
+          )
         ) : (
           <div className="ob-webviewer-empty">URL을 입력하고 Enter를 누르세요.</div>
         )}

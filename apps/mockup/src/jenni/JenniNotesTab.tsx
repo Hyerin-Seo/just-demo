@@ -16,6 +16,7 @@ import {
   Library,
   ListTree,
   Maximize2,
+  MessageCircle,
   Minus,
   Plus,
   RotateCcw,
@@ -29,13 +30,16 @@ import { DRAG_MIME, cx, dragManager, notice, openSuggest } from "@just-demo/ui";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
 import { activeEditor, getWritingTab, settings, useStore, vault } from "../app/store";
 import {
+  HARVEST_CLIP_MIME,
   clearActiveHarvestDrag,
   docLibraryStore,
   getDocLibraryItems,
   hasHarvestDrag,
   readHarvestDragPayload,
+  setActiveHarvestDrag,
+  type HarvestClipDragPayload,
 } from "./doc-library-store";
-import { openPdfSource, openWebBeside } from "./store";
+import { addChatContextChip, openPdfSource, openWebBeside } from "./store";
 import {
   classifyRefKind,
   openInlineRef,
@@ -58,7 +62,7 @@ import {
   type NoteClipItem,
   type SlotMemoRecord,
 } from "./slot-memo-store";
-import { buildSlotDraft, previewDraftAsGhost } from "./SlotMemoOverlay";
+import { buildSlotDraft, previewDraftAsDiff, previewDraftAsGhost } from "./SlotMemoOverlay";
 
 function formatShortDate(ts: number): string {
   const d = new Date(ts || Date.now());
@@ -533,7 +537,7 @@ function NotebookLmSourceChecklist({
                               <button
                                 type="button"
                                 className="jn-ctx-src-x"
-                                title="이 컨텍스트에서 제거"
+                                title="이 포스트잇에서 제거"
                                 aria-label="제거"
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -656,6 +660,32 @@ export function JenniNotesTab({
     return cleaned.trim() ? 1 : 0;
   };
 
+  const buildStickySummary = (slot: SlotMemoRecord) => {
+    const cleanMemo = stripInlineRefTokens(slot.memo).trim();
+    const clipLines = (slot.clips ?? []).map((cl) => `- [발췌] ${cl.title}: ${cl.excerpt}`).join("\n");
+    const srcLines = slot.sources.length > 0 ? `참고 자료: ${slot.sources.join(", ")}` : "";
+    return [cleanMemo, clipLines, srcLines].filter(Boolean).join("\n") || slot.title;
+  };
+
+  const buildStickyDragPayload = (slot: SlotMemoRecord, noteNum: number): HarvestClipDragPayload => ({
+    kind: "note",
+    title: `포스트잇 #${noteNum}: ${slot.title}`,
+    excerpt: buildStickySummary(slot),
+    insertText: buildStickySummary(slot),
+    path,
+    sourceRef: `Sticky #${noteNum}`,
+  });
+
+  const handleQuoteStickyToChat = (slot: SlotMemoRecord, noteNum: number) => {
+    addChatContextChip({
+      kind: "quote",
+      label: `포스트잇 #${noteNum}: ${slot.title}`,
+      path,
+      detail: buildStickySummary(slot),
+    });
+    notice(`포스트잇 #${noteNum} 전체를 AI 채팅 입력창에 인라인 칩으로 추가했습니다.`);
+  };
+
   const handleCopyMemo = (slot: SlotMemoRecord) => {
     const text = stripInlineRefTokens(slot.memo).trim() || slot.title;
     void navigator.clipboard?.writeText(text);
@@ -758,7 +788,7 @@ export function JenniNotesTab({
     slotMemoStore.set({ activeSlotId: saved.id });
     onSelectNoteId(saved.id);
     window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
-    notice(`현재 커서 위치(L${lineNo})에 새 메모를 추가했습니다`);
+    notice(`현재 커서 위치(L${lineNo})에 새 포스트잇을 붙였습니다`);
   };
 
   const prevCreateNonceRef = useRef(createNoteNonce);
@@ -777,7 +807,7 @@ export function JenniNotesTab({
       .filter((r): r is InlinePromptRef => Boolean(r));
   };
 
-  const handleGenerate = (slot: SlotMemoRecord) => {
+  const handleGenerate = (slot: SlotMemoRecord, mode: "refine" | "continue" = "refine") => {
     const lineNo = onJumpToSlot(slot) ?? slot.lineNo;
     const refs = getActiveInlineRefs(slot);
     const plainPrompt = stripInlineRefTokens(slot.memo).trim();
@@ -799,16 +829,22 @@ export function JenniNotesTab({
               .map((r) => r.label),
       ),
     ];
-    const isRefinement = slot.revisions.length > 0;
+    const view = activeEditor.api?.getEditorView();
+    const origLineText =
+      !path.endsWith(".outline") && view && lineNo >= 1 && lineNo <= view.state.doc.lines
+        ? view.state.doc.line(lineNo).text
+        : slot.anchorSnippet;
+    const isRefinement = mode === "refine" || slot.revisions.length > 0;
     const { draftText, citation, citationId } = buildSlotDraft(
       combinedPrompt || slot.title,
       activeSources,
       isRefinement,
+      mode === "refine" ? origLineText : undefined,
     );
     appendSlotRevision(slot.id, {
       prompt:
         plainPrompt.split("\n")[0]?.replace(/^\s*[-*•]\s*/, "").trim() ||
-        (activeSources[0] ? `${activeSources[0]} 기반 생성` : "섹션 프롬프트 생성"),
+        (activeSources[0] ? `${activeSources[0]} 기반 생성` : "포스트잇 적용"),
       draftText,
       citation,
     });
@@ -819,6 +855,7 @@ export function JenniNotesTab({
             path,
             slotId: slot.id,
             nodeId: slot.outlineNodeId,
+            mode: mode === "refine" ? "diff" : "ghost",
             text: draftText,
             citation,
             citationId,
@@ -827,7 +864,11 @@ export function JenniNotesTab({
       );
       return;
     }
-    previewDraftAsGhost(lineNo, draftText, citation, citationId);
+    if (mode === "refine") {
+      previewDraftAsDiff(lineNo, draftText, citation, citationId);
+    } else {
+      previewDraftAsGhost(lineNo, draftText, citation, citationId);
+    }
   };
 
   const addSourcesToChecklist = (slotId: string, targets: string[]) => {
@@ -926,7 +967,7 @@ export function JenniNotesTab({
           thumbnailDataUrl: clip.thumbnailDataUrl,
         },
       ]);
-      notice(`"${clip.title}"을(를) 이 컨텍스트 메모에 추가했습니다`);
+      notice(`"${clip.title}"을(를) 이 포스트잇에 추가했습니다`);
       return;
     }
 
@@ -953,7 +994,7 @@ export function JenniNotesTab({
               sourceRef: sourceName,
             },
           ]);
-          notice(`"${shortTitle}" 불릿을 이 컨텍스트 메모에 추가했습니다`);
+          notice(`"${shortTitle}" 불릿을 이 포스트잇에 추가했습니다`);
           return;
         }
       } catch {
@@ -977,7 +1018,7 @@ export function JenniNotesTab({
     }
     if (paths.length > 0) {
       addSourcesToChecklist(targetId, paths);
-      notice(`자료 ${paths.length}건을 이 컨텍스트 메모에 추가했습니다`);
+      notice(`자료 ${paths.length}건을 이 포스트잇에 추가했습니다`);
       return;
     }
 
@@ -993,7 +1034,7 @@ export function JenniNotesTab({
           targetId,
           created.map((f) => f.path),
         );
-        notice(`로컬 파일 ${created.length}건을 이 컨텍스트 메모에 추가했습니다`);
+        notice(`로컬 파일 ${created.length}건을 이 포스트잇에 추가했습니다`);
       } catch {
         /* ignore */
       }
@@ -1093,11 +1134,11 @@ export function JenniNotesTab({
                           libraryItemId: matched.id,
                         },
                       ]);
-                      notice(`"${matched.title}" 발췌를 컨텍스트에 추가했습니다`);
+                      notice(`"${matched.title}" 발췌를 포스트잇에 추가했습니다`);
                     } else {
                       const target = matched.path ?? matched.url ?? matched.title;
                       addSourcesToChecklist(slotId, [target]);
-                      notice(`"${matched.title}"을(를) 컨텍스트에 추가했습니다`);
+                      notice(`"${matched.title}"을(를) 포스트잇에 추가했습니다`);
                     }
                   },
                 });
@@ -1184,18 +1225,38 @@ export function JenniNotesTab({
             }}
           >
             <ChevronsLeft size={14} />
-            <span className="jn-sp-crumb-muted">영역 메모</span>
+            <span className="jn-sp-crumb-muted">포스트잇</span>
           </button>
           <span className="jn-sp-crumb-sep">/</span>
           <span className="jn-sp-crumb-cur">{slot.title}</span>
         </div>
 
-        <div className="jn-sp-exp-head">
+        <div
+          className="jn-sp-exp-head"
+          draggable
+          title="드래그해 AI 채팅창이나 코멘트에 포스트잇 전체를 던질 수 있습니다"
+          onDragStart={(e) => {
+            const payload = buildStickyDragPayload(slot, noteNum);
+            setActiveHarvestDrag(payload);
+            e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+            e.dataTransfer.setData("text/plain", payload.excerpt);
+            e.dataTransfer.effectAllowed = "copy";
+          }}
+          onDragEnd={() => clearActiveHarvestDrag()}
+        >
           <div className="jn-sp-title-with-num">
             <span className="jn-sp-fn-num">{noteNum}</span>
             <span className="jn-sp-exp-title">{slot.title}</span>
           </div>
           <div className="jn-sp-head-icons">
+            <button
+              type="button"
+              className="jn-sp-icon-btn"
+              title="채팅에서 인용 (포스트잇 전체를 AI 채팅창에 첨부)"
+              onClick={() => handleQuoteStickyToChat(slot, noteNum)}
+            >
+              <MessageCircle size={14} />
+            </button>
             <button
               type="button"
               className="jn-sp-icon-btn is-resolve"
@@ -1204,7 +1265,7 @@ export function JenniNotesTab({
                 resolveSlotMemo(slot.id, true);
                 setMode("list");
                 window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
-                notice("메모를 완료 처리했습니다. 완료 히스토리에서 다시 열 수 있어요.");
+                notice("포스트잇을 완료 처리했습니다. 완료 히스토리에서 다시 열 수 있어요.");
               }}
             >
               <CheckCircle2 size={14} />
@@ -1253,7 +1314,7 @@ export function JenniNotesTab({
                 >
                   <span className="jn-memo-acc-left">
                     <StickyNote size={14} className="jn-memo-acc-ico" />
-                    <span className="jn-memo-acc-label">자유 메모</span>
+                    <span className="jn-memo-acc-label">포스트잇 메모</span>
                     {memoOpen ? (
                       <ChevronDown size={13} className="jn-memo-acc-chev" />
                     ) : (
@@ -1298,13 +1359,22 @@ export function JenniNotesTab({
             </div>
           )}
 
-          <div className="jn-sp-exp-foot is-end is-sticky-foot">
+          <div className="jn-sp-exp-foot is-end is-sticky-foot is-dual">
+            <button
+              type="button"
+              className="jn-sp-btn is-secondary-cta"
+              title="기존 문장을 유지하고 뒤에 다음 문장 이어쓰기"
+              onClick={() => handleGenerate(slot, "continue")}
+            >
+              이어쓰기
+            </button>
             <button
               type="button"
               className="jn-sp-btn is-gen is-primary-cta"
-              onClick={() => handleGenerate(slot)}
+              title="포스트잇 내용을 현재 블록에 수정 적용 (인라인 Diff)"
+              onClick={() => handleGenerate(slot, "refine")}
             >
-              이 근거로 다듬기
+              수정 적용
             </button>
           </div>
         </div>
@@ -1335,7 +1405,7 @@ export function JenniNotesTab({
       <div className="jn-sp-list-wrap">
         {pageSlots.length === 0 ? (
           <div className="jn-sp-empty">
-            아직 등록된 메모가 없습니다.
+            아직 붙인 포스트잇이 없습니다.
             <span>
               PDF 발췌 · 영역 캡처 · 아웃라인 불릿 · 파일을 여기에 끌어다 놓거나 상단 &apos;+&apos;로 추가해 보세요.
             </span>
@@ -1351,7 +1421,16 @@ export function JenniNotesTab({
                   <button
                     key={slot.id}
                     type="button"
+                    draggable
                     className={cx("jn-sp-collapsed-row", dropSlotId === slot.id && "is-drop-active")}
+                    onDragStart={(e) => {
+                      const payload = buildStickyDragPayload(slot, noteNum);
+                      setActiveHarvestDrag(payload);
+                      e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+                      e.dataTransfer.setData("text/plain", payload.excerpt);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onDragEnd={() => clearActiveHarvestDrag()}
                     onDragOver={(e) => {
                       if (!canAcceptContextDrop(e.dataTransfer)) return;
                       e.preventDefault();
@@ -1396,7 +1475,18 @@ export function JenniNotesTab({
                   }}
                   onDrop={(e) => void handleDropOnSlot(e, slot.id)}
                 >
-                  <div className="jn-sp-card-head">
+                  <div
+                    className="jn-sp-card-head"
+                    draggable
+                    onDragStart={(e) => {
+                      const payload = buildStickyDragPayload(slot, noteNum);
+                      setActiveHarvestDrag(payload);
+                      e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+                      e.dataTransfer.setData("text/plain", payload.excerpt);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onDragEnd={() => clearActiveHarvestDrag()}
+                  >
                     <button
                       type="button"
                       className="jn-sp-card-title-btn"
@@ -1405,12 +1495,20 @@ export function JenniNotesTab({
                         onJumpToSlot(slot);
                         window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
                       }}
-                      title="본문 해당 줄로 이동 및 하이라이트"
+                      title="클릭: 본문 이동 · 드래그: AI 채팅창/코멘트에 포스트잇 첨부"
                     >
                       <span className="jn-sp-fn-num">{noteNum}</span>
                       <span className="jn-sp-card-title">{slot.title}</span>
                     </button>
                     <div className="jn-sp-head-icons">
+                      <button
+                        type="button"
+                        className="jn-sp-icon-btn"
+                        title="채팅에서 인용 (포스트잇 전체를 AI 채팅창에 첨부)"
+                        onClick={() => handleQuoteStickyToChat(slot, noteNum)}
+                      >
+                        <MessageCircle size={13} />
+                      </button>
                       <button
                         type="button"
                         className="jn-sp-icon-btn is-resolve"
@@ -1419,7 +1517,7 @@ export function JenniNotesTab({
                           resolveSlotMemo(slot.id, true);
                           if (openSlotId === slot.id) setOpenSlotId(null);
                           window.dispatchEvent(new CustomEvent("jenni:close-inline-note"));
-                          notice("메모를 완료 처리했습니다. 완료 히스토리에서 다시 열 수 있어요.");
+                          notice("포스트잇을 완료 처리했습니다. 완료 히스토리에서 다시 열 수 있어요.");
                         }}
                       >
                         <CheckCircle2 size={13} />
@@ -1467,7 +1565,7 @@ export function JenniNotesTab({
                         >
                           <span className="jn-memo-acc-left">
                             <StickyNote size={14} className="jn-memo-acc-ico" />
-                            <span className="jn-memo-acc-label">자유 메모</span>
+                            <span className="jn-memo-acc-label">포스트잇 메모</span>
                             {memoOpen ? (
                               <ChevronDown size={13} className="jn-memo-acc-chev" />
                             ) : (
@@ -1501,13 +1599,22 @@ export function JenniNotesTab({
                     );
                   })()}
 
-                  <div className="jn-sp-card-foot is-end">
+                  <div className="jn-sp-card-foot is-end is-dual">
+                    <button
+                      type="button"
+                      className="jn-sp-btn is-secondary-cta"
+                      title="기존 문장을 유지하고 뒤에 다음 문장 이어쓰기"
+                      onClick={() => handleGenerate(slot, "continue")}
+                    >
+                      이어쓰기
+                    </button>
                     <button
                       type="button"
                       className="jn-sp-btn is-gen is-primary-cta"
-                      onClick={() => handleGenerate(slot)}
+                      title="포스트잇 내용을 현재 블록에 수정 적용 (인라인 Diff)"
+                      onClick={() => handleGenerate(slot, "refine")}
                     >
-                      이 근거로 다듬기
+                      수정 적용
                     </button>
                   </div>
                 </div>
@@ -1525,7 +1632,7 @@ export function JenniNotesTab({
             >
               <span className="jn-sp-history-toggle-left">
                 {historyOpen ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                <span>완료된 메모 히스토리</span>
+                <span>완료된 포스트잇 히스토리</span>
               </span>
               <span className="jn-sp-history-count">{resolvedSlots.length}</span>
             </button>
@@ -1570,7 +1677,7 @@ export function JenniNotesTab({
                           title="영구 삭제"
                           onClick={() => {
                             deleteSlotMemo(slot.id);
-                            notice("완료된 메모를 영구 삭제했습니다.");
+                            notice("완료된 포스트잇을 영구 삭제했습니다.");
                           }}
                         >
                           <Trash2 size={12} />

@@ -1,6 +1,7 @@
 import { createStore, vault } from "../app/store";
 import { createVibeDocsSeedThreads } from "./vibe-docs-report";
 import { createParisSeedThreads } from "./paris-travel-seed";
+import { createOutlineTestSeedThreads } from "./citation-test-seed";
 
 export type CommentAuthorRole = "user" | "research" | "reference" | "resource";
 
@@ -30,6 +31,8 @@ export interface CommentReply {
   /** Remembers whether this reply was ever adopted (for history dot rail) */
   wasAdopted?: boolean;
   evidence?: CommentEvidenceItem[];
+  /** Up to 5 attached images/GIFs (Figma comment spec) */
+  images?: string[];
   createdAt: number;
   reactions?: string[];
 }
@@ -274,7 +277,7 @@ function createInitialSeedThreads(): CommentThread[] {
 }
 
 function loadThreads(): CommentThread[] {
-  const extraSeeds = [...createVibeDocsSeedThreads(), ...createParisSeedThreads()];
+  const extraSeeds = [...createVibeDocsSeedThreads(), ...createParisSeedThreads(), ...createOutlineTestSeedThreads()];
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     if (!raw) {
@@ -303,7 +306,16 @@ function saveThreads(threads: CommentThread[]) {
   try {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(threads));
   } catch {
-    /* ignore storage quota errors */
+    // Fallback if large image attachments exceed localStorage 5MB quota: persist all comment text without base64 blobs
+    try {
+      const slim = threads.map((t) => ({
+        ...t,
+        replies: t.replies.map((r) => (r.images ? { ...r, images: undefined } : r)),
+      }));
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(slim));
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -410,9 +422,11 @@ export function createSlotMemoThread(
 export function createCommentThread(
   target: Omit<CommentThread, "id" | "resolved" | "replies" | "pinNumber">,
   body: string,
+  images?: string[],
 ): CommentThread | null {
   const trimmed = body.trim();
-  if (!trimmed) return null;
+  const imgs = images && images.length > 0 ? images.slice(0, 5) : undefined;
+  if (!trimmed && !imgs) return null;
   const cur = commentsStore.get().threads;
   const maxPin = cur.reduce((m, t) => Math.max(m, t.pinNumber ?? 0), 0);
   const thread: CommentThread = {
@@ -426,6 +440,7 @@ export function createCommentThread(
         author: "You",
         authorRole: "user",
         body: trimmed,
+        images: imgs,
         createdAt: Date.now(),
         reactions: [],
       },
@@ -548,9 +563,11 @@ export function addCommentReply(
   body: string,
   sendToAi = false,
   attachedSources?: string[],
+  images?: string[],
 ) {
   const trimmed = body.trim();
-  if (!trimmed) return;
+  const imgs = images && images.length > 0 ? images.slice(0, 5) : undefined;
+  if (!trimmed && !imgs) return;
   const sources = attachedSources && attachedSources.length > 0 ? [...attachedSources] : undefined;
   const reply: CommentReply = {
     id: `rep-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -558,6 +575,7 @@ export function addCommentReply(
     authorRole: "user",
     body: trimmed,
     attachedSources: sources,
+    images: imgs,
     createdAt: Date.now(),
     reactions: [],
   };

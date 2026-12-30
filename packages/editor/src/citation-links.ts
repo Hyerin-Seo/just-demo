@@ -14,49 +14,169 @@ const libraryHighlightField = StateField.define<string | null>({
   },
 });
 
-/** Matches NotebookLM-style bracket citations `[1]`, `[1..3]`, `[1, 2]` AND parenthetical citations `(배재한, 2015)` / `(문서명, p.1)`. */
+/** Matches NotebookLM-style bracket citations `[1]`, `[1..36]`, `[1, 2, 3]` AND legacy parenthetical citations `(배재한, 2015)` / `(문서명, p.1)`. */
 const CITATION_RE = /\[\d+(?:\s*(?:\.\.|[-–,])\s*\d+)*\]|\([^()\n]{2,56}(?:,\s*(?:19|20)\d{2}[a-z]?(?:,\s*p\.?\s*\d+(?:[-–]\d+)?)?|(?:,|·)\s*p\.?\s*\d+)\)/g;
 
-function formatCompactBadge(raw: string): string {
+const PAGE_SIZE = 5;
+
+function parseCitationNumbers(raw: string, fallbackNum: number): number[] {
   const bracket = raw.match(/^\[([\d\s.,\-–]+)\]$/);
-  if (bracket) {
-    const compact = bracket[1].replace(/\s+/g, "");
-    const parts = compact.split(",").filter(Boolean);
-    if (parts.length > 2) return `${parts[0]}..${parts[parts.length - 1]}`;
-    return compact;
+  if (!bracket) return [fallbackNum];
+  const nums: number[] = [];
+  const seen = new Set<number>();
+  for (const part of bracket[1].split(",")) {
+    const p = part.trim();
+    const range = p.match(/^(\d+)\s*(?:\.\.|[-–])\s*(\d+)$/);
+    if (range) {
+      const start = Math.max(1, Number(range[1]));
+      const end = Math.min(Math.max(start, Number(range[2])), start + 99);
+      for (let n = start; n <= end; n++) {
+        if (!seen.has(n)) {
+          seen.add(n);
+          nums.push(n);
+        }
+      }
+    } else if (/^\d+$/.test(p)) {
+      const n = Number(p);
+      if (n >= 1 && !seen.has(n)) {
+        seen.add(n);
+        nums.push(n);
+      }
+    }
   }
-  return "1";
+  return nums.length > 0 ? nums : [fallbackNum];
 }
 
-class NlmCitationBadgeWidget extends WidgetType {
+class NlmCitationGroupWidget extends WidgetType {
   constructor(
     readonly rawLabel: string,
-    readonly displayText: string,
+    readonly numbers: number[],
   ) {
     super();
   }
 
-  eq(other: NlmCitationBadgeWidget): boolean {
-    return this.rawLabel === other.rawLabel && this.displayText === other.displayText;
+  eq(other: NlmCitationGroupWidget): boolean {
+    return (
+      this.rawLabel === other.rawLabel &&
+      this.numbers.length === other.numbers.length &&
+      this.numbers.every((n, i) => n === other.numbers[i])
+    );
   }
 
   toDOM(): HTMLElement {
-    const span = document.createElement("span");
-    span.className = "cm-nlm-cite-badge cm-jenni-citation";
-    span.dataset.citationLabel = this.rawLabel;
-    span.title = this.rawLabel;
-    span.textContent = this.displayText;
-    return span;
+    const wrap = document.createElement("span");
+    wrap.className = "cm-nlm-cite-group";
+    wrap.dataset.citationLabel = this.rawLabel;
+    let page = 0;
+    const totalPages = Math.max(1, Math.ceil(this.numbers.length / PAGE_SIZE));
+
+    const render = () => {
+      wrap.innerHTML = "";
+      const start = page * PAGE_SIZE;
+      const slice = this.numbers.slice(start, start + PAGE_SIZE);
+
+      if (totalPages > 1 && page > 0) {
+        const prev = document.createElement("button");
+        prev.type = "button";
+        prev.className = "cm-nlm-cite-chip is-nav";
+        prev.textContent = "‹";
+        prev.title = "이전 출처 목록";
+        prev.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        prev.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          page = Math.max(0, page - 1);
+          render();
+        });
+        wrap.appendChild(prev);
+      }
+
+      for (const num of slice) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "cm-nlm-cite-chip cm-jenni-citation";
+        btn.dataset.citationLabel = this.rawLabel;
+        btn.dataset.sourceIndex = String(num);
+        btn.textContent = String(num);
+        btn.draggable = true;
+        btn.addEventListener("mouseenter", () => {
+          window.dispatchEvent(
+            new CustomEvent("jenni:editor-citation-hover-enter", {
+              detail: { label: this.rawLabel, sourceIndex: num, el: btn },
+            }),
+          );
+        });
+        btn.addEventListener("mouseleave", () => {
+          window.dispatchEvent(new CustomEvent("jenni:editor-citation-hover-leave"));
+        });
+        btn.addEventListener("mousedown", (e) => {
+          e.stopPropagation();
+        });
+        btn.addEventListener("dragstart", (e) => {
+          e.stopPropagation();
+          if (!e.dataTransfer) return;
+          const payload = {
+            kind: "highlight",
+            title: `출처 [${num}]`,
+            excerpt: `각주 [${num}] (${this.rawLabel})`,
+            insertText: `[${num}]`,
+            sourceRef: `출처 [${num}]`,
+          };
+          e.dataTransfer.setData("application/x-just-demo-harvest-clip", JSON.stringify(payload));
+          e.dataTransfer.setData("text/plain", `[${num}]`);
+          e.dataTransfer.effectAllowed = "copy";
+        });
+        btn.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const rect = btn.getBoundingClientRect();
+          window.dispatchEvent(
+            new CustomEvent("jenni:editor-citation-click", {
+              detail: {
+                label: this.rawLabel,
+                sourceIndex: num,
+                rect: { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right },
+              },
+            }),
+          );
+        });
+        wrap.appendChild(btn);
+      }
+
+      if (totalPages > 1 && page < totalPages - 1) {
+        const next = document.createElement("button");
+        next.type = "button";
+        next.className = "cm-nlm-cite-chip is-nav";
+        next.textContent = "›";
+        next.title = `다음 출처 (${start + PAGE_SIZE + 1}~${this.numbers[this.numbers.length - 1]})`;
+        next.addEventListener("mousedown", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+        });
+        next.addEventListener("click", (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          page = Math.min(totalPages - 1, page + 1);
+          render();
+        });
+        wrap.appendChild(next);
+      }
+    };
+
+    render();
+    return wrap;
   }
 
   ignoreEvent(): boolean {
-    return false;
+    return true;
   }
 }
 
 function buildCitationDecos(view: EditorView): DecorationSet {
   const b = new RangeSetBuilder<Decoration>();
-  const sel = view.state.selection.main;
   let seqCounter = 0;
   for (const { from, to } of view.visibleRanges) {
     const text = view.state.sliceDoc(from, to);
@@ -66,26 +186,14 @@ function buildCitationDecos(view: EditorView): DecorationSet {
       const start = from + m.index;
       const end = start + m[0].length;
       seqCounter++;
-      const cursorInside = sel.from <= end && sel.to >= start;
-      if (cursorInside) {
-        b.add(
-          start,
-          end,
-          Decoration.mark({
-            class: "cm-jenni-citation",
-            attributes: { "data-citation-label": m[0] },
-          }),
-        );
-      } else {
-        const display = m[0].startsWith("[") ? formatCompactBadge(m[0]) : String(seqCounter);
-        b.add(
-          start,
-          end,
-          Decoration.replace({
-            widget: new NlmCitationBadgeWidget(m[0], display),
-          }),
-        );
-      }
+      const numbers = parseCitationNumbers(m[0], seqCounter);
+      b.add(
+        start,
+        end,
+        Decoration.replace({
+          widget: new NlmCitationGroupWidget(m[0], numbers),
+        }),
+      );
     }
   }
   return b.finish();
@@ -98,7 +206,7 @@ const citationMarkPlugin = ViewPlugin.fromClass(
       this.decorations = buildCitationDecos(view);
     }
     update(update: ViewUpdate) {
-      if (update.docChanged || update.viewportChanged || update.selectionSet) {
+      if (update.docChanged || update.viewportChanged) {
         this.decorations = buildCitationDecos(update.view);
       }
     }
@@ -122,52 +230,7 @@ const libraryMatchDecos = EditorView.decorations.compute([libraryHighlightField,
 });
 
 const citationEvents = EditorView.domEventHandlers({
-  // mouseup, not click: focusing the line can redraw the citation under the pointer, and then no click fires.
-  mouseup(event, view) {
-    if (event.button !== 0) return false;
-    // Ignore drag-selections
-    if (!view.state.selection.main.empty) return false;
-
-    const rawTarget = event.target;
-    const targetEl = rawTarget instanceof Element ? rawTarget : rawTarget instanceof Node ? rawTarget.parentElement : null;
-    const el = targetEl?.closest<HTMLElement>(".cm-jenni-citation[data-citation-label]");
-    if (el?.dataset.citationLabel) {
-      const rect = el.getBoundingClientRect();
-      window.dispatchEvent(
-        new CustomEvent("jenni:editor-citation-click", {
-          detail: {
-            label: el.dataset.citationLabel,
-            rect: { top: rect.top, left: rect.left, bottom: rect.bottom, right: rect.right },
-          },
-        }),
-      );
-      return false;
-    }
-
-    // Fallback: resolve by document coordinate in case CM6 re-rendered the mark DOM on mousedown
-    const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
-    if (pos === null) return false;
-    const line = view.state.doc.lineAt(pos);
-    CITATION_RE.lastIndex = 0;
-    let m: RegExpExecArray | null;
-    while ((m = CITATION_RE.exec(line.text)) !== null) {
-      const start = line.from + m.index;
-      const end = start + m[0].length;
-      if (pos >= start && pos <= end) {
-        const c = view.coordsAtPos(start);
-        if (c) {
-          window.dispatchEvent(
-            new CustomEvent("jenni:editor-citation-click", {
-              detail: {
-                label: m[0],
-                rect: { top: c.top, left: c.left, bottom: c.bottom, right: c.right },
-              },
-            }),
-          );
-        }
-        return false;
-      }
-    }
+  mouseup() {
     return false;
   },
 });

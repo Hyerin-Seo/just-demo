@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Highlighter, Layers, MessageSquarePlus, ShieldCheck } from "lucide-react";
+import { Highlighter, MessageCircle, MessageSquarePlus, ShieldCheck, StickyNote } from "lucide-react";
 import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
 import { cx, notice } from "@just-demo/ui";
 import { settings, useStore, vault } from "../app/store";
+import { avatarStore } from "./avatar-store";
 import { readOutlineText, writeOutlineText } from "../outline/outline-document";
 import {
   acceptOutlineGhost,
@@ -18,6 +19,7 @@ import { InlineNotePopover } from "./InlineNotePopover";
 import { buildSlotDraft } from "./SlotMemoOverlay";
 import {
   appendSlotRevision,
+  deleteSlotMemo,
   resolveSlotMemo,
   saveSlotMemo,
   slotMemoStore,
@@ -27,7 +29,7 @@ import {
   type SlotMemoRecord,
 } from "./slot-memo-store";
 import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
-import { resolveCitationsForBadge } from "./Modals";
+import { openCitationSourceInSplit, resolveCitationsForBadge } from "./Modals";
 import {
   commentsStore,
   openNewCommentPopover,
@@ -130,6 +132,7 @@ export function OutlineInteractiveLayer({
 }) {
   const c = useStore(commentsStore);
   const sMemos = useStore(slotMemoStore);
+  const avatars = useStore(avatarStore);
   const [hoveredRow, setHoveredRow] = useState<{
     nodeId: string;
     quote: string;
@@ -176,6 +179,54 @@ export function OutlineInteractiveLayer({
       ),
     [c.threads, path],
   );
+
+  // Ephemeral Sticky Notes in `.outline`: auto-delete if the anchored bullet is deleted or cleared
+  useEffect(() => {
+    let timer: number | null = null;
+    const pruneOutlineStickies = () => {
+      const f = vault.getFileByPath(path);
+      if (!f || f.extension !== "outline") return;
+      const activeSlots = slotMemoStore
+        .get()
+        .slots.filter((sl) => sl.pagePath === path && !sl.resolved && sl.outlineNodeId);
+      if (activeSlots.length === 0) return;
+
+      const { project } = readOutlineText(vault.read(f), f.basename);
+      if (!project) return;
+      const textById = new Map<string, string>();
+      const walk = (nodes: OutlineNode[]) => {
+        for (const n of nodes) {
+          textById.set(n.id, n.text ?? "");
+          if (n.children.length) walk(n.children);
+        }
+      };
+      walk(project.rootNodes);
+
+      for (const slot of activeSlots) {
+        if (!slot.outlineNodeId) continue;
+        if (notePop && (notePop.slotId === slot.id || notePop.nodeId === slot.outlineNodeId)) continue;
+        const curText = textById.get(slot.outlineNodeId);
+        const hadRealAnchor = Boolean(
+          slot.anchorSnippet &&
+            slot.anchorSnippet.trim().length >= 2 &&
+            slot.anchorSnippet.trim() !== "불릿 메모",
+        );
+        if (curText === undefined || (hadRealAnchor && curText.trim().length === 0)) {
+          deleteSlotMemo(slot.id);
+        }
+      }
+    };
+
+    const unsub = vault.subscribe((e) => {
+      if (e.type !== "modify" || e.file.path !== path) return;
+      if (timer !== null) window.clearTimeout(timer);
+      timer = window.setTimeout(pruneOutlineStickies, 280);
+    });
+    return () => {
+      unsub();
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [path, notePop]);
 
   const activeNoteSlot = useMemo<SlotMemoRecord | null>(() => {
     if (!notePop) return null;
@@ -421,7 +472,7 @@ export function OutlineInteractiveLayer({
       const t = e.target as HTMLElement | null;
       if (!t) return;
       if (notePopRef.current?.contains(t)) return;
-      if (t.closest(".ip-mention-pop, .ol-hover-actions, .ol-note-badge, .jn-sp-collapsed-row, .jn-sp-card-title-btn")) return;
+      if (t.closest(".ip-mention-pop, .ol-hover-actions, .ol-note-badge, .jn-sp-collapsed-row, .jn-sp-card-title-btn, .modal-container")) return;
       setNotePop(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -436,7 +487,7 @@ export function OutlineInteractiveLayer({
   }, [notePop]);
 
   const showOutlineGhost = useCallback(
-    (opts: { nodeId?: string; slotId?: string; text: string; citation?: string; citationId?: string }) => {
+    (opts: { nodeId?: string; slotId?: string; mode?: "ghost" | "diff"; text: string; citation?: string; citationId?: string }) => {
       const shell = shellRef.current;
       let rowEl: HTMLElement | null = null;
       if (shell && opts.nodeId) {
@@ -454,6 +505,7 @@ export function OutlineInteractiveLayer({
       showOutlineGhostForPath(path, {
         nodeId: resolvedNodeId,
         slotId: opts.slotId,
+        mode: opts.mode,
         text: opts.text,
         citation: opts.citation,
         citationId: opts.citationId,
@@ -471,6 +523,7 @@ export function OutlineInteractiveLayer({
           path?: string;
           slotId?: string;
           nodeId?: string;
+          mode?: "ghost" | "diff";
           text?: string;
           citation?: string;
           citationId?: string;
@@ -480,6 +533,7 @@ export function OutlineInteractiveLayer({
       showOutlineGhost({
         nodeId: d.nodeId,
         slotId: d.slotId,
+        mode: d.mode,
         text: d.text,
         citation: d.citation,
         citationId: d.citationId,
@@ -546,7 +600,8 @@ export function OutlineInteractiveLayer({
 
         const r = rowEl.getBoundingClientRect();
         const top = Math.round(r.top - shellRect.top + scrollTop + 4);
-        const right = Math.max(12, Math.round(shellRect.right - r.right - 34));
+        // `.vibe-outliner` reserves a 48px right gutter; place the 28px slim pin cleanly inside that gutter (10px after row)
+        const right = Math.max(10, Math.round(shellRect.right - r.right - 38));
         nextPins.push({ thread: t, top, right });
       }
       markRows(shell, "ol-comment-row-hl", marked);
@@ -604,7 +659,7 @@ export function OutlineInteractiveLayer({
       const shellRect = shell.getBoundingClientRect();
       const top = Math.round(r.top - shellRect.top + shell.scrollTop + 4);
       const left = Math.max(6, Math.round(r.left - shellRect.left - 28));
-      const right = Math.max(12, Math.round(shellRect.right - r.right - 34));
+      const right = Math.max(10, Math.round(shellRect.right - r.right - 38));
       hoveredRowElRef.current = rowEl;
       hoveredRightRef.current = right;
       const quote = getBulletText(rowEl);
@@ -669,29 +724,25 @@ export function OutlineInteractiveLayer({
       const sel = window.getSelection();
       if (sel && !sel.isCollapsed) return;
       const target = e.target as HTMLElement | null;
-      if (!target || target.closest("button, a, .ol-hover-comment-btn, .fg-canvas-pin, .jenni-selection-bar")) return;
+      if (!target) return;
 
-      const citEl = target.closest<HTMLElement>(".ol-nlm-cite-badge, .ol-inline-citation");
+      const citEl = target.closest<HTMLElement>(".ol-nlm-cite-chip:not(.is-nav), .ol-nlm-cite-badge, .ol-inline-citation");
       if (citEl && shell.contains(citEl)) {
         e.preventDefault();
         e.stopPropagation();
         const rawCit = citEl.dataset.citation || citEl.textContent || "";
+        const sourceIdx = citEl.dataset.sourceIndex ? Number(citEl.dataset.sourceIndex) : undefined;
         if (rawCit) {
-          const r = citEl.getBoundingClientRect();
-          const items = resolveCitationsForBadge(rawCit, path);
+          const items = resolveCitationsForBadge(rawCit, path, sourceIdx);
           if (items.length > 0) {
-            openCitationPopover(
-              items,
-              {
-                top: Math.min(window.innerHeight - 360, r.bottom + 8),
-                left: Math.max(16, Math.min(window.innerWidth - 390, r.left)),
-              },
-              0,
-            );
+            // Exact NotebookLM spec: hover shows preview popover; click directly opens source in split tab!
+            openCitationSourceInSplit(items[0]);
           }
         }
         return;
       }
+
+      if (target.closest("button, a, .ol-hover-comment-btn, .fg-canvas-pin, .jenni-selection-bar")) return;
 
       const rowEl = target.closest<HTMLElement>("[data-node-id]");
       if (!rowEl || !shell.contains(rowEl)) return;
@@ -799,13 +850,14 @@ export function OutlineInteractiveLayer({
               return saved;
             };
 
-            const handleGenerateIntoOutline = () => {
+            const handleGenerateIntoOutline = (genMode: "refine" | "continue" = "continue") => {
               const clean = stripInlineRefTokens(currentMemo).trim();
               const sources = Object.values(currentRefs).map((r) => r.label);
               const { draftText, citation, citationId } = buildSlotDraft(
                 clean || slotTitle,
                 sources,
-                Boolean(activeNoteSlot?.revisions.length),
+                genMode === "refine" || Boolean(activeNoteSlot?.revisions.length),
+                genMode === "refine" ? notePop.quote : undefined,
               );
               const rec = ensureSavedSlot();
               appendSlotRevision(rec.id, {
@@ -817,6 +869,7 @@ export function OutlineInteractiveLayer({
               showOutlineGhost({
                 nodeId: notePop.nodeId || rec.outlineNodeId,
                 slotId: rec.id,
+                mode: genMode === "refine" && notePop.quote.trim().length > 0 ? "diff" : "ghost",
                 text: draftText,
                 citation,
                 citationId,
@@ -883,7 +936,7 @@ export function OutlineInteractiveLayer({
                     ? () => {
                         resolveSlotMemo(activeNoteSlot.id, true);
                         setNotePop(null);
-                        notice("메모를 완료 처리했습니다. Notes 완료 히스토리에서 다시 열 수 있어요.");
+                        notice("포스트잇을 완료 처리했습니다. Sticky 완료 히스토리에서 다시 열 수 있어요.");
                       }
                     : undefined
                 }
@@ -927,32 +980,36 @@ export function OutlineInteractiveLayer({
         );
       })}
 
-      {/* Figma teardrop avatar pins for commented bullets */}
+      {/* Slim Figma teardrop avatar pin (1 lead avatar + reply count badge) in right gutter */}
       {pins.map(({ thread, top, right }) => {
         const isActive =
           c.selectedThreadId === thread.id ||
           c.activePopover?.threadId === thread.id ||
           c.focusedThreadId === thread.id;
-        const roles = uniqueRolesOf(thread).slice(0, 2);
+        const leadRole = uniqueRolesOf(thread)[0] ?? "user";
+        const replyCount = thread.replies.length;
         return (
           <button
             key={thread.id}
             type="button"
             data-pin-thread={thread.id}
-            className={cx("fg-canvas-pin ol-canvas-pin", roles.length > 1 && "is-multi", isActive && "is-active")}
+            className={cx(
+              "fg-canvas-pin ol-canvas-pin",
+              isActive && "is-active",
+              c.activePopover?.threadId === thread.id && "is-popover-open",
+            )}
             style={{ top, right }}
-            title={`${thread.replies[0]?.author ?? "Comment"} (${thread.replies.length})`}
+            title={`${thread.replies[0]?.author ?? "Comment"} (${replyCount})`}
             onClick={(e) => {
               e.stopPropagation();
               const r = e.currentTarget.getBoundingClientRect();
               openThreadPopover(thread.id, { top: r.top, left: r.left, right: r.right, bottom: r.bottom });
             }}
           >
-            {roles.map((role) => (
-              <span key={role} className={cx("fg-avatar", `mod-${role}`, "is-sm")} aria-hidden="true">
-                {role === "research" ? "R" : role === "reference" ? "F" : role === "resource" ? "S" : "Y"}
-              </span>
-            ))}
+            <span className={cx("fg-avatar", `mod-${leadRole}`, "is-sm")} aria-hidden="true">
+              <img src={avatars[leadRole]} alt={leadRole} className="fg-avatar-img" />
+            </span>
+            {replyCount > 1 && <span className="fg-canvas-pin-count">{replyCount}</span>}
           </button>
         );
       })}
@@ -969,18 +1026,43 @@ export function OutlineInteractiveLayer({
             <button
               type="button"
               className="jenni-sel-btn is-accent"
-              title="선택한 아웃라인 문장을 AI 채팅창에 인용 첨부"
+              title="포스트잇 없이 선택한 불릿을 바로 AI 편집·다듬기 (인라인 Diff)"
               onClick={() => {
-                addChatContextChip({
-                  kind: "bullet",
-                  label: file ? file.basename : "아웃라인",
-                  path: path || undefined,
-                  detail: selBar.text,
-                });
+                const targetNodeId = selBar.nodeId;
+                const origText = selBar.text;
                 setSelBar(null);
+                const { draftText, citation, citationId } = buildSlotDraft(
+                  origText,
+                  [],
+                  true,
+                  origText,
+                );
+                showOutlineGhost({
+                  nodeId: targetNodeId,
+                  mode: "diff",
+                  text: draftText,
+                  citation,
+                  citationId,
+                });
               }}
             >
               <span>AI 편집</span>
+            </button>
+            <button
+              type="button"
+              className="jenni-sel-btn"
+              title="이 불릿에 포스트잇 붙이기 (Alt+\)"
+              onClick={() => {
+                const shell = shellRef.current;
+                const rowEl = selBar.nodeId
+                  ? shell?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(selBar.nodeId)}"]`)
+                  : shell?.querySelector<HTMLElement>("[data-node-id]");
+                setSelBar(null);
+                if (rowEl) openNoteForRowEl(rowEl);
+              }}
+            >
+              <StickyNote size={13} />
+              <span>포스트잇</span>
             </button>
             <button
               type="button"
@@ -1006,7 +1088,24 @@ export function OutlineInteractiveLayer({
               }}
             >
               <MessageSquarePlus size={13} />
-              <span>댓글</span>
+              <span>코멘트</span>
+            </button>
+            <button
+              type="button"
+              className="jenni-sel-btn"
+              title="선택한 아웃라인 문장을 AI 채팅창에 인용 첨부"
+              onClick={() => {
+                addChatContextChip({
+                  kind: "bullet",
+                  label: file ? file.basename : "아웃라인",
+                  path: path || undefined,
+                  detail: selBar.text,
+                });
+                setSelBar(null);
+              }}
+            >
+              <MessageCircle size={13} />
+              <span>채팅에서 인용</span>
             </button>
             <button
               type="button"
@@ -1020,49 +1119,6 @@ export function OutlineInteractiveLayer({
               <ShieldCheck size={13} />
               <span>검토</span>
             </button>
-            {(() => {
-              const matchedSlot = selBar.nodeId
-                ? pageSlots.find((sl) => sl.outlineNodeId === selBar.nodeId) ?? null
-                : null;
-              if (matchedSlot) {
-                return (
-                  <button
-                    type="button"
-                    className="jenni-sel-btn"
-                    title="좌측 Notes 탭에서 이 불릿의 메모를 열어 수정·재생성"
-                    onClick={() => {
-                      const shell = shellRef.current;
-                      const rowEl = selBar.nodeId
-                        ? shell?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(selBar.nodeId)}"]`)
-                        : shell?.querySelector<HTMLElement>("[data-node-id]");
-                      setSelBar(null);
-                      if (rowEl) openNoteForRowEl(rowEl);
-                    }}
-                  >
-                    <Layers size={13} />
-                    <span>근거</span>
-                  </button>
-                );
-              }
-              return (
-                <button
-                  type="button"
-                  className="jenni-sel-btn"
-                  title="이 불릿의 근거(Context) 열기 (Alt+\)"
-                  onClick={() => {
-                    const shell = shellRef.current;
-                    const rowEl = selBar.nodeId
-                      ? shell?.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(selBar.nodeId)}"]`)
-                      : shell?.querySelector<HTMLElement>("[data-node-id]");
-                    setSelBar(null);
-                    if (rowEl) openNoteForRowEl(rowEl);
-                  }}
-                >
-                  <Layers size={13} />
-                  <span>근거</span>
-                </button>
-              );
-            })()}
             <button
               type="button"
               className="jenni-sel-btn"

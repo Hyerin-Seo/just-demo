@@ -35,8 +35,13 @@ export {
 } from "./section-zoom";
 export { citationLinksExtension, setLibraryHighlight } from "./citation-links";
 export {
+  computeDiffChunks,
+  computeWordDiff,
   inlineDiffExtension,
   inlineDiffField,
+  resolveDiffHunk,
   setInlineDiff,
+  type DiffChunk,
+  type DiffSegment,
   type InlineDiffData,
 } from "./inline-diff";

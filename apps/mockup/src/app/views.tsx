@@ -24,8 +24,14 @@ import { DocRemindButton } from "../jenni/FileTreeProbe";
 import { EditorZoomBreadcrumb, ScaffoldSidebar, sectionZoomStore } from "../jenni/ScaffoldSidebar";
 import { WebViewerLeaf } from "../jenni/WebViewerLeaf";
 import { SourceReaderPanel } from "../jenni/SourceReaderPanel";
-import { openNewCommentPopover } from "../jenni/comments-store";
-import { addChatContextChip, addChatImageAttachment, openCitationPopover, type SourceOrigin } from "../jenni/store";
+import {
+  commentsStore,
+  openNewCommentPopover,
+  openThreadPopover,
+  type CommentAuthorRole,
+} from "../jenni/comments-store";
+import { avatarStore } from "../jenni/avatar-store";
+import { addChatContextChip, addChatImageAttachment, jenniUi, openCitationPopover, type SourceOrigin } from "../jenni/store";
 import {
   HARVEST_CLIP_MIME,
   addPdfHighlightMark,
@@ -160,11 +166,11 @@ function OutlineTabLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           <button
             type="button"
             className="gb-scaffold-float-btn"
-            title="라이브러리 · Context 사이드바 열기"
+            title="라이브러리 · 포스트잇 사이드바 열기"
             onClick={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: true })}
           >
             <BookOpen size={14} />
-            <span>자료 · Context</span>
+            <span>자료 · 포스트잇</span>
           </button>
         )}
         <OutlineLeaf
@@ -376,6 +382,9 @@ function ImageLeaf({ path }: { path: string }) {
   const startRef = useRef<{ x: number; y: number } | null>(null);
   const hlState = useStore(pdfHighlightStore);
   const imgMarks = hlState.marks.filter((m) => m.pdfPath === path);
+  const cState = useStore(commentsStore);
+  const avatars = useStore(avatarStore);
+  const imgThreads = cState.threads.filter((t) => t.pagePath === path && !t.resolved);
 
   useEffect(() => {
     if (!cropMode && !activeMarkPop) return;
@@ -538,7 +547,7 @@ function ImageLeaf({ path }: { path: string }) {
             }}
             onDragEnd={() => clearActiveHarvestDrag()}
           />
-          {imgMarks.length > 0 && (
+          {(imgMarks.length > 0 || imgThreads.length > 0) && (
             <div className="pdf-harvest-marks-layer">
               {imgMarks.map((m) =>
                 m.rects.map((rc, idx) => (
@@ -575,6 +584,61 @@ function ImageLeaf({ path }: { path: string }) {
                   />
                 )),
               )}
+              {imgThreads.map((thread, tIdx) => {
+                const matchedMark = thread.nodeId ? imgMarks.find((m) => m.id === thread.nodeId) : undefined;
+                const rc = matchedMark?.rects[0];
+                const leftPct = rc ? Math.min(95, rc.leftPct + rc.widthPct) : 92;
+                const topPct = rc ? Math.max(2, rc.topPct) : Math.min(88, 6 + tIdx * 10);
+                const leadRole: CommentAuthorRole = thread.replies[0]?.authorRole ?? "user";
+                const replyCount = thread.replies.length;
+                const isActive =
+                  cState.selectedThreadId === thread.id ||
+                  cState.activePopover?.threadId === thread.id ||
+                  cState.focusedThreadId === thread.id;
+                const isPopoverOpen = cState.activePopover?.threadId === thread.id;
+                const working = cState.workingByThread[thread.id];
+                return (
+                  <button
+                    key={thread.id}
+                    type="button"
+                    data-pin-thread={thread.id}
+                    className={cx(
+                      "fg-canvas-pin",
+                      isActive && "is-active",
+                      isPopoverOpen && "is-popover-open",
+                      working && "is-working",
+                    )}
+                    style={{
+                      position: "absolute",
+                      left: `${leftPct}%`,
+                      top: `${topPct}%`,
+                      transform: "translate(-50%, -35%)",
+                      pointerEvents: "auto",
+                      zIndex: 8,
+                    }}
+                    title={
+                      working
+                        ? `${working.author}: ${working.step}`
+                        : `#${thread.pinNumber ?? ""} · ${thread.replies[0]?.author ?? "Comment"} (${replyCount})`
+                    }
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setActiveMarkPop(null);
+                      const r = e.currentTarget.getBoundingClientRect();
+                      openThreadPopover(thread.id, { top: r.top, left: r.left, right: r.right, bottom: r.bottom });
+                      if (settings.get().rightOpen && jenniUi.get().rightPanelMode === "comments") {
+                        const row = document.querySelector<HTMLElement>(`[data-comment-row="${thread.id}"]`);
+                        row?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                      }
+                    }}
+                  >
+                    <span className={cx("fg-avatar", `mod-${leadRole}`, "is-sm")} aria-hidden="true">
+                      <img src={avatars[leadRole]} alt="" className="fg-avatar-img" />
+                    </span>
+                    {replyCount > 1 && <span className="fg-canvas-pin-count">{replyCount}</span>}
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>
@@ -644,14 +708,14 @@ function ImageLeaf({ path }: { path: string }) {
               type="button"
               className="pdf-hl-btn"
               onClick={() => {
-                const { top, left } = activeMarkPop;
+                const { mark, top, left } = activeMarkPop;
                 setActiveMarkPop(null);
-                const targetDoc = resolveHarvestTargetDocPath() ?? path;
                 openNewCommentPopover({
-                  pagePath: targetDoc,
-                  targetKind: "selection",
-                  quote: `${file.name} 영역 캡처`,
-                  rect: { top: top + 36, left, right: left + 160, bottom: top + 58 },
+                  pagePath: path,
+                  targetKind: "node",
+                  nodeId: mark.id,
+                  quote: mark.title || `${file.name} 영역 캡처`,
+                  rect: { top, left, right: left + 160, bottom: top + 24 },
                 });
               }}
             >

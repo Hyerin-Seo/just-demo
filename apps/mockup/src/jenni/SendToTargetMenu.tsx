@@ -200,7 +200,7 @@ export function sendTextToNotes(targetPath: string, text: string) {
       detail: { slotId: saved.id, path: targetPath, zoom: false },
     }),
   );
-  notice("Notes 탭에 새 메모로 저장했습니다");
+  notice("Sticky 탭에 새 포스트잇으로 저장했습니다");
 }
 
 /** Smart 1-click default: sends to active `.outline` as bullet or active `.md` as Ghost Text. */

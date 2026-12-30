@@ -299,8 +299,8 @@ class GhostSuggestionWidget extends WidgetType {
       const memoBtn = document.createElement("button");
       memoBtn.type = "button";
       memoBtn.className = "cm-ghost-memo-btn";
-      memoBtn.title = "이 줄에 메모를 적어 Notes에 저장하고 그 근거로 다시 이어쓰기";
-      memoBtn.textContent = "+ 메모로 방향 지정";
+      memoBtn.title = "이 줄에 포스트잇을 붙여 방향을 지정하고 다시 이어쓰기";
+      memoBtn.textContent = "+ 포스트잇 붙이기";
       memoBtn.addEventListener("mousedown", (e) => {
         e.preventDefault();
         e.stopPropagation();
@@ -325,7 +325,7 @@ class GhostSuggestionWidget extends WidgetType {
       srcLink.type = "button";
       srcLink.className = "cm-ghost-source-caption";
       srcLink.textContent = this.data.sourceBadge;
-      srcLink.title = this.data.sourceBadgeTitle || "클릭해서 연결된 Context 인라인으로 열기";
+      srcLink.title = this.data.sourceBadgeTitle || "클릭해서 연결된 포스트잇 열기";
       srcLink.addEventListener("mousedown", (e) => {
         e.preventDefault();
         e.stopPropagation();

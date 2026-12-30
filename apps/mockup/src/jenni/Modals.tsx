@@ -13,10 +13,14 @@ import {
   Copy,
   ExternalLink,
   FileText,
+  Film,
   Globe,
+  Highlighter,
+  Image as ImageIcon,
   Library,
   Lightbulb,
   ListFilter,
+  ListTree,
   Loader2,
   MessageSquareOff,
   Pencil,
@@ -34,7 +38,7 @@ import {
   X,
   Zap,
 } from "lucide-react";
-import { acceptGhostSuggestion, ghostSuggestionField, setGhostSuggestion } from "@just-demo/editor";
+import { acceptGhostSuggestion, embedFor, ghostSuggestionField, setGhostSuggestion } from "@just-demo/editor";
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, getWritingTab, layout, settings, useStore, vault } from "../app/store";
 import { AI_EDIT_QUICK_ACTIONS, DUMMY_CITATIONS } from "./dummy-data";
@@ -46,10 +50,72 @@ import {
   closeCitationPopover,
   jenniUi,
   openCitationPopover,
+  openFileBeside,
+  openPdfSource,
+  openSourceReader,
+  openWebBeside,
   setActiveCitationIndex,
   toggleSaveCitation,
 } from "./store";
 import type { CitationItem } from "./types";
+import { useSourceContext } from "./useSourceText";
+
+let citationHoverOpenTimer: number | null = null;
+let citationHoverCloseTimer: number | null = null;
+
+function cancelCitationHoverTimers() {
+  if (citationHoverOpenTimer !== null) {
+    window.clearTimeout(citationHoverOpenTimer);
+    citationHoverOpenTimer = null;
+  }
+  if (citationHoverCloseTimer !== null) {
+    window.clearTimeout(citationHoverCloseTimer);
+    citationHoverCloseTimer = null;
+  }
+}
+
+/** Time to cross the gap between the chip and its card. */
+const CITATION_CLOSE_DELAY = 350;
+
+/** Counts from the moment the pointer left; moving on over other things does not postpone it. */
+function scheduleCitationHoverClose() {
+  if (citationHoverCloseTimer !== null) return;
+  citationHoverCloseTimer = window.setTimeout(() => {
+    citationHoverCloseTimer = null;
+    closeCitationPopover();
+  }, CITATION_CLOSE_DELAY);
+}
+
+/** Opens a resolved CitationItem directly in the right split tab (and jumps/spotlights PDF page if applicable). */
+export function openCitationSourceInSplit(item: CitationItem) {
+  cancelCitationHoverTimers();
+  closeCitationPopover();
+  if (item.url) {
+    openWebBeside(item.url, item.title);
+    return;
+  }
+  if (item.vaultPath) {
+    const f = vault.getFileByPath(item.vaultPath);
+    if (f) {
+      const ext = f.extension.toLowerCase();
+      if (ext === "pdf") {
+        openPdfSource(f.path, item.citedPage ?? 1);
+        const excerptForJump = item.citedQuote ?? item.abstract;
+        window.setTimeout(() => {
+          window.dispatchEvent(
+            new CustomEvent("jenni:pdf-scroll-highlight", {
+              detail: { path: f.path, page: item.citedPage ?? 1, excerpt: excerptForJump },
+            }),
+          );
+        }, 120);
+        return;
+      }
+      openFileBeside(f.path, {}, false);
+      return;
+    }
+  }
+  openSourceReader(item, item.citedPage ?? 1);
+}
 
 function libraryItemToCitation(it: DocLibraryItem, idx: number): CitationItem {
   const isHighlight = it.kind === "highlight";
@@ -104,56 +170,38 @@ function libraryItemToCitation(it: DocLibraryItem, idx: number): CitationItem {
 }
 
 /**
- * Resolves a clicked NotebookLM badge (`[1]`, `[1..3]`, `[1, 2]`) or parenthetical citation
- * into an ordered `CitationItem[]` list for the `< 1 / N >` source carousel popover.
+ * Resolves a clicked NotebookLM footnote chip (`1`, `2`, ..., `36`) or legacy parenthetical citation
+ * into ONLY its exact referenced source(s) — never padding with unrelated Library items.
  */
-export function resolveCitationsForBadge(label: string, docPath?: string): CitationItem[] {
+export function resolveCitationsForBadge(
+  label: string,
+  docPath?: string,
+  sourceIndex?: number,
+): CitationItem[] {
   const libItems = docPath ? getDocLibraryItems(docPath) : [];
   const trimmed = label.trim();
+  const ragPool = libItems.filter((it) => it.selectedForAi !== false);
+  const pool = ragPool.length > 0 ? ragPool : libItems;
+  const dummies = Object.values(DUMMY_CITATIONS);
 
-  // 1) NotebookLM bracket notation: `[1]`, `[1..3]`, `[1-4]`, `[1, 2, 5]`
-  const bracketMatch = trimmed.match(/^\[([\d\s.,\-–]+)\]$/);
-  if (bracketMatch) {
-    const indices: number[] = [];
-    const seenIdx = new Set<number>();
-    for (const part of bracketMatch[1].split(",")) {
-      const p = part.trim();
-      const range = p.match(/^(\d+)\s*(?:\.\.|[-–])\s*(\d+)$/);
-      if (range) {
-        const start = Math.max(1, Number(range[1]));
-        const end = Math.min(Math.max(start, Number(range[2])), start + 49);
-        for (let n = start; n <= end; n++) {
-          if (!seenIdx.has(n)) {
-            seenIdx.add(n);
-            indices.push(n);
-          }
-        }
-      } else if (/^\d+$/.test(p)) {
-        const n = Number(p);
-        if (n >= 1 && !seenIdx.has(n)) {
-          seenIdx.add(n);
-          indices.push(n);
-        }
-      }
-    }
-
-    // Prefer checked RAG items first (matching NotebookLM), then all library items, then dummy citations
-    const ragPool = libItems.filter((it) => it.selectedForAi !== false);
-    const pool = ragPool.length > 0 ? ragPool : libItems;
-    const resolved: CitationItem[] = [];
-    const dummies = Object.values(DUMMY_CITATIONS);
-    for (const n of indices) {
-      const lib = pool[n - 1] ?? libItems[n - 1];
-      if (lib) {
-        resolved.push(libraryItemToCitation(lib, n - 1));
-      } else if (dummies[n - 1]) {
-        resolved.push(dummies[n - 1]);
-      }
-    }
-    if (resolved.length > 0) return resolved;
+  // 1) Explicit NotebookLM bracket chip (`[1]`, `[1..36]`) with a specific clicked number `sourceIndex`
+  if (trimmed.startsWith("[") && sourceIndex && sourceIndex >= 1) {
+    const lib = pool[sourceIndex - 1] ?? libItems[sourceIndex - 1];
+    if (lib) return [libraryItemToCitation(lib, sourceIndex - 1)];
+    const fallbackDummy = dummies[(sourceIndex - 1) % Math.max(1, dummies.length)];
+    if (fallbackDummy) return [fallbackDummy];
   }
 
-  // 2) Parenthetical citation `(Author, 2026)` or `(문서명, p.1)`
+  // 2) NotebookLM bracket range without specific index
+  const bracketMatch = trimmed.match(/^\[([\d\s.,\-–]+)\]$/);
+  if (bracketMatch) {
+    const firstNum = Number(bracketMatch[1].match(/\d+/)?.[0] ?? 1);
+    const lib = pool[firstNum - 1] ?? libItems[firstNum - 1];
+    if (lib) return [libraryItemToCitation(lib, firstNum - 1)];
+    if (dummies[firstNum - 1]) return [dummies[firstNum - 1]];
+  }
+
+  // 3) Legacy parenthetical citation `(Author, 2026)` or `(문서명, p.1)` — resolve ONLY that exact source
   const inner = trimmed.replace(/^\(|\)$/g, "").trim();
   const pageMatch = inner.match(/p\.?\s*(\d+)/i);
   const citedPage = pageMatch ? Number(pageMatch[1]) : undefined;
@@ -170,57 +218,42 @@ export function resolveCitationsForBadge(label: string, docPath?: string): Citat
       (it.path && it.path.toLowerCase().includes(head)),
   );
 
-  const out: CitationItem[] = [];
-  const addedIds = new Set<string>();
-
   if (matchedLibIdx >= 0) {
-    const first = libraryItemToCitation(libItems[matchedLibIdx], matchedLibIdx);
-    out.push(first);
-    addedIds.add(libItems[matchedLibIdx].id);
-  } else {
-    const norm = trimmed.toLowerCase();
-    const dummyFound = Object.values(DUMMY_CITATIONS).find(
-      (c) =>
-        c.inlineLabel.toLowerCase() === norm ||
-        norm.includes(c.authors.split(",")[0].trim().toLowerCase()),
+    return [libraryItemToCitation(libItems[matchedLibIdx], matchedLibIdx)];
+  }
+
+  const norm = trimmed.toLowerCase();
+  const dummyFound = dummies.find(
+    (c) =>
+      c.inlineLabel.toLowerCase() === norm ||
+      norm.includes(c.authors.split(",")[0].trim().toLowerCase()),
+  );
+  if (dummyFound) return [dummyFound];
+
+  const mark = pdfHighlightStore
+    .get()
+    .marks.find(
+      (m) => m.pdfPath.toLowerCase().includes(head) && (!citedPage || m.page === citedPage),
     );
-    if (dummyFound) {
-      out.push(dummyFound);
-    } else {
-      const mark = pdfHighlightStore
-        .get()
-        .marks.find(
-          (m) => m.pdfPath.toLowerCase().includes(head) && (!citedPage || m.page === citedPage),
-        );
-      out.push({
-        id: `custom-${trimmed}`,
-        inlineLabel: trimmed,
-        narrativeLabel: inner.split(/[,·]/)[0]?.trim() || inner,
-        title: mark ? mark.pdfPath.split("/").pop() ?? inner : inner.split(/[,·]/)[0]?.trim() || inner,
-        authors: inner.split(/[,·]/)[0]?.trim() || "소스",
-        venue: citedPage ? `PDF 발췌 · p.${citedPage}` : "라이브러리 연결 자료",
-        year: Number(trimmed.match(/(19|20)\d{2}/)?.[0] ?? 2026),
-        type: mark ? "PDF" : "문서",
-        isAcademic: false,
-        abstract: mark?.excerpt || "이 출처는 현재 문서의 라이브러리와 연결된 근거 자료입니다.",
-        citedQuote: mark?.excerpt,
-        citedPage: citedPage ?? mark?.page,
-        vaultPath: mark?.pdfPath,
-        thumbnailDataUrl: mark?.thumbnailDataUrl,
-        previewKind: mark ? "highlight" : undefined,
-      });
-    }
-  }
-
-  // Append sibling checked RAG items from this document's Library so `< 1 / N >` lets users flip across sources
-  for (let i = 0; i < libItems.length; i++) {
-    const it = libItems[i];
-    if (addedIds.has(it.id) || it.selectedForAi === false) continue;
-    out.push(libraryItemToCitation(it, i));
-    addedIds.add(it.id);
-  }
-
-  return out;
+  return [
+    {
+      id: `custom-${trimmed}`,
+      inlineLabel: trimmed,
+      narrativeLabel: inner.split(/[,·]/)[0]?.trim() || inner,
+      title: mark ? mark.pdfPath.split("/").pop() ?? inner : inner.split(/[,·]/)[0]?.trim() || inner,
+      authors: inner.split(/[,·]/)[0]?.trim() || "소스",
+      venue: citedPage ? `PDF 발췌 · p.${citedPage}` : "출처",
+      year: Number(trimmed.match(/(19|20)\d{2}/)?.[0] ?? 2026),
+      type: mark ? "PDF" : "문서",
+      isAcademic: false,
+      abstract: mark?.excerpt || `${inner} — 이 문장의 근거로 연결된 출처입니다.`,
+      citedQuote: mark?.excerpt,
+      citedPage: citedPage ?? mark?.page,
+      vaultPath: mark?.pdfPath,
+      thumbnailDataUrl: mark?.thumbnailDataUrl,
+      previewKind: mark ? "highlight" : undefined,
+    },
+  ];
 }
 import { refineActiveGhost } from "./useInlineGhost";
 import { saveSlotMemo, slotMemoStore } from "./slot-memo-store";
@@ -288,21 +321,55 @@ export function JenniModalHost() {
       setRefineAnchor(detail?.rect ?? { top: 260, left: 320, width: 640 });
     };
     const onEditorCitationClick = (e: Event) => {
-      const detail = (e as CustomEvent<{ label: string; rect: { top: number; left: number; bottom: number } }>).detail;
+      cancelCitationHoverTimers();
+      const detail = (
+        e as CustomEvent<{
+          label: string;
+          sourceIndex?: number;
+          rect: { top: number; left: number; bottom: number };
+        }>
+      ).detail;
       if (!detail?.label) return;
       const docPath = getWritingTab()?.view.path;
-      const items = resolveCitationsForBadge(detail.label, docPath);
+      const items = resolveCitationsForBadge(detail.label, docPath, detail.sourceIndex);
       if (items.length > 0) {
-        openCitationPopover(items, { top: detail.rect.bottom + 8, left: detail.rect.left }, 0);
+        // Exact NotebookLM spec: hover shows preview popover; click directly opens & scrolls to the source in split tab!
+        openCitationSourceInSplit(items[0]);
       }
+    };
+    const onEditorCitationHoverEnter = (e: Event) => {
+      const detail = (e as CustomEvent<{ label: string; sourceIndex?: number; el: HTMLElement }>).detail;
+      if (!detail?.label) return;
+      cancelCitationHoverTimers();
+      // Back on the chip of the open card: keep it as it is, scroll position included.
+      if (jenniUi.get().activeCitation?.anchorEl === detail.el) return;
+      citationHoverOpenTimer = window.setTimeout(() => {
+        citationHoverOpenTimer = null;
+        if (!detail.el.isConnected) return;
+        const docPath = getWritingTab()?.view.path;
+        const items = resolveCitationsForBadge(detail.label, docPath, detail.sourceIndex);
+        if (items.length > 0) openCitationPopover(items, undefined, 0, detail.el);
+      }, 140);
+    };
+    // Only drops a card that has not opened yet. An open card decides for itself, from where the pointer is now:
+    // this event also fires when the pointer goes straight into the card, after the card has seen it arrive.
+    const onEditorCitationHoverLeave = () => {
+      if (citationHoverOpenTimer === null) return;
+      window.clearTimeout(citationHoverOpenTimer);
+      citationHoverOpenTimer = null;
     };
     window.addEventListener("jenni:block-action", onBlockAction);
     window.addEventListener("jenni:open-ghost-refine", onOpenRefine);
     window.addEventListener("jenni:editor-citation-click", onEditorCitationClick);
+    window.addEventListener("jenni:editor-citation-hover-enter", onEditorCitationHoverEnter);
+    window.addEventListener("jenni:editor-citation-hover-leave", onEditorCitationHoverLeave);
     return () => {
+      cancelCitationHoverTimers();
       window.removeEventListener("jenni:block-action", onBlockAction);
       window.removeEventListener("jenni:open-ghost-refine", onOpenRefine);
       window.removeEventListener("jenni:editor-citation-click", onEditorCitationClick);
+      window.removeEventListener("jenni:editor-citation-hover-enter", onEditorCitationHoverEnter);
+      window.removeEventListener("jenni:editor-citation-hover-leave", onEditorCitationHoverLeave);
     };
   }, []);
 
@@ -324,9 +391,9 @@ export function JenniModalHost() {
 
 const JENNI_REFINE_GROUPS = [
   {
-    group: "근거 · 메모",
+    group: "포스트잇",
     items: [
-      { label: "메모·자료 붙여서 디벨롭", icon: StickyNote, action: "open-memo" as const },
+      { label: "포스트잇으로 디벨롭", icon: StickyNote, action: "open-memo" as const },
     ],
   },
   {
@@ -648,7 +715,7 @@ function GhostRefinePopover({
                   onClick={() => setSaveToMemo((v) => !v)}
                 >
                   <StickyNote size={13} />
-                  <span>{saveToMemo || attachedSources.length > 0 ? "메모 저장 켬" : "메모 저장"}</span>
+                  <span>{saveToMemo || attachedSources.length > 0 ? "포스트잇 저장 켬" : "포스트잇 저장"}</span>
                 </button>
               </div>
 
@@ -817,7 +884,7 @@ function GhostRefinePopover({
                   onClick={() => setShowReasons((v) => !v)}
                 >
                   {showReasons ? <ChevronDown size={13} /> : <ChevronRight size={13} />}
-                  <span>무엇이 변경되었고 이유는 (근거 · 메모)</span>
+                  <span>무엇이 변경되었고 이유는 (포스트잇)</span>
                 </button>
                 {showReasons && (
                   <ul className="jenni-refine-reasons-list">
@@ -1356,13 +1423,20 @@ function CitationDetailPopover() {
   const items = active.items && active.items.length > 0 ? active.items : [active.item];
   const index = Math.max(0, Math.min(active.index ?? 0, items.length - 1));
   const item = items[index] ?? active.item;
-  const { rect } = active;
+  const { rect, anchorEl } = active;
   const popRef = useRef<HTMLDivElement>(null);
 
-  // No backdrop: pressing another citation must close this card and open that one in a single click.
   useEffect(() => {
     const onOutside = (e: Event) => {
       if (!popRef.current?.contains(e.target as Node)) closeCitationPopover();
+    };
+    const onScroll = (e: Event) => {
+      // Allow scrolling inside the popover's own context box; close when the document behind it scrolls so it never drifts!
+      if (e.target instanceof Node && popRef.current?.contains(e.target)) return;
+      // Something else on screen scrolling (the chat, a list) does not move the chip.
+      if (anchorEl?.isConnected && e.target instanceof Node && !e.target.contains(anchorEl)) return;
+      cancelCitationHoverTimers();
+      closeCitationPopover();
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeCitationPopover();
@@ -1375,36 +1449,185 @@ function CitationDetailPopover() {
       }
     };
     document.addEventListener("mousedown", onOutside, true);
-    document.addEventListener("wheel", onOutside, { capture: true, passive: true });
+    document.addEventListener("scroll", onScroll, true);
     document.addEventListener("keydown", onKey);
     return () => {
       document.removeEventListener("mousedown", onOutside, true);
-      document.removeEventListener("wheel", onOutside, true);
+      document.removeEventListener("scroll", onScroll, true);
       document.removeEventListener("keydown", onKey);
     };
   }, [index, items.length]);
 
-  const style: React.CSSProperties = rect
+  // Hover: the card stays while the pointer is on it or on its chip.
+  useEffect(() => {
+    let follows = Boolean(anchorEl); // a card opened by a click waits for the pointer to come in first
+    const onOver = (e: MouseEvent) => {
+      const t = e.target as Node | null;
+      if (t && (popRef.current?.contains(t) || anchorEl?.contains(t))) {
+        follows = true;
+        cancelCitationHoverTimers();
+      } else if (follows && citationHoverOpenTimer === null) {
+        scheduleCitationHoverClose();
+      }
+    };
+    const onLeaveWindow = () => {
+      if (follows) scheduleCitationHoverClose();
+    };
+    document.addEventListener("mouseover", onOver);
+    document.documentElement.addEventListener("mouseleave", onLeaveWindow);
+    return () => {
+      document.removeEventListener("mouseover", onOver);
+      document.documentElement.removeEventListener("mouseleave", onLeaveWindow);
+    };
+  }, [anchorEl]);
+
+  const handleOpenSource = () => {
+    openCitationSourceInSplit(item);
+  };
+
+  // Under the chip, or above it when there is more room there.
+  const beside = useMemo((): React.CSSProperties | null => {
+    if (!anchorEl) return null;
+    const a = anchorEl.getBoundingClientRect();
+    const gap = 6;
+    const below = window.innerHeight - a.bottom - gap - 12;
+    const above = a.top - gap - 12;
+    const left = Math.max(16, Math.min(window.innerWidth - 340 - 16, a.left - 24));
+    return below >= 340 || below >= above
+      ? { top: a.bottom + gap, left, maxHeight: below }
+      : { bottom: window.innerHeight - a.top + gap, left, maxHeight: above };
+  }, [anchorEl]);
+
+  const style: React.CSSProperties = beside ?? (rect
     ? {
         top: Math.min(window.innerHeight - 360, Math.max(56, rect.top)),
-        left: Math.min(window.innerWidth - 390, Math.max(24, rect.left)),
+        left: Math.min(window.innerWidth - 380, Math.max(20, rect.left)),
       }
-    : { top: "24%", left: "50%", transform: "translateX(-50%)" };
+    : { top: "24%", left: "50%", transform: "translateX(-50%)" });
 
+  const sourceTitle = item.vaultPath
+    ? item.vaultPath.split("/").pop() ?? item.title
+    : item.title;
+  const excerptBody = item.citedQuote || item.abstract;
+
+  // Determine exact file/source type badge & icon (PDF / IMG / MP4 / OUTLINE / MD / WEB / 발췌)
+  const extMatch = (item.vaultPath ?? sourceTitle).match(/\.([a-z0-9]+)$/i);
+  const rawExt = extMatch?.[1]?.toLowerCase() ?? "";
+  const isPdf = item.previewKind === "pdf" || rawExt === "pdf" || item.type === "PDF";
+  const isImg =
+    item.previewKind === "image" ||
+    ["png", "jpg", "jpeg", "gif", "webp", "svg"].includes(rawExt) ||
+    item.type === "이미지";
+  const isVideo =
+    item.previewKind === "video" ||
+    ["mp4", "webm", "mov", "m4v", "ogv"].includes(rawExt) ||
+    item.type === "동영상";
+  const isWeb = item.previewKind === "web" || Boolean(item.url) || item.type === "웹 링크";
+  const isOutline = rawExt === "outline";
+  const isHighlight = item.previewKind === "highlight" || item.type === "하이라이트";
+
+  const typeBadge = isPdf
+    ? { label: isHighlight ? "PDF 발췌" : "PDF", cls: "is-pdf", Icon: FileText }
+    : isImg
+      ? { label: isHighlight ? "이미지 발췌" : (rawExt ? rawExt.toUpperCase() : "IMG"), cls: "is-img", Icon: ImageIcon }
+      : isVideo
+        ? { label: rawExt ? rawExt.toUpperCase() : "MP4", cls: "is-video", Icon: Film }
+        : isWeb
+          ? { label: "웹 링크", cls: "is-web", Icon: Globe }
+          : isOutline
+            ? { label: isHighlight ? "OUTLINE 발췌" : "OUTLINE", cls: "is-outline", Icon: ListTree }
+            : isHighlight
+              ? { label: "발췌", cls: "is-hl", Icon: Highlighter }
+              : { label: rawExt === "md" ? "MD" : item.type || "문서", cls: "is-doc", Icon: FileText };
+
+  // Resolve vault image preview automatically when source is an image file without a custom crop thumbnail
+  let previewImgSrc = item.thumbnailDataUrl;
+  if (!previewImgSrc && isImg && item.vaultPath) {
+    const vf = vault.getFileByPath(item.vaultPath);
+    if (vf) {
+      const emb = embedFor(vault, vf);
+      if (emb && emb.kind === "image") previewImgSrc = emb.src;
+    }
+  }
+
+  // The passage inside the text of its source, so users can scroll and read around it
+  const context = useSourceContext(item.vaultPath, excerptBody || "", item.citedPage);
+
+  const bodyScrollRef = useRef<HTMLDivElement>(null);
+  const highlightMarkRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const body = bodyScrollRef.current;
+    const mark = highlightMarkRef.current;
+    if (!body || !mark) return;
+    window.requestAnimationFrame(() => {
+      // Scroll ONLY the inner context box (never use scrollIntoView, which scrolls the document behind the popover!)
+      const markRect = mark.getBoundingClientRect();
+      const bodyRect = body.getBoundingClientRect();
+      const targetScroll =
+        body.scrollTop + (markRect.top - bodyRect.top) - body.clientHeight / 2 + markRect.height / 2;
+      body.scrollTop = Math.max(0, targetScroll);
+    });
+  }, [item.id, context.before]);
+
+  const TypeIcon = typeBadge.Icon;
+
+  // NotebookLM × Jenni hybrid source preview card:
+  // Title on left + type pill on right, bordered scrollable context box with faded before/after context, and `분할 탭에서 크게 보기`
   return (
-    <div ref={popRef} className="jn-cit-detail-popover" style={style}>
-      <CitationCardView
-        key={item.id}
-        item={item}
-        variant="inline"
-        carousel={{
-          index,
-          total: items.length,
-          onPrev: () => setActiveCitationIndex(index - 1),
-          onNext: () => setActiveCitationIndex(index + 1),
-        }}
-        onClose={closeCitationPopover}
-      />
+    <div
+      ref={popRef}
+      className="nlm-cit-popover"
+      style={style}
+      onWheel={(e) => e.stopPropagation()}
+    >
+      <div className="nlm-cit-head">
+        <div className="nlm-cit-title-row">
+          <div className="nlm-cit-title" title={sourceTitle}>
+            {sourceTitle}
+          </div>
+          <span className={cx("nlm-cit-type-pill", typeBadge.cls)}>
+            <TypeIcon size={11} />
+            <span>{typeBadge.label}</span>
+          </span>
+        </div>
+        {(item.sourceRef || item.citedPage) && (
+          <div className="nlm-cit-sub">
+            {item.sourceRef || (item.citedPage ? `p.${item.citedPage}` : "")}
+          </div>
+        )}
+      </div>
+
+      <div className="nlm-cit-context-frame">
+        <div className="nlm-cit-body" ref={bodyScrollRef}>
+          {previewImgSrc && (
+            <div className="jn-cit-crop-wrap" onClick={handleOpenSource} title="분할 탭에서 크게 보기">
+              <img src={previewImgSrc} alt={sourceTitle} className="jn-cit-crop-img" />
+            </div>
+          )}
+          <div className="nlm-cit-excerpt">
+            {context.before && <p className="nlm-cit-ctx-dim">{context.before}</p>}
+            <p className="nlm-cit-ctx-focus">
+              <mark ref={highlightMarkRef} className="dl-acc-hl">
+                {context.highlight}
+              </mark>
+            </p>
+            {context.isSummary && <div className="nlm-cit-ctx-label">원문</div>}
+            {context.loading && <p className="nlm-cit-ctx-dim">원문을 불러오는 중…</p>}
+            {context.after && <p className="nlm-cit-ctx-dim">{context.after}</p>}
+          </div>
+        </div>
+      </div>
+
+      <div className="nlm-cit-foot">
+        <button
+          type="button"
+          className="dl-acc-open-btn"
+          onClick={handleOpenSource}
+        >
+          <span>분할 탭에서 크게 보기</span>
+          <ExternalLink size={11} />
+        </button>
+      </div>
     </div>
   );
 }

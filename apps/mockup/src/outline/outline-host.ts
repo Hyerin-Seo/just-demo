@@ -9,17 +9,24 @@ import { dragManager, notice, openConfirm, openSuggest } from "@just-demo/ui";
 import { dirname, type TFile } from "@just-demo/vault";
 import { openWebBeside } from "../jenni/store";
 import { layout, openFile, openLinkText, openSearch, settings, vault } from "../app/store";
-import { addChatContextChip } from "../jenni/store";
-import { getDocLibraryItems } from "../jenni/doc-library-store";
+import { addChatContextChip, jenniUi } from "../jenni/store";
+import {
+  HARVEST_CLIP_MIME,
+  clearActiveHarvestDrag,
+  getDocLibraryItems,
+  migrateOutlineLibraryToDoc,
+  setActiveHarvestDrag,
+} from "../jenni/doc-library-store";
 import { openNewCommentPopover } from "../jenni/comments-store";
 import { buildSlotDraft } from "../jenni/SlotMemoOverlay";
 import { slotMemoStore, stripInlineRefTokens } from "../jenni/slot-memo-store";
-import { migrateOutlineLibraryToDoc } from "../jenni/doc-library-store";
 import { buildNodeLink, createSiblingFile } from "./outline-document";
 import { attachWikilinkSuggest } from "./outline-suggest";
 import {
+  getOutlineGhost,
   getOutlineGhostVersion,
   renderOutlineGhostForNode,
+  showOutlineGhostForPath,
   subscribeOutlineGhost,
 } from "./outline-ghost";
 import {
@@ -111,16 +118,35 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
       }, { frontmatter: false });
       // The outliner reads a tag's href for its search ("#tag"), as Obsidian renders it.
       el.querySelectorAll<HTMLAnchorElement>("a.tag[data-tag]").forEach((a) => a.setAttribute("href", `#${a.dataset.tag}`));
-      // Render inline citations (`[1]`, `[1..3]`, `(Author, 2026)`, `(문서명, p.1)`) as compact NotebookLM pill badges
+      // Render inline citations (`[1]`, `[1..36]`, `(Author, 2026)`, `(문서명, p.1)`) as NotebookLM-style circular chips with 5-per-page pagination (`1 2 3 4 5 ›`)
       const citRe = /\[\d+(?:\s*(?:\.\.|[-–,])\s*\d+)*\]|\([^()]{2,60}?(?:,\s*\d{4}(?:\s*,\s*p\.?\s*\d+)?|(?:,|·)\s*p\.?\s*\d+)\)/g;
       const libItems = src ? getDocLibraryItems(src) : [];
-      const formatBadgeLabel = (rawCit: string): string => {
+      const parseNumbers = (rawCit: string): number[] => {
         const bracket = rawCit.match(/^\[([\d\s.,\-–]+)\]$/);
         if (bracket) {
-          const inner = bracket[1].replace(/\s+/g, "");
-          const parts = inner.split(",").filter(Boolean);
-          if (parts.length > 2) return `${parts[0]}..${parts[parts.length - 1]}`;
-          return inner;
+          const nums: number[] = [];
+          const seen = new Set<number>();
+          for (const part of bracket[1].split(",")) {
+            const p = part.trim();
+            const range = p.match(/^(\d+)\s*(?:\.\.|[-–])\s*(\d+)$/);
+            if (range) {
+              const start = Math.max(1, Number(range[1]));
+              const end = Math.min(Math.max(start, Number(range[2])), start + 99);
+              for (let n = start; n <= end; n++) {
+                if (!seen.has(n)) {
+                  seen.add(n);
+                  nums.push(n);
+                }
+              }
+            } else if (/^\d+$/.test(p)) {
+              const n = Number(p);
+              if (n >= 1 && !seen.has(n)) {
+                seen.add(n);
+                nums.push(n);
+              }
+            }
+          }
+          return nums.length > 0 ? nums : [1];
         }
         const inner = rawCit.replace(/^\(|\)$/g, "").trim();
         const head = inner.split(/[,·]/)[0]?.trim().toLowerCase() || "";
@@ -130,13 +156,113 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
             (it.path && it.path.toLowerCase().includes(head)) ||
             (it.sourceRef && it.sourceRef.toLowerCase().includes(head)),
         );
-        return String(idx >= 0 ? idx + 1 : 1);
+        return [idx >= 0 ? idx + 1 : 1];
       };
+
+      const buildOutlineChipGroup = (rawCit: string): HTMLSpanElement => {
+        const numbers = parseNumbers(rawCit);
+        const wrap = el.ownerDocument.createElement("span");
+        wrap.className = "ol-nlm-cite-group";
+        wrap.dataset.citation = rawCit;
+        const pageSize = 5;
+        let page = 0;
+        const totalPages = Math.max(1, Math.ceil(numbers.length / pageSize));
+
+        const render = () => {
+          wrap.innerHTML = "";
+          const start = page * pageSize;
+          const slice = numbers.slice(start, start + pageSize);
+          if (totalPages > 1 && page > 0) {
+            const prev = el.ownerDocument.createElement("button");
+            prev.type = "button";
+            prev.className = "ol-nlm-cite-chip is-nav";
+            prev.textContent = "‹";
+            prev.title = "이전 출처 목록";
+            prev.addEventListener("mousedown", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            });
+            prev.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              page = Math.max(0, page - 1);
+              render();
+            });
+            wrap.appendChild(prev);
+          }
+          for (const num of slice) {
+            const chip = el.ownerDocument.createElement("button");
+            chip.type = "button";
+            chip.className = "ol-nlm-cite-chip";
+            chip.dataset.citation = rawCit;
+            chip.dataset.sourceIndex = String(num);
+            chip.textContent = String(num);
+            chip.draggable = true;
+            chip.addEventListener("dragstart", (e) => {
+              e.stopPropagation();
+              if (!e.dataTransfer) return;
+              const libItems = getDocLibraryItems(sourcePath());
+              const matched = libItems[num - 1];
+              const title = matched?.title || `출처 [${num}]`;
+              const payload = {
+                kind: "highlight" as const,
+                title,
+                excerpt: matched?.excerpt || `각주 [${num}] (${title})`,
+                insertText: `[${num}]`,
+                path: matched?.path,
+                url: matched?.url,
+                sourceRef: `출처 [${num}]`,
+              };
+              setActiveHarvestDrag(payload);
+              e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+              e.dataTransfer.setData("text/plain", title);
+              e.dataTransfer.effectAllowed = "copy";
+            });
+            chip.addEventListener("dragend", () => clearActiveHarvestDrag());
+            chip.addEventListener("mouseenter", () => {
+              window.dispatchEvent(
+                new CustomEvent("jenni:editor-citation-hover-enter", {
+                  detail: { label: rawCit, sourceIndex: num, el: chip },
+                }),
+              );
+            });
+            chip.addEventListener("mouseleave", () => {
+              window.dispatchEvent(new CustomEvent("jenni:editor-citation-hover-leave"));
+            });
+            chip.addEventListener("mousedown", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            });
+            wrap.appendChild(chip);
+          }
+          if (totalPages > 1 && page < totalPages - 1) {
+            const next = el.ownerDocument.createElement("button");
+            next.type = "button";
+            next.className = "ol-nlm-cite-chip is-nav";
+            next.textContent = "›";
+            next.title = `다음 출처 (${start + pageSize + 1}~${numbers[numbers.length - 1]})`;
+            next.addEventListener("mousedown", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            });
+            next.addEventListener("click", (e) => {
+              e.preventDefault();
+              e.stopPropagation();
+              page = Math.min(totalPages - 1, page + 1);
+              render();
+            });
+            wrap.appendChild(next);
+          }
+        };
+        render();
+        return wrap;
+      };
+
       const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
       const textNodes: Text[] = [];
       let cur: Node | null;
       while ((cur = walker.nextNode())) {
-        if (cur.parentElement?.closest("a, code, pre, .ol-inline-citation, .ol-nlm-cite-badge")) continue;
+        if (cur.parentElement?.closest("a, code, pre, .ol-inline-citation, .ol-nlm-cite-group")) continue;
         if (citRe.test(cur.textContent ?? "")) textNodes.push(cur as Text);
         citRe.lastIndex = 0;
       }
@@ -148,12 +274,7 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
         let m: RegExpExecArray | null;
         while ((m = citRe.exec(raw)) !== null) {
           if (m.index > last) frag.appendChild(el.ownerDocument.createTextNode(raw.slice(last, m.index)));
-          const span = el.ownerDocument.createElement("span");
-          span.className = "ol-nlm-cite-badge";
-          span.dataset.citation = m[0];
-          span.title = m[0];
-          span.textContent = formatBadgeLabel(m[0]);
-          frag.appendChild(span);
+          frag.appendChild(buildOutlineChipGroup(m[0]));
           last = m.index + m[0].length;
         }
         if (last < raw.length) frag.appendChild(el.ownerDocument.createTextNode(raw.slice(last)));
@@ -171,7 +292,11 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
     mirrorCount: (nodeId) => getMirrorCount(nodeId),
     subscribeMirrors: (listener) => subscribeMirrors(listener),
     showMirrors: (nodeId) => showMirrorLocations(nodeId),
-    renderInlineGhost: ({ id }) => renderOutlineGhostForNode(sourcePath(), id),
+    renderInlineGhost: ({ id, text }) => renderOutlineGhostForNode(sourcePath(), id, text),
+    isInlineDiff: (nodeId) => {
+      const g = getOutlineGhost(sourcePath());
+      return Boolean(g && g.nodeId === nodeId && g.mode === "diff");
+    },
     getInlineGhostVersion: () => getOutlineGhostVersion(),
     subscribeInlineGhost: (listener) => subscribeOutlineGhost(listener),
     nodeMenuItems: (nodeId, targetIds) => {
@@ -181,66 +306,27 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
         if (node) {
           const effectiveIds = targetIds && targetIds.length > 0 ? targetIds : [nodeId];
           items.push({
-            label: "AI 이어쓰기",
+            label: "AI 편집",
             run: () => {
               const p = sourcePath() || layout.getActiveTab()?.view.path || "";
-              if (getRoots && onCommitRoots) {
-                const existing = slotMemoStore
-                  .get()
-                  .slots.find((sl) => sl.pagePath === p && !sl.resolved && sl.outlineNodeId === nodeId);
-                const prompt =
-                  (existing ? stripInlineRefTokens(existing.memo).trim() : "") ||
-                  (node.text || "").trim() ||
-                  "핵심 내용 이어쓰기";
-                const sources = existing?.sources ?? [];
-                const { draftText } = buildSlotDraft(prompt, sources, Boolean(existing?.revisions.length));
-                const now = Date.now();
-                const insertChild = (nodes: OutlineNode[]): { next: OutlineNode[]; hit: boolean } => {
-                  let hit = false;
-                  const next = nodes.map((n) => {
-                    if (n.id === nodeId) {
-                      hit = true;
-                      return {
-                        ...n,
-                        collapsed: false,
-                        children: [
-                          ...n.children,
-                          { id: generateNodeId(), text: draftText, children: [], createdAt: now, updatedAt: now },
-                        ],
-                        updatedAt: now,
-                      };
-                    }
-                    if (n.children.length) {
-                      const sub = insertChild(n.children);
-                      if (sub.hit) {
-                        hit = true;
-                        return { ...n, children: sub.next };
-                      }
-                    }
-                    return n;
-                  });
-                  return { next, hit };
-                };
-                const res = insertChild(getRoots());
-                if (res.hit) {
-                  onCommitRoots(res.next);
-                  notice("AI 이어쓰기 불릿을 추가했습니다");
-                  return;
-                }
-              }
-              window.dispatchEvent(
-                new CustomEvent("jenni:outline-ai-continue", {
-                  detail: {
-                    path: p,
-                    nodeId,
-                    quote: (node.text || "").trim(),
-                  },
-                }),
+              const orig = (node.text || "").trim();
+              const { draftText, citation, citationId } = buildSlotDraft(
+                orig || "핵심 내용 다듬기",
+                [],
+                true,
+                orig || undefined,
               );
+              showOutlineGhostForPath(p, {
+                nodeId,
+                mode: orig.length > 0 ? "diff" : "ghost",
+                text: draftText,
+                citation,
+                citationId,
+              });
             },
           });
           items.push({
-            label: "근거 (Context)",
+            label: "포스트잇",
             run: () => {
               window.dispatchEvent(
                 new CustomEvent("jenni:outline-open-context", {
@@ -271,10 +357,17 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
           items.push({
             label:
               effectiveIds.length > 1
-                ? `AI 채팅에 추가 (${effectiveIds.length}개)`
-                : "AI 채팅 컨텍스트에 추가",
+                ? `채팅에서 인용 (${effectiveIds.length}개)`
+                : "채팅에서 인용",
             run: () => {
               addOutlineNodesToAiChat(getRoots(), effectiveIds, sourcePath());
+            },
+          });
+          items.push({
+            label: "검토",
+            run: () => {
+              settings.set({ rightOpen: true });
+              jenniUi.set({ rightPanelMode: "review" });
             },
           });
         }

@@ -749,7 +749,7 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
             className={cx("gb-scaffold-tab", tab === "notes" && "is-active")}
             onClick={() => setTab("notes")}
           >
-            Context{totalPageSlots > 0 ? ` (${totalPageSlots})` : ""}
+            Sticky{totalPageSlots > 0 ? ` (${totalPageSlots})` : ""}
           </button>
         </div>
         <button
@@ -773,7 +773,7 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
       {/* Unified Sub-header row across all 3 tabs: Scaffold / Library / Notes + right-aligned actions */}
       <div className="gb-scaffold-subhead">
         <span className="gb-scaffold-subhead-label">
-          {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Section Context"}
+          {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Sticky"}
         </span>
         <div className="gb-scaffold-subhead-actions">
           {tab === "outline" && (
@@ -791,7 +791,7 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
             type="button"
             className="jenni-panel-icon-btn"
             aria-label={
-              tab === "outline" ? "새 섹션 추가" : tab === "library" ? "자료 추가" : "현재 커서 위치에 새 메모 추가"
+              tab === "outline" ? "새 섹션 추가" : tab === "library" ? "자료 추가" : "현재 커서 위치에 새 포스트잇 붙이기"
             }
             title={
               tab === "outline"

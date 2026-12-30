@@ -14,13 +14,19 @@ import {
   VIBE_DOCS_REPORT_PATH,
 } from "../jenni/vibe-docs-report";
 import {
+  CITATION_TEST_MD_CONTENT,
+  CITATION_TEST_MD_PATH,
+  OUTLINE_TEST_PATH,
+  createOutlineTestDemoNode,
+} from "../jenni/citation-test-seed";
+import {
   PARIS_BINARY_ASSETS,
   PARIS_BLOG_PATH,
   PARIS_BLOG_STARTER_CONTENT,
   PARIS_OUTLINE_CONTENT,
   PARIS_OUTLINE_PATH,
 } from "../jenni/paris-travel-seed";
-import { outlineIndexText, retargetOutlineFiles } from "../outline/outline-document";
+import { outlineIndexText, readOutlineText, retargetOutlineFiles, writeOutlineText } from "../outline/outline-document";
 import { DEMO_VAULT_ID, resolveCurrentVault, vaultKeyPrefix } from "./vaults";
 import { getPreloadedVaultSnapshot, idbDeleteVaultSnapshot, persistVaultToIdb } from "./vault-idb";
 
@@ -258,8 +264,42 @@ runSeedOnce("seed-paris-travel", () => {
     vault.create(PARIS_BLOG_PATH, PARIS_BLOG_STARTER_CONTENT);
   }
 });
+// Ensure the NotebookLM Footnote & Source Citation test sandbox page exists once and opens right away.
+const hasCitationTestTab = layout
+  .getGroups()
+  .some((g) => g.tabs.some((t) => t.view.path === CITATION_TEST_MD_PATH));
+if (currentVault.id === DEMO_VAULT_ID && hasCitationTestTab && !vault.getFileByPath(CITATION_TEST_MD_PATH)) {
+  vault.create(CITATION_TEST_MD_PATH, CITATION_TEST_MD_CONTENT);
+}
+runSeedOnce("seed-citation-test-v3", () => {
+  if (currentVault.id !== DEMO_VAULT_ID) return;
+  if (!vault.getFileByPath(CITATION_TEST_MD_PATH)) {
+    vault.create(CITATION_TEST_MD_PATH, CITATION_TEST_MD_CONTENT);
+  }
+  const testFile = vault.getFileByPath(CITATION_TEST_MD_PATH);
+  if (testFile) {
+    const alreadyOpen = layout.getGroups().some((g) => g.tabs.some((t) => t.view.path === CITATION_TEST_MD_PATH));
+    if (!alreadyOpen) layout.open(viewFor(testFile), "tab");
+    explorer.reveal(CITATION_TEST_MD_PATH);
+  }
+});
 
-// One-time cleanup of accumulated `.trash` entries from previously respawning demo files.
+// Seed footnote & comment demo bullets into `3. 자료/아웃라인 테스트.outline` once (preserving user's existing bullets).
+runSeedOnce("seed-outline-test-demo-v1", () => {
+  if (currentVault.id !== DEMO_VAULT_ID) return;
+  const f = vault.getFileByPath(OUTLINE_TEST_PATH);
+  if (!f) return;
+  const { project } = readOutlineText(vault.read(f), f.basename);
+  if (!project) return;
+  if (!project.rootNodes.some((n) => n.id === "ol-cit-test-root")) {
+    const nextProject = {
+      ...project,
+      rootNodes: [...project.rootNodes, createOutlineTestDemoNode()],
+      updatedAt: Date.now(),
+    };
+    vault.modify(f, writeOutlineText(nextProject, f.basename));
+  }
+});
 if (!load<boolean>("trash-emptied-20261223")) {
   emptyTrash();
   save("trash-emptied-20261223", true);
@@ -308,6 +348,7 @@ export async function resetDemo() {
     "seed-obsidian-docs",
     "seed-vibe-docs",
     "seed-paris-travel",
+    "seed-citation-test-v3",
     "trash-emptied-20261223",
   ]) {
     storage?.removeItem(KEY + k);

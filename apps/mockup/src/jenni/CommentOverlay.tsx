@@ -22,6 +22,7 @@ import {
   Play,
   Quote,
   Search,
+  Smile,
   Sparkles,
   Square,
   StickyNote,
@@ -31,9 +32,10 @@ import {
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { setCommentHighlights, setGhostSuggestion, setInlineDiff, type CommentHighlightRange } from "@just-demo/editor";
-import { DRAG_MIME, cx, notice } from "@just-demo/ui";
+import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
 import { activeEditor, getWritingTab, layout, openFile, settings, useStore, vault, useLayoutState } from "../app/store";
+import { avatarStore, pickRoleAvatar } from "./avatar-store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { jenniUi, openSourceReader } from "./store";
 import { sectionZoomStore } from "./ScaffoldSidebar";
@@ -41,8 +43,11 @@ import type { CitationItem } from "./types";
 import { useTabVisible } from "./useTracking";
 import {
   addDocLibraryItem,
+  clearActiveHarvestDrag,
   docLibraryStore,
   getDocLibraryItems,
+  hasHarvestDrag,
+  readHarvestDragPayload,
   harvestToLibrary,
   resolveHarvestTargetDocPath,
   setHarvestTarget,
@@ -166,18 +171,46 @@ const MANAGER_MENTIONS: Array<{ role: CommentAuthorRole; name: string; desc: str
   { role: "resource", name: "리소스 매니저", desc: "볼트 노트 · 자료 연결" },
 ];
 
-function clampPopoverPos(rect: AnchorRect, width = 328, height = 300) {
-  const rightPanel = document.querySelector<HTMLElement>(".jenni-right-panel");
-  const rightLimit = rightPanel ? rightPanel.getBoundingClientRect().left - 12 : window.innerWidth - 16;
-  const vh = window.innerHeight;
+function clampPopoverPos(
+  rect: AnchorRect,
+  preferredWidth = 344,
+  estimatedHeight = 320,
+): { top: number; left: number; width: number } {
+  const activeEditorEl =
+    document.querySelector<HTMLElement>(".workspace-leaf.mod-active .jenni-md-main") ??
+    document.querySelector<HTMLElement>(".workspace-leaf.mod-active .outline-view") ??
+    document.querySelector<HTMLElement>(".workspace-leaf.mod-active .media-harvest-shell") ??
+    document.querySelector<HTMLElement>(".workspace-leaf.mod-active .pdf-ai-root") ??
+    document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ??
+    document.querySelector<HTMLElement>(".jenni-md-main") ??
+    document.querySelector<HTMLElement>(".outline-view");
+  const paneRect = activeEditorEl?.getBoundingClientRect();
 
-  let left = rect.right + 12;
-  if (left + width > rightLimit) {
-    left = rect.left - width - 12;
+  const leftLimit = paneRect ? paneRect.left + 12 : 16;
+  const rightLimit = paneRect ? paneRect.right - 12 : window.innerWidth - 16;
+  const topLimit = paneRect ? Math.max(52, paneRect.top + 8) : 52;
+  const bottomLimit = paneRect ? paneRect.bottom - 12 : window.innerHeight - 16;
+
+  const availPaneWidth = Math.max(240, rightLimit - leftLimit);
+  const width = Math.min(preferredWidth, availPaneWidth);
+
+  // GitBook-style anchor directly under the visible teardrop pin:
+  // - Wide pane: starts aligned with the pin's left edge (`rect.left`) and opens cleanly to the right!
+  // - Narrow / split pane: shifts smoothly left (`rightLimit - width`) so it stays 100% inside the tab!
+  const left = Math.max(leftLimit, Math.min(rightLimit - width, rect.left));
+
+  // Always open directly BELOW the teardrop pin (`rect.bottom + 8`) so the pin stays visible as the anchor;
+  // flip ABOVE (`rect.top - estimatedHeight - 8`) only if there's much more room above than below.
+  const spaceBelow = bottomLimit - (rect.bottom + 8);
+  const spaceAbove = rect.top - 8 - topLimit;
+  const clampedH = Math.min(estimatedHeight, Math.max(200, bottomLimit - topLimit));
+  let top: number;
+  if (spaceBelow >= Math.min(clampedH, 240) || spaceBelow >= spaceAbove) {
+    top = Math.max(topLimit, Math.min(bottomLimit - clampedH, rect.bottom + 8));
+  } else {
+    top = Math.max(topLimit, rect.top - clampedH - 8);
   }
-  left = Math.max(16, Math.min(rightLimit - width, left));
-  const top = Math.max(52, Math.min(vh - height - 16, rect.top - 4));
-  return { top, left };
+  return { top, left, width };
 }
 
 /** Figma-style solid circular initial avatar — role is distinguished purely by color & initial */
@@ -185,12 +218,14 @@ function FigmaAvatar({
   role = "user",
   size = "md",
   title,
+  editable,
 }: {
   role?: CommentAuthorRole;
   size?: "sm" | "md";
   title?: string;
+  editable?: boolean;
 }) {
-  const initial = role === "research" ? "R" : role === "reference" ? "F" : role === "resource" ? "S" : "Y";
+  const avatars = useStore(avatarStore);
   const label =
     title ??
     (role === "research"
@@ -200,18 +235,42 @@ function FigmaAvatar({
         : role === "resource"
           ? "리소스 매니저"
           : "You");
+  const canEdit = editable ?? size === "md";
+  const src = avatars[role];
+  if (canEdit) {
+    return (
+      <button
+        type="button"
+        className={cx("fg-avatar", `mod-${role}`, `is-${size}`, "is-editable")}
+        title={`${label} (클릭해 아이콘 이미지 변경)`}
+        aria-label={`${label} 아이콘 이미지 변경`}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          pickRoleAvatar(role);
+        }}
+      >
+        <img src={src} alt={label} className="fg-avatar-img" />
+      </button>
+    );
+  }
   return (
     <span className={cx("fg-avatar", `mod-${role}`, `is-${size}`)} title={label} aria-hidden="true">
-      {initial}
+      <img src={src} alt={label} className="fg-avatar-img" />
     </span>
   );
 }
 
-/** Highlight `@리서치 매니저` etc. in Figma Blue inside rendered comment messages */
+/** Highlight `@리서치 매니저` mentions and `@[파일명]` inline source chips inside rendered comment messages */
 function renderMentionText(text: string) {
-  const parts = text.split(/(@(?:리서치|레퍼런스|리소스)\s*매니저|@\S+)/g);
+  const parts = text.split(/(@\[[^\]]+\]|@(?:리서치|레퍼런스|리소스)\s*매니저|@\S+)/g);
   return parts.map((part, i) =>
-    part.startsWith("@") ? (
+    part.startsWith("@[") && part.endsWith("]") ? (
+      <span key={i} className="fg-inline-ref-chip">
+        <FileText size={11} />
+        <span>{part.slice(2, -1)}</span>
+      </span>
+    ) : part.startsWith("@") ? (
       <span key={i} className="fg-mention-token">
         {part}
       </span>
@@ -882,6 +941,14 @@ type MentionOption =
   | { kind: "manager"; id: string; role: CommentAuthorRole; name: string; desc: string }
   | { kind: "source"; id: string; name: string; desc: string };
 
+type CommentInlineChip = {
+  id: string;
+  label: string;
+  kind: "file" | "clip" | "bullet";
+};
+
+const FIGMA_QUICK_EMOJIS = ["🤗", "👍", "👀", "🔥", "💡", "✅", "❤️", "🙏"];
+
 function MentionReplyInput({
   value,
   onChange,
@@ -889,6 +956,11 @@ function MentionReplyInput({
   placeholder,
   autoFocus = false,
   multiline = false,
+  chips = [],
+  onRemoveChip,
+  images = [],
+  onAddImages,
+  onRemoveImage,
 }: {
   value: string;
   onChange: (next: string) => void;
@@ -896,10 +968,78 @@ function MentionReplyInput({
   placeholder: string;
   autoFocus?: boolean;
   multiline?: boolean;
+  chips?: CommentInlineChip[];
+  onRemoveChip?: (id: string) => void;
+  images?: string[];
+  onAddImages?: (dataUrls: string[]) => void;
+  onRemoveImage?: (index: number) => void;
 }) {
   const [mentionIdx, setMentionIdx] = useState(0);
   const [forceMention, setForceMention] = useState(false);
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
+  const imgInputRef = useRef<HTMLInputElement>(null);
+
+  // Auto-grow textarea height smoothly as text wraps or Shift+Enter adds lines (exact Figma comment composer spec)
+  useEffect(() => {
+    const el = inputRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    const nextH = Math.min(160, Math.max(22, el.scrollHeight));
+    el.style.height = `${nextH}px`;
+  }, [value, chips.length, images.length]);
+
+  const handleImagePick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = e.target.files ? Array.from(e.target.files) : [];
+    e.target.value = "";
+    if (!files.length || !onAddImages) return;
+    const remaining = Math.max(0, 5 - images.length);
+    if (remaining === 0) {
+      notice("최대 5개의 이미지 및 GIF를 업로드할 수 있습니다.");
+      return;
+    }
+    const picked = files.slice(0, remaining);
+    const compressToDataUrl = (file: File): Promise<string> =>
+      new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onerror = () => resolve("");
+        reader.onload = () => {
+          const rawUrl = String(reader.result || "");
+          if (file.type === "image/gif" && rawUrl.length < 400_000) {
+            resolve(rawUrl);
+            return;
+          }
+          const img = new Image();
+          img.onerror = () => resolve(rawUrl.length < 400_000 ? rawUrl : "");
+          img.onload = () => {
+            try {
+              const maxDim = 720;
+              const scale = Math.min(1, maxDim / Math.max(img.naturalWidth || 1, img.naturalHeight || 1));
+              const w = Math.max(1, Math.round((img.naturalWidth || 1) * scale));
+              const h = Math.max(1, Math.round((img.naturalHeight || 1) * scale));
+              const canvas = document.createElement("canvas");
+              canvas.width = w;
+              canvas.height = h;
+              const ctx = canvas.getContext("2d");
+              if (!ctx) {
+                resolve(rawUrl.length < 400_000 ? rawUrl : "");
+                return;
+              }
+              ctx.drawImage(img, 0, 0, w, h);
+              resolve(canvas.toDataURL("image/jpeg", 0.8));
+            } catch {
+              resolve(rawUrl.length < 400_000 ? rawUrl : "");
+            }
+          };
+          img.src = rawUrl;
+        };
+        reader.readAsDataURL(file);
+      });
+    Promise.all(picked.map(compressToDataUrl)).then((urls) => {
+      const valid = urls.filter(Boolean);
+      if (valid.length > 0) onAddImages(valid);
+    });
+  };
 
   const mentionMatch = value.match(/(?:^|\s)@([^\s]*)$/);
   const mentionQuery = mentionMatch ? (mentionMatch[1] ?? "").toLowerCase() : "";
@@ -1027,56 +1167,187 @@ function MentionReplyInput({
         </div>
       )}
 
-      <div className={cx("fg-reply-pill", multiline && "is-multiline")}>
-        {multiline ? (
-          <textarea
-            ref={inputRef as React.RefObject<HTMLTextAreaElement>}
-            rows={2}
-            autoFocus={autoFocus}
-            placeholder={placeholder}
-            value={value}
-            onChange={(e) => {
-              setForceMention(false);
-              onChange(e.target.value);
-            }}
-            onKeyDown={handleKeyDown}
-          />
-        ) : (
-          <input
-            ref={inputRef as React.RefObject<HTMLInputElement>}
-            type="text"
-            autoFocus={autoFocus}
-            placeholder={placeholder}
-            value={value}
-            onChange={(e) => {
-              setForceMention(false);
-              onChange(e.target.value);
-            }}
-            onKeyDown={handleKeyDown}
-          />
-        )}
-        <button
-          type="button"
-          className={cx("fg-mention-trigger", mentionOpen && "is-active")}
-          title="AI 매니저 호출 (@)"
-          onMouseDown={(e) => {
-            e.preventDefault();
-            setForceMention((v) => !v);
-            inputRef.current?.focus();
-          }}
-        >
-          <AtSign size={13} />
-        </button>
-        <button
-          type="button"
-          className={cx("fg-send-circle", value.trim() && "is-ready")}
-          disabled={!value.trim()}
-          aria-label="Send"
-          onClick={onSubmit}
-        >
-          <ArrowUp size={13} strokeWidth={2.5} />
-        </button>
-      </div>
+      <input
+        ref={imgInputRef}
+        type="file"
+        accept="image/*"
+        multiple
+        style={{ display: "none" }}
+        onChange={handleImagePick}
+      />
+
+      {emojiOpen && (
+        <div className="fg-emoji-popover" onMouseDown={(e) => e.preventDefault()}>
+          {FIGMA_QUICK_EMOJIS.map((em) => (
+            <button
+              key={em}
+              type="button"
+              className="fg-emoji-btn"
+              onClick={() => {
+                onChange(`${value}${em}`);
+                setEmojiOpen(false);
+                inputRef.current?.focus();
+              }}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* Exact Figma 2-state Comment Composer: compact 1-line when empty; expands with divider + [😊 @ 🖼️ | ↑] the moment you type 1 char or attach chip/image */}
+      {(() => {
+        const isExpanded = Boolean(multiline || value.length > 0 || chips.length > 0 || images.length > 0);
+        const canSend = Boolean(value.trim() || chips.length > 0 || images.length > 0);
+        return (
+          <div className={cx("fg-reply-pill is-figma-composer", isExpanded && "is-expanded")}>
+            <div className="fg-figma-body">
+              {chips.length > 0 && (
+                <div className="fg-reply-inline-chips">
+                  {chips.map((ch) => (
+                    <span key={ch.id} className="fg-reply-chip" title={ch.label}>
+                      <FileText size={10} />
+                      <span className="fg-reply-chip-label">{ch.label}</span>
+                      {onRemoveChip && (
+                        <button
+                          type="button"
+                          className="fg-reply-chip-x"
+                          aria-label={`${ch.label} 제거`}
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          onClick={() => onRemoveChip(ch.id)}
+                        >
+                          <X size={10} />
+                        </button>
+                      )}
+                    </span>
+                  ))}
+                </div>
+              )}
+
+              <textarea
+                ref={inputRef}
+                rows={1}
+                autoFocus={autoFocus}
+                className="fg-reply-textarea"
+                placeholder={placeholder}
+                value={value}
+                onChange={(e) => {
+                  setForceMention(false);
+                  onChange(e.target.value);
+                }}
+                onKeyDown={handleKeyDown}
+              />
+
+              {images.length > 0 && (
+                <div className="fg-figma-img-grid">
+                  {images.map((src, idx) => (
+                    <div key={idx} className="fg-figma-img-item">
+                      <img src={src} alt={`첨부 이미지 ${idx + 1}`} className="fg-figma-img-thumb" />
+                      {onRemoveImage && (
+                        <button
+                          type="button"
+                          className="fg-figma-img-x"
+                          aria-label="이미지 제거"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                          }}
+                          onClick={() => onRemoveImage(idx)}
+                        >
+                          <X size={11} strokeWidth={2.5} />
+                        </button>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            {isExpanded ? (
+              <div className="fg-figma-toolbar">
+                <div className="fg-figma-toolbar-left">
+                  <button
+                    type="button"
+                    className={cx("fg-figma-tool-btn", emojiOpen && "is-active")}
+                    title="이모지 추가"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setEmojiOpen((v) => !v);
+                    }}
+                  >
+                    <Smile size={15} />
+                  </button>
+                  <button
+                    type="button"
+                    className={cx("fg-figma-tool-btn", mentionOpen && "is-active")}
+                    title="AI 매니저 · 자료 언급 (@)"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      setEmojiOpen(false);
+                      setForceMention((v) => !v);
+                      inputRef.current?.focus();
+                    }}
+                  >
+                    <AtSign size={15} />
+                  </button>
+                  {onAddImages && (
+                    <button
+                      type="button"
+                      className="fg-figma-tool-btn"
+                      title="최대 5개의 이미지 및 GIF를 업로드할 수 있습니다."
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setEmojiOpen(false);
+                        imgInputRef.current?.click();
+                      }}
+                    >
+                      <ImageIcon size={15} />
+                    </button>
+                  )}
+                </div>
+                <button
+                  type="button"
+                  className={cx("fg-send-circle is-figma", canSend && "is-ready")}
+                  disabled={!canSend}
+                  aria-label="Send"
+                  title="전송 (Enter) · 줄바꿈 (Shift+Enter)"
+                  onClick={onSubmit}
+                >
+                  <ArrowUp size={14} strokeWidth={2.5} />
+                </button>
+              </div>
+            ) : (
+              <div className="fg-reply-actions">
+                <button
+                  type="button"
+                  className={cx("fg-mention-trigger", mentionOpen && "is-active")}
+                  title="AI 매니저 · 자료 호출 (@)"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    setForceMention((v) => !v);
+                    inputRef.current?.focus();
+                  }}
+                >
+                  <AtSign size={14} />
+                </button>
+                <button
+                  type="button"
+                  className={cx("fg-send-circle is-figma", canSend && "is-ready")}
+                  disabled={!canSend}
+                  aria-label="Send"
+                  title="전송 (Enter)"
+                  onClick={onSubmit}
+                >
+                  <ArrowUp size={14} strokeWidth={2.5} />
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 }
@@ -1093,7 +1364,7 @@ function adoptDraftIntoEditor(
     notice("본문 채택을 해제했습니다");
     return;
   }
-  const activePath = getWritingTab()?.view.path ?? "";
+  const activePath = layout.getActiveTab()?.view.path ?? getWritingTab()?.view.path ?? "";
   if (thread.pagePath && thread.pagePath !== activePath) {
     openFile(thread.pagePath, "current");
   }
@@ -1441,7 +1712,8 @@ export function EditorCommentLayer({
       if (!mainEl) return;
       const mainRect = mainEl.getBoundingClientRect();
       const contentRect = view.contentDOM.getBoundingClientRect();
-      const rightOffset = Math.max(12, mainRect.right - contentRect.right - 56);
+      // `.cm-content` reserves a 48px right gutter; place the 28px slim pin cleanly inside that gutter (10px after text)
+      const rightOffset = Math.max(10, Math.round(mainRect.right - contentRect.right + 10));
       const next: Array<{ thread: CommentThread; top: number; right: number }> = [];
       const doc = view.state.doc;
       const activeZoom = sectionZoomStore.get().active;
@@ -1502,7 +1774,9 @@ export function EditorCommentLayer({
           c.activePopover?.threadId === thread.id ||
           c.focusedThreadId === thread.id;
         const working = c.workingByThread[thread.id];
-        const roles = uniqueRolesOf(thread).slice(0, 2);
+        const leadRole = uniqueRolesOf(thread)[0] ?? "user";
+        const replyCount = thread.replies.length;
+        const isPopoverOpen = c.activePopover?.threadId === thread.id;
         return (
           <button
             key={thread.id}
@@ -1510,15 +1784,15 @@ export function EditorCommentLayer({
             data-pin-thread={thread.id}
             className={cx(
               "fg-canvas-pin",
-              roles.length > 1 && "is-multi",
               isActive && "is-active",
+              isPopoverOpen && "is-popover-open",
               working && "is-working",
             )}
             style={{ top: Math.round(top), right: Math.round(right) }}
             title={
               working
                 ? `${working.author}: ${working.step}`
-                : `#${thread.pinNumber ?? ""} · ${thread.replies[0]?.author ?? "Comment"} (${thread.replies.length})`
+                : `#${thread.pinNumber ?? ""} · ${thread.replies[0]?.author ?? "Comment"} (${replyCount})`
             }
             onClick={(e) => {
               const r = e.currentTarget.getBoundingClientRect();
@@ -1530,9 +1804,8 @@ export function EditorCommentLayer({
               }
             }}
           >
-            {roles.map((role) => (
-              <FigmaAvatar key={role} role={role} size="sm" />
-            ))}
+            <FigmaAvatar role={leadRole} size="sm" />
+            {replyCount > 1 && <span className="fg-canvas-pin-count">{replyCount}</span>}
           </button>
         );
       })}
@@ -1629,8 +1902,95 @@ export function CommentPopoverHost() {
   const bodyScrollRef = useRef<HTMLDivElement>(null);
   const [draftText, setDraftText] = useState("");
   const [replyText, setReplyText] = useState("");
-  const [popMemoOpen, setPopMemoOpen] = useState(false);
+  const [draftChips, setDraftChips] = useState<CommentInlineChip[]>([]);
+  const [replyChips, setReplyChips] = useState<CommentInlineChip[]>([]);
+  const [draftImages, setDraftImages] = useState<string[]>([]);
+  const [replyImages, setReplyImages] = useState<string[]>([]);
   const [popDragOver, setPopDragOver] = useState(false);
+  const [quoteBar, setQuoteBar] = useState<{ text: string; top: number; left: number } | null>(null);
+
+  const handleBodyMouseUp = () => {
+    const sel = window.getSelection();
+    if (!sel || sel.isCollapsed || !bodyScrollRef.current) {
+      setQuoteBar(null);
+      return;
+    }
+    const text = sel.toString().replace(/\s+/g, " ").trim();
+    if (text.length < 2) {
+      setQuoteBar(null);
+      return;
+    }
+    const range = sel.getRangeAt(0);
+    if (!bodyScrollRef.current.contains(range.commonAncestorContainer)) {
+      setQuoteBar(null);
+      return;
+    }
+    const r = range.getBoundingClientRect();
+    const popRect = popoverRef.current?.getBoundingClientRect();
+    if (!popRect) return;
+    setQuoteBar({
+      text,
+      top: Math.max(44, r.top - popRect.top - 34),
+      left: Math.max(12, Math.min(popRect.width - 110, r.left - popRect.left + r.width / 2 - 42)),
+    });
+  };
+
+  const canAcceptCommentDrop = (dt: DataTransfer) => {
+    const types = Array.from(dt.types);
+    return (
+      hasHarvestDrag(dt) ||
+      types.includes(DRAG_MIME) ||
+      types.includes(OUTLINE_DRAG_MIME) ||
+      Boolean(dragManager.draggable)
+    );
+  };
+
+  const extractDroppedCommentChips = (dt: DataTransfer): CommentInlineChip[] => {
+    const out: CommentInlineChip[] = [];
+    const mkId = () => `cc-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+
+    const clip = readHarvestDragPayload(dt);
+    if (clip) {
+      clearActiveHarvestDrag();
+      out.push({ id: mkId(), label: clip.sourceRef || clip.title, kind: "clip" });
+      return out;
+    }
+
+    const outlineRaw = dt.getData(OUTLINE_DRAG_MIME);
+    if (outlineRaw) {
+      try {
+        const payload = JSON.parse(outlineRaw) as ExternalOutlineDragPayload;
+        if (payload.nodes?.length) {
+          const first = (payload.nodes[0].text || "아웃라인 불릿").trim();
+          const short = first.length > 26 ? `${first.slice(0, 24)}…` : first;
+          const label = payload.nodes.length > 1 ? `${short} 외 ${payload.nodes.length - 1}개` : short;
+          out.push({ id: mkId(), label, kind: "bullet" });
+          return out;
+        }
+      } catch {
+        /* ignore */
+      }
+    }
+
+    let paths: string[] = [];
+    const vaultRaw = dt.getData(DRAG_MIME);
+    if (vaultRaw) {
+      try {
+        paths = JSON.parse(vaultRaw) as string[];
+      } catch {
+        paths = [];
+      }
+    } else if (dragManager.draggable) {
+      const d = dragManager.draggable;
+      if (d.type === "file") paths = [d.path];
+      else if (d.type === "files") paths = d.paths;
+    }
+    for (const p of paths) {
+      const name = p.split("/").pop() || p;
+      out.push({ id: mkId(), label: name, kind: "file" });
+    }
+    return out;
+  };
 
   // Listen to block-handle & inline-highlight custom events
   useEffect(() => {
@@ -1685,39 +2045,94 @@ export function CommentPopoverHost() {
   // Auto-scroll thread body when new messages or working status arrive
   const activeThread = c.activePopover ? c.threads.find((t) => t.id === c.activePopover?.threadId) : null;
   const [liveAnchor, setLiveAnchor] = useState<AnchorRect | null>(null);
+  const [liveDraftAnchor, setLiveDraftAnchor] = useState<AnchorRect | null>(null);
+  const [, setPaneResizeTick] = useState(0);
 
-  // Sync liveAnchor whenever activePopover changes
+  // Re-compute adaptive GitBook placement live whenever the document pane resizes (split/unsplit/window resize)
+  useEffect(() => {
+    if (!c.draft && !c.activePopover) return;
+    const editorEl =
+      document.querySelector<HTMLElement>(".workspace-leaf.mod-active .jenni-md-main") ??
+      document.querySelector<HTMLElement>(".workspace-leaf.mod-active .outline-view") ??
+      document.querySelector<HTMLElement>(".workspace-leaf.mod-active .media-harvest-shell") ??
+      document.querySelector<HTMLElement>(".workspace-leaf.mod-active .pdf-ai-root") ??
+      document.querySelector<HTMLElement>(".workspace-leaf.mod-active .view-content") ??
+      document.querySelector<HTMLElement>(".jenni-md-main") ??
+      document.querySelector<HTMLElement>(".outline-view");
+    const bump = () => setPaneResizeTick((n) => n + 1);
+    const ro = editorEl && typeof ResizeObserver !== "undefined" ? new ResizeObserver(bump) : null;
+    if (ro && editorEl) ro.observe(editorEl);
+    window.addEventListener("resize", bump);
+    return () => {
+      ro?.disconnect();
+      window.removeEventListener("resize", bump);
+    };
+  }, [c.draft, c.activePopover]);
+
+  // Sync liveAnchor whenever activePopover / draft changes
   useEffect(() => {
     setLiveAnchor(c.activePopover?.rect ?? null);
+    setQuoteBar(null);
   }, [c.activePopover]);
 
-  // Track document scroll & resize so the floating Comment popover stays anchored to its pin (not stuck on screen)
   useEffect(() => {
-    if (!c.activePopover && !c.draft) return;
-    const threadId = c.activePopover?.threadId ?? null;
+    setLiveDraftAnchor(c.draft?.rect ?? null);
+    setDraftImages([]);
+    setDraftChips([]);
+  }, [c.draft]);
+
+  // Lock Comment Draft popover to its exact line when the active document scrolls (never drift, never close when scrolling other panes!)
+  useEffect(() => {
+    if (!c.draft) return;
+    const scroller =
+      document.querySelector<HTMLElement>(".jenni-md-main .cm-scroller") ??
+      document.querySelector<HTMLElement>(".jenni-md-main") ??
+      document.querySelector<HTMLElement>(".outline-view");
+    if (!scroller) return;
+    let lastScrollTop = scroller.scrollTop;
+    const onDocScroll = () => {
+      const nextScrollTop = scroller.scrollTop;
+      const delta = nextScrollTop - lastScrollTop;
+      lastScrollTop = nextScrollTop;
+      if (delta === 0) return;
+      setLiveDraftAnchor((prev) => {
+        if (!prev) return prev;
+        const nextTop = prev.top - delta;
+        const nextBottom = prev.bottom - delta;
+        const sr = scroller.getBoundingClientRect();
+        if (nextBottom < sr.top + 8 || nextTop > sr.bottom - 8) {
+          closeCommentPopover();
+          return prev;
+        }
+        return { ...prev, top: nextTop, bottom: nextBottom };
+      });
+    };
+    scroller.addEventListener("scroll", onDocScroll, { passive: true });
+    return () => scroller.removeEventListener("scroll", onDocScroll);
+  }, [c.draft]);
+
+  // Lock Active Thread popover to its canvas pin when the active document scrolls (never drift, never close when scrolling other panes!)
+  useEffect(() => {
+    if (!c.activePopover) return;
+    const threadId = c.activePopover.threadId;
 
     const syncPos = (e?: Event) => {
-      // Ignore scrolling inside the popover's own message list
       if (e?.target instanceof Node && popoverRef.current?.contains(e.target)) return;
-
-      if (c.draft) {
-        // Close draft popover if the editor itself scrolls away
-        if (e?.type === "scroll") closeCommentPopover();
-        return;
-      }
-
-      if (!threadId) return;
       const pinEl = document.querySelector<HTMLElement>(`[data-pin-thread="${threadId}"]`);
-      if (!pinEl) {
-        // Pin scrolled off-screen — close the floating popover cleanly
-        closeCommentPopover();
+      if (!pinEl) return;
+      const scrollerEl = pinEl.closest<HTMLElement>(".jenni-md-main, .outline-view");
+      // Only react when scrolling THIS document's scroller (not Explorer / Library / PDF)
+      if (e?.type === "scroll" && scrollerEl && e.target instanceof Node && !scrollerEl.contains(e.target) && e.target !== scrollerEl) {
         return;
       }
       const r = pinEl.getBoundingClientRect();
-      const scroller = pinEl.closest(".jenni-md-main")?.getBoundingClientRect();
-      if (scroller && (r.bottom < scroller.top + 8 || r.top > scroller.bottom - 8)) {
-        closeCommentPopover();
-        return;
+      if (r.width === 0 && r.height === 0) return;
+      if (scrollerEl) {
+        const sr = scrollerEl.getBoundingClientRect();
+        if (r.bottom < sr.top + 8 || r.top > sr.bottom - 8) {
+          closeCommentPopover();
+          return;
+        }
       }
       setLiveAnchor({ top: r.top, left: r.left, right: r.right, bottom: r.bottom });
     };
@@ -1728,7 +2143,7 @@ export function CommentPopoverHost() {
       document.removeEventListener("scroll", syncPos, true);
       window.removeEventListener("resize", syncPos);
     };
-  }, [c.activePopover, c.draft]);
+  }, [c.activePopover]);
 
   useEffect(() => {
     if (bodyScrollRef.current) {
@@ -1736,15 +2151,49 @@ export function CommentPopoverHost() {
     }
   }, [activeThread?.replies.length, activeThread ? c.workingByThread[activeThread.id]?.step : undefined]);
 
-  // Close popover on outside click / Escape
+  // 1) Auto-close only when the comment's document/image/PDF tab is no longer visible in any active split group
+  const popoverPagePath = activeThread?.pagePath ?? c.draft?.pagePath ?? null;
+  useLayoutState();
+  const isPopoverPageVisible = popoverPagePath
+    ? layout.getGroups().some((g) => {
+        const activeTab = g.tabs.find((t) => t.id === g.activeTabId);
+        return activeTab?.view.path === popoverPagePath;
+      })
+    : true;
+  useEffect(() => {
+    if (!popoverPagePath) return;
+    if (!isPopoverPageVisible) {
+      closeCommentPopover();
+    }
+  }, [isPopoverPageVisible, popoverPagePath]);
+
+  // 2) Close on Escape OR when clicking inside THIS document's editor body (outside the popover/pins).
+  //    Clicking/dragging in OTHER panes (Explorer, Library/Context sidebar, split right tab, AI Chat) keeps it OPEN!
   useEffect(() => {
     if (!c.draft && !c.activePopover) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement | null;
       if (!t) return;
       if (popoverRef.current?.contains(t)) return;
-      if (t.closest(".fg-canvas-pin, .cm-block-comment-trigger, .cm-comment-highlight, .fg-thread-row")) return;
-      closeCommentPopover();
+      if (t.closest(".fg-canvas-pin, .cm-block-comment-trigger, .cm-comment-highlight, .fg-thread-row, .pdf-hl-pill, .pdf-harvest-mark")) return;
+      // Keep open when interacting with sidebars, file explorer, AI chat, or a split reference tab
+      if (
+        t.closest(
+          ".workspace-sidedock, .jenni-right-panel, .scaffold-sidebar, .jenni-left-pane, .dl-root, .jn-sp-root, .ob-webviewer, .ob-media-leaf",
+        )
+      ) {
+        return;
+      }
+      // Close when clicking inside the active document's own canvas (`.jenni-md-main` / `.outline-view` / `.media-harvest-shell` / `.pdf-ai-root`)
+      const clickedEditor = t.closest<HTMLElement>(".jenni-md-main, .outline-view, .media-harvest-shell, .pdf-ai-root");
+      if (clickedEditor) {
+        // Only close if the clicked canvas belongs to the active leaf (not a split reference pane)
+        const leaf = clickedEditor.closest<HTMLElement>(".workspace-leaf");
+        const isPrimaryWriting = !leaf || leaf.classList.contains("mod-active");
+        if (isPrimaryWriting) {
+          closeCommentPopover();
+        }
+      }
     };
     const onKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") closeCommentPopover();
@@ -1757,12 +2206,14 @@ export function CommentPopoverHost() {
     };
   }, [c.draft, c.activePopover]);
 
-  /* ----- Floating Draft Popover (Figma-style single box + unified @mention) ----- */
+  /* ----- Floating Draft Popover (Exact Figma Right-Margin Comment Card) ----- */
   if (c.draft) {
-    const pos = clampPopoverPos(c.draft.rect, 344, 120);
+    const pos = clampPopoverPos(liveDraftAnchor ?? c.draft.rect, 344, 150);
 
     const submitDraft = () => {
-      if (!draftText.trim() || !c.draft) return;
+      const chipPrefix = draftChips.map((ch) => `@[${ch.label}]`).join(" ");
+      const fullText = [chipPrefix, draftText.trim()].filter(Boolean).join(" ").trim();
+      if ((!fullText && draftImages.length === 0) || !c.draft) return;
       const target = {
         pagePath: c.draft.pagePath,
         targetKind: c.draft.targetKind,
@@ -1773,13 +2224,15 @@ export function CommentPopoverHost() {
         nodeId: c.draft.nodeId,
         quote: c.draft.quote,
       };
-      const { cleanText, sources, wantsGhost } = extractMentionedSources(draftText);
+      const { cleanText, sources, wantsGhost } = extractMentionedSources(fullText);
 
       if (wantsGhost) {
         const lineFrom = c.draft.lineFrom;
         const memoBody = cleanText || "핵심 내용 정리";
         createSlotMemoThread(target, memoBody, sources, false);
         setDraftText("");
+        setDraftChips([]);
+        setDraftImages([]);
         closeCommentPopover();
         triggerGhostFromSlotMemo(lineFrom, memoBody, sources);
         return;
@@ -1787,25 +2240,73 @@ export function CommentPopoverHost() {
 
       const created = createCommentThread(
         { ...target, contextSources: sources.length > 0 ? sources : undefined },
-        draftText,
+        fullText,
+        draftImages,
       );
       setDraftText("");
+      setDraftChips([]);
+      setDraftImages([]);
       if (created) {
-        openThreadPopover(created.id, c.draft.rect);
+        openThreadPopover(created.id, liveDraftAnchor ?? c.draft.rect);
       }
     };
 
     return (
-      <div ref={popoverRef} className="fg-popover mod-draft" style={{ top: pos.top, left: pos.left }}>
-        <div className="fg-reply-bar">
-          <FigmaAvatar role="user" />
-          <MentionReplyInput
-            value={draftText}
-            onChange={setDraftText}
-            onSubmit={submitDraft}
-            placeholder="댓글 남기기... (@로 매니저 · 자료)"
-            autoFocus
-          />
+      <div
+        ref={popoverRef}
+        className={cx("fg-popover mod-draft", popDragOver && "is-drag-over")}
+        style={{ top: pos.top, left: pos.left, width: pos.width }}
+        onDragOver={(e) => {
+          if (!canAcceptCommentDrop(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          if (!popDragOver) setPopDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setPopDragOver(false);
+        }}
+        onDrop={(e) => {
+          if (!canAcceptCommentDrop(e.dataTransfer)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setPopDragOver(false);
+          const dropped = extractDroppedCommentChips(e.dataTransfer);
+          if (dropped.length > 0) {
+            setDraftChips((prev) => [
+              ...prev,
+              ...dropped.filter((d) => !prev.some((p) => p.label === d.label)),
+            ]);
+            notice(`인라인 칩 ${dropped.length}건을 댓글 입력창에 추가했습니다`);
+          }
+        }}
+      >
+        <div className="fg-popover-head is-draft-head">
+          <span className="fg-popover-title">Comment</span>
+          <button
+            type="button"
+            className="fg-icon-btn"
+            title="닫기 (Esc)"
+            onClick={closeCommentPopover}
+          >
+            <X size={14} />
+          </button>
+        </div>
+        <div className="fg-draft-body">
+          <div className="fg-reply-bar">
+            <FigmaAvatar role="user" />
+            <MentionReplyInput
+              value={draftText}
+              onChange={setDraftText}
+              onSubmit={submitDraft}
+              chips={draftChips}
+              onRemoveChip={(id) => setDraftChips((prev) => prev.filter((x) => x.id !== id))}
+              images={draftImages}
+              onAddImages={(urls) => setDraftImages((prev) => [...prev, ...urls].slice(0, 5))}
+              onRemoveImage={(idx) => setDraftImages((prev) => prev.filter((_, i) => i !== idx))}
+              placeholder={popDragOver ? "여기에 놓아 인라인 칩으로 추가..." : "댓글 추가... (@로 매니저 · 자료)"}
+              autoFocus
+            />
+          </div>
         </div>
       </div>
     );
@@ -1813,15 +2314,19 @@ export function CommentPopoverHost() {
 
   /* ----- Floating Small Thread Popover ----- */
   if (c.activePopover && activeThread) {
-    const pos = clampPopoverPos(liveAnchor ?? c.activePopover.rect, 332, 360);
+    const pos = clampPopoverPos(liveAnchor ?? c.activePopover.rect, 348, 480);
     const work = c.workingByThread[activeThread.id];
     const hasManager = activeThread.replies.some((r) => r.authorRole && r.authorRole !== "user");
 
     const submitReply = () => {
-      if (!replyText.trim()) return;
-      const { cleanText, sources, wantsGhost } = extractMentionedSources(replyText);
-      addCommentReply(activeThread.id, replyText, hasManager);
+      const chipPrefix = replyChips.map((ch) => `@[${ch.label}]`).join(" ");
+      const fullText = [chipPrefix, replyText.trim()].filter(Boolean).join(" ").trim();
+      if (!fullText && replyImages.length === 0) return;
+      const { cleanText, sources, wantsGhost } = extractMentionedSources(fullText);
+      addCommentReply(activeThread.id, fullText, hasManager, sources, replyImages);
       setReplyText("");
+      setReplyChips([]);
+      setReplyImages([]);
       if (wantsGhost) {
         const mergedSources = [...new Set([...sources, ...(activeThread.contextSources ?? [])])];
         closeCommentPopover();
@@ -1830,7 +2335,34 @@ export function CommentPopoverHost() {
     };
 
     return (
-      <div ref={popoverRef} className="fg-popover" style={{ top: pos.top, left: pos.left }}>
+      <div
+        ref={popoverRef}
+        className={cx("fg-popover is-thread-pop", popDragOver && "is-drag-over")}
+        style={{ top: pos.top, left: pos.left, width: pos.width }}
+        onDragOver={(e) => {
+          if (!canAcceptCommentDrop(e.dataTransfer)) return;
+          e.preventDefault();
+          e.dataTransfer.dropEffect = "copy";
+          if (!popDragOver) setPopDragOver(true);
+        }}
+        onDragLeave={(e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setPopDragOver(false);
+        }}
+        onDrop={(e) => {
+          if (!canAcceptCommentDrop(e.dataTransfer)) return;
+          e.preventDefault();
+          e.stopPropagation();
+          setPopDragOver(false);
+          const dropped = extractDroppedCommentChips(e.dataTransfer);
+          if (dropped.length > 0) {
+            setReplyChips((prev) => [
+              ...prev,
+              ...dropped.filter((d) => !prev.some((p) => p.label === d.label)),
+            ]);
+            notice(`인라인 칩 ${dropped.length}건을 댓글 입력창에 추가했습니다`);
+          }
+        }}
+      >
         <div className="fg-popover-head">
           <button
             type="button"
@@ -1845,7 +2377,10 @@ export function CommentPopoverHost() {
               type="button"
               className="fg-icon-btn"
               title="우측 Comments 패널 열기"
-              onClick={() => revealCommentsSidebarForThread(activeThread.id)}
+              onClick={() => {
+                closeCommentPopover();
+                revealCommentsSidebarForThread(activeThread.id);
+              }}
             >
               <PanelRight size={14} />
             </button>
@@ -1853,7 +2388,10 @@ export function CommentPopoverHost() {
               type="button"
               className="fg-icon-btn"
               title="사이드바에서 집중 보기 (줌인)"
-              onClick={() => zoomIntoThreadInSidebar(activeThread.id)}
+              onClick={() => {
+                closeCommentPopover();
+                zoomIntoThreadInSidebar(activeThread.id);
+              }}
             >
               <Maximize2 size={14} />
             </button>
@@ -1876,7 +2414,12 @@ export function CommentPopoverHost() {
           </div>
         </div>
 
-        <div className="fg-popover-body" ref={bodyScrollRef}>
+        <div
+          className="fg-popover-body"
+          ref={bodyScrollRef}
+          onMouseUp={handleBodyMouseUp}
+          onMouseDown={() => setQuoteBar(null)}
+        >
           {activeThread.replies.map((rep) => (
             <div key={rep.id} className="fg-msg">
               <FigmaAvatar role={rep.authorRole} />
@@ -1885,7 +2428,14 @@ export function CommentPopoverHost() {
                   <span className="fg-msg-author">{rep.author}</span>
                   <span className="fg-msg-time">{formatRelativeTime(rep.createdAt)}</span>
                 </div>
-                <div className="fg-msg-text">{renderMentionText(rep.body)}</div>
+                {rep.body && <div className="fg-msg-text">{renderMentionText(rep.body)}</div>}
+                {rep.images && rep.images.length > 0 && (
+                  <div className="fg-figma-img-grid is-sent">
+                    {rep.images.map((src, i) => (
+                      <img key={i} src={src} alt={`첨부 이미지 ${i + 1}`} className="fg-figma-img-thumb" />
+                    ))}
+                  </div>
+                )}
                 <FigmaActionCards
                   items={rep.evidence}
                   pagePath={activeThread.pagePath}
@@ -1898,146 +2448,50 @@ export function CommentPopoverHost() {
           {work && <ManagerWorkingRow work={work} threadId={activeThread.id} />}
         </div>
 
-        <div
-          className={cx("fg-popover-foot", popDragOver && "is-drag-over")}
-          onDragOver={(e) => {
-            const types = Array.from(e.dataTransfer.types);
-            if (types.includes(DRAG_MIME) || types.includes(OUTLINE_DRAG_MIME) || types.includes("text/plain")) {
+        {quoteBar && (
+          <button
+            type="button"
+            className="fg-quote-float-btn"
+            style={{ top: quoteBar.top, left: quoteBar.left }}
+            onMouseDown={(e) => {
               e.preventDefault();
-              e.dataTransfer.dropEffect = "copy";
-              if (!popDragOver) setPopDragOver(true);
-            }
-          }}
-          onDragLeave={(e) => {
-            if (!e.currentTarget.contains(e.relatedTarget as Node)) setPopDragOver(false);
-          }}
-          onDrop={(e) => {
-            e.preventDefault();
-            e.stopPropagation();
-            setPopDragOver(false);
-            const curMemo = activeThread.memo ?? "";
-            const curSources = activeThread.contextSources ?? [];
+              e.stopPropagation();
+            }}
+            onClick={() => {
+              const short = quoteBar.text.length > 48 ? `${quoteBar.text.slice(0, 46)}…` : quoteBar.text;
+              setReplyChips((prev) => [
+                ...prev,
+                {
+                  id: `quote-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                  label: `“${short}”`,
+                  kind: "clip",
+                },
+              ]);
+              setQuoteBar(null);
+              window.getSelection()?.removeAllRanges();
+              notice("선택한 문장을 답글 인용 칩으로 추가했습니다");
+            }}
+          >
+            <Quote size={12} />
+            <span>Quote</span>
+          </button>
+        )}
 
-            const outlineRaw = e.dataTransfer.getData(OUTLINE_DRAG_MIME);
-            if (outlineRaw) {
-              try {
-                const payload = JSON.parse(outlineRaw) as ExternalOutlineDragPayload;
-                const md = outlineNodesToMarkdown(payload.nodes ?? []).trim();
-                if (md) {
-                  updateThreadMemo(activeThread.id, curMemo.trim() ? `${curMemo.trim()}\n${md}` : md);
-                  setPopMemoOpen(true);
-                  notice("아웃라인 불릿을 이 줄의 메모에 추가했습니다");
-                  return;
-                }
-              } catch {
-                /* fall through */
-              }
-            }
-
-            const vaultRaw = e.dataTransfer.getData(DRAG_MIME);
-            if (vaultRaw) {
-              try {
-                const paths = JSON.parse(vaultRaw) as string[];
-                let added = 0;
-                for (const p of paths) {
-                  const name = p.split("/").pop() || p;
-                  if (!curSources.includes(name)) {
-                    toggleThreadContextSource(activeThread.id, name);
-                    added++;
-                  }
-                }
-                if (added > 0) {
-                  notice(`자료 ${added}건을 첨부했습니다`);
-                  return;
-                }
-              } catch {
-                /* fall through */
-              }
-            }
-
-            const plain = e.dataTransfer.getData("text/plain")?.trim();
-            if (plain) {
-              updateThreadMemo(activeThread.id, curMemo.trim() ? `${curMemo.trim()}\n- ${plain}` : `- ${plain}`);
-              setPopMemoOpen(true);
-              notice("텍스트를 이 줄의 메모에 추가했습니다");
-            }
-          }}
-        >
-          {(() => {
-            const memoLines = (activeThread.memo ?? "")
-              .split("\n")
-              .map((l) => l.trim())
-              .filter(Boolean).length;
-            const srcs = activeThread.contextSources ?? [];
-            const hasMaterials = memoLines > 0 || srcs.length > 0;
-            return (
-              <>
-                {hasMaterials && (
-                  <div className="fg-pop-context-bar">
-                    <div className="fg-pop-context-chips">
-                      {memoLines > 0 && (
-                        <button
-                          type="button"
-                          className={cx("gb-attached-chip mod-memo", popMemoOpen && "is-open")}
-                          onClick={() => setPopMemoOpen((v) => !v)}
-                        >
-                          <StickyNote size={10} />
-                          <span className="gb-attached-chip-label">메모 {memoLines}줄</span>
-                        </button>
-                      )}
-                      {srcs.map((s) => (
-                        <span key={s} className="gb-attached-chip" title={s}>
-                          <FileText size={10} />
-                          <span className="gb-attached-chip-label">{s}</span>
-                          <button
-                            type="button"
-                            className="gb-attached-chip-x"
-                            aria-label="자료 제거"
-                            onClick={() => toggleThreadContextSource(activeThread.id, s)}
-                          >
-                            <X size={9} />
-                          </button>
-                        </span>
-                      ))}
-                    </div>
-                  </div>
-                )}
-
-                {popMemoOpen && (
-                  <div className="fg-inline-memo-drawer is-popover">
-                    <div className="fg-inline-memo-drawer-head">
-                      <span>이 줄의 메모</span>
-                      <button
-                        type="button"
-                        className="fg-inline-memo-close"
-                        aria-label="메모 접기"
-                        onClick={() => setPopMemoOpen(false)}
-                      >
-                        <X size={12} />
-                      </button>
-                    </div>
-                    <textarea
-                      rows={3}
-                      className="fg-inline-memo-textarea"
-                      value={activeThread.memo ?? ""}
-                      placeholder="핵심 키워드나 .outline 불릿을 적어두세요..."
-                      onChange={(e) => updateThreadMemo(activeThread.id, e.target.value)}
-                    />
-                  </div>
-                )}
-
-                <div className="fg-reply-bar">
-                  <FigmaAvatar role="user" />
-                  <MentionReplyInput
-                    value={replyText}
-                    onChange={setReplyText}
-                    onSubmit={submitReply}
-                    placeholder={popDragOver ? "여기에 놓아 재료 추가..." : "Reply (@로 매니저 · 자료 호출)"}
-                  />
-                </div>
-              </>
-            );
-          })()}
+        <div className={cx("fg-popover-foot", popDragOver && "is-drag-over")}>
+          <div className="fg-reply-bar">
+            <FigmaAvatar role="user" />
+            <MentionReplyInput
+              value={replyText}
+              onChange={setReplyText}
+              onSubmit={submitReply}
+              chips={replyChips}
+              onRemoveChip={(id) => setReplyChips((prev) => prev.filter((x) => x.id !== id))}
+              images={replyImages}
+              onAddImages={(urls) => setReplyImages((prev) => [...prev, ...urls].slice(0, 5))}
+              onRemoveImage={(idx) => setReplyImages((prev) => prev.filter((_, i) => i !== idx))}
+              placeholder={popDragOver ? "여기에 놓아 인라인 칩 추가..." : "Reply (@로 매니저 · 자료 드래그 가능)"}
+            />
+          </div>
         </div>
       </div>
     );
@@ -2055,7 +2509,7 @@ export function CommentsPaneBody() {
   const layoutState = useLayoutState();
   void layoutState;
 
-  const activePath = getWritingTab()?.view.path ?? "";
+  const activePath = layout.getActiveTab()?.view.path ?? getWritingTab()?.view.path ?? "";
   const [searchQuery, setSearchQuery] = useState("");
   const [filterOpen, setFilterOpen] = useState(false);
   const [sortBy, setSortBy] = useState<"date" | "replies">("date");

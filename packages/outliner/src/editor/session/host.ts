@@ -119,6 +119,8 @@ export interface OutlineHost {
   files?: OutlineFileHost;
   /** (선택) 특정 불릿의 인라인 AI 제안(고스트)을 네이티브 행으로 렌더링한다. */
   renderInlineGhost?: (item: { id: NodeId; depth: number; text: string }) => React.ReactNode;
+  /** (선택) 인라인 제안이 하위 불릿 이어쓰기가 아니라 해당 불릿 본문을 제자리에서 교체하는 Diff인지 여부. */
+  isInlineDiff?: (nodeId: NodeId) => boolean;
   /** (선택) 인라인 AI 제안 상태 버전 (변경 시 트리가 해당 행을 다시 그린다). */
   getInlineGhostVersion?: () => number;
   /** (선택) 인라인 AI 제안 상태가 바뀔 때 알림을 받는다. */

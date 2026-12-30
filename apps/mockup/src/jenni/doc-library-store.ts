@@ -2,6 +2,11 @@ import type { OutlineNode } from "@vibe/outliner/core";
 import { notice } from "@just-demo/ui";
 import { createStore, getWritingTab, layout, vault, visibleTabs } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
+import {
+  CITATION_TEST_MD_PATH,
+  OUTLINE_TEST_PATH,
+  createCitationTestLibrarySeed,
+} from "./citation-test-seed";
 import { createVibeDocsLibrarySeed, VIBE_DOCS_REPORT_PATH } from "./vibe-docs-report";
 import {
   createParisHighlightSeed,
@@ -122,6 +127,14 @@ function loadState(): Record<string, DocLibraryItem[]> {
           map[PARIS_BLOG_PATH] = createParisLibrarySeed(PARIS_BLOG_PATH);
           dirty = true;
         }
+        if (!map[CITATION_TEST_MD_PATH] || map[CITATION_TEST_MD_PATH].length === 0) {
+          map[CITATION_TEST_MD_PATH] = createCitationTestLibrarySeed();
+          dirty = true;
+        }
+        if (!map[OUTLINE_TEST_PATH] || map[OUTLINE_TEST_PATH].length === 0) {
+          map[OUTLINE_TEST_PATH] = createCitationTestLibrarySeed();
+          dirty = true;
+        }
         // One-time seed of realistic highlights for Paris demo docs
         const HL_SEED_KEY = "just-demo:paris-hl-seed:v1";
         if (!localStorage.getItem(HL_SEED_KEY)) {
@@ -146,6 +159,8 @@ function loadState(): Record<string, DocLibraryItem[]> {
     [VIBE_DOCS_REPORT_PATH]: createVibeDocsLibrarySeed(),
     [PARIS_OUTLINE_PATH]: createParisLibrarySeed(PARIS_OUTLINE_PATH),
     [PARIS_BLOG_PATH]: createParisLibrarySeed(PARIS_BLOG_PATH),
+    [CITATION_TEST_MD_PATH]: createCitationTestLibrarySeed(),
+    [OUTLINE_TEST_PATH]: createCitationTestLibrarySeed(),
   };
   saveState(seeded);
   return seeded;
