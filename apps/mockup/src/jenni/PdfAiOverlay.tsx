@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Copy, MessageCircle, MessageSquarePlus, Scan, Trash2, X } from "lucide-react";
+import { BookMarked, Copy, Highlighter, MessageCircle, MessageSquarePlus, Scan, X } from "lucide-react";
 import { cx, notice } from "@just-demo/ui";
 import { useStore } from "../app/store";
 import { openNewCommentPopover } from "./comments-store";
@@ -9,26 +9,23 @@ import {
   addPdfHighlightMark,
   clearActiveHarvestDrag,
   pdfHighlightStore,
-  removePdfHighlightMark,
+  readwisePrefsStore,
   resolveHarvestTargetDocPath,
   setActiveHarvestDrag,
-  updatePdfHighlightColor,
+  setReadwisePrefs,
   type HarvestClipDragPayload,
-  type PdfHighlightColor,
   type PdfHighlightMark,
   type PdfHighlightRectPct,
 } from "./doc-library-store";
+import { READWISE_COLORS, ReadwiseHighlightPopover } from "./ReadwiseHighlightPopover";
+import { inboxFilterStore, openInboxForSource } from "./ReadwiseNotebookPanel";
 import { renderPageToCanvas, wordsInRect } from "./render-page";
 import { addChatContextChip, addChatImageAttachment } from "./store";
 
 /** Pages of the PDF viewer, and of the source reader (HTML pages, drawn to a canvas when captured). */
 const PAGE = ".page[data-page], .jn-paper-page[data-page]";
 
-const COLORS: Array<{ id: PdfHighlightColor; label: string }> = [
-  { id: "yellow", label: "노란 형광펜" },
-  { id: "green", label: "초록 형광펜" },
-  { id: "blue", label: "파란 형광펜" },
-];
+const COLORS = READWISE_COLORS;
 
 interface RectBox {
   left: number;
@@ -109,6 +106,8 @@ export function PdfAiOverlay({
   const [activeMarkPop, setActiveMarkPop] = useState<ActiveMarkPop | null>(null);
   const dragStartRef = useRef<{ x: number; y: number } | null>(null);
   const hlState = useStore(pdfHighlightStore);
+  const rwPrefs = useStore(readwisePrefsStore);
+  const pdfMarksCount = path ? hlState.marks.filter((m) => m.pdfPath === path).length : 0;
 
   // Sync draggable highlight & captured-area marks directly onto each rendered PDF page.
   useEffect(() => {
@@ -310,7 +309,7 @@ export function PdfAiOverlay({
     if (!activeMarkPop) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement | null;
-      if (!t || t.closest(".pdf-hl-pill, .pdf-harvest-mark")) return;
+      if (!t || t.closest(".pdf-hl-pill, .rw-hl-pop-wrap, .pdf-harvest-mark")) return;
       setActiveMarkPop(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -392,20 +391,74 @@ export function PdfAiOverlay({
             });
           }
         }
+        const pageNum = findPageNumberOfNode(sel.anchorNode);
+        const popTop = Math.max(52, rect.top - 40);
+        const popLeft = Math.min(window.innerWidth - 280, Math.max(20, rect.left));
+        if (readwisePrefsStore.get().autoHighlight && path && rectsPct.length > 0) {
+          const created = addPdfHighlightMark({
+            pdfPath: path,
+            page: pageNum,
+            rects: rectsPct,
+            color: readwisePrefsStore.get().defaultColor,
+            mediaKind: "pdf",
+            excerpt: text,
+          });
+          sel.removeAllRanges();
+          setTextSel(null);
+          setActiveMarkPop({ mark: created, top: Math.min(window.innerHeight - 60, rect.bottom + 8), left: popLeft });
+          return;
+        }
         setActiveMarkPop(null);
         setTextSel({
           text,
-          page: findPageNumberOfNode(sel.anchorNode),
-          top: Math.max(52, rect.top - 40),
-          left: Math.min(window.innerWidth - 280, Math.max(20, rect.left)),
+          page: pageNum,
+          top: popTop,
+          left: popLeft,
           rectsPct,
         });
       }, 15);
     };
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.isContentEditable;
       if (e.key === "Escape") {
         setTextSel(null);
+        return;
+      }
+      if (!typing && e.shiftKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === "h") {
+        const root = hostRef.current;
+        if (!root || root.offsetParent === null) return;
+        e.preventDefault();
+        const next = !readwisePrefsStore.get().autoHighlight;
+        setReadwisePrefs({ autoHighlight: next });
+        notice(next ? "Readwise 자동 하이라이트 켜짐 (Shift+H)" : "Readwise 자동 하이라이트 꺼짐");
+        return;
+      }
+      if (!typing && e.shiftKey && !e.ctrlKey && !e.metaKey && (e.key === "!" || e.code === "Digit1")) {
+        const root = hostRef.current;
+        if (!root || root.offsetParent === null) return;
+        e.preventDefault();
+        setReadwisePrefs({ notebookOpen: !readwisePrefsStore.get().notebookOpen });
+        return;
+      }
+      if (!typing && !e.shiftKey && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "h" && textSel && path) {
+        e.preventDefault();
+        const created = addPdfHighlightMark({
+          pdfPath: path,
+          page: textSel.page,
+          rects: textSel.rectsPct,
+          color: readwisePrefsStore.get().defaultColor,
+          mediaKind: "pdf",
+          excerpt: textSel.text,
+        });
+        window.getSelection()?.removeAllRanges();
+        setTextSel(null);
+        setActiveMarkPop({ mark: created, top: textSel.top + 44, left: textSel.left });
+        notice("하이라이트 저장 (H) — N: 메모 · T: 태그");
         return;
       }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "l" && !e.shiftKey) {
@@ -590,22 +643,46 @@ export function PdfAiOverlay({
 
   return (
     <>
-      {/* Minimal PDF++ style toolbar: single clean Area Capture button */}
+      {/* Readwise + PDF++ Toolbar: Area Capture | Auto-Highlight (Shift+H) | Notebook (Shift+1) */}
       {toolbarTarget &&
         createPortal(
-          <button
-            type="button"
-            className={cx("pdf-ai-toolbar-btn", captureMode && "is-active")}
-            title={captureMode ? "영역 캡처 종료 (Esc)" : "영역 캡처 (드래그해 하이라이트 생성 후 문서·라이브러리로 드래그 앤 드롭)"}
-            onClick={() => {
-              setTextSel(null);
-              setActiveMarkPop(null);
-              setCaptureMode((v) => !v);
-            }}
-          >
-            {captureMode ? <X size={13} /> : <Scan size={13} />}
-            <span>{captureMode ? "선택 종료" : "영역 캡처"}</span>
-          </button>,
+          <span className="rw-pdf-toolbar-group">
+            <button
+              type="button"
+              className={cx("pdf-ai-toolbar-btn", captureMode && "is-active")}
+              title={captureMode ? "영역 캡처 종료 (Esc)" : "영역 캡처 (드래그해 하이라이트 생성)"}
+              onClick={() => {
+                setTextSel(null);
+                setActiveMarkPop(null);
+                setCaptureMode((v) => !v);
+              }}
+            >
+              {captureMode ? <X size={13} /> : <Scan size={13} />}
+              <span>{captureMode ? "선택 종료" : "영역 캡처"}</span>
+            </button>
+            <button
+              type="button"
+              className={cx("pdf-ai-toolbar-btn", rwPrefs.autoHighlight && "is-active")}
+              title="Readwise 자동 하이라이트 (Shift+H) — 드래그 즉시 형광펜 저장"
+              onClick={() => {
+                const next = !rwPrefs.autoHighlight;
+                setReadwisePrefs({ autoHighlight: next });
+                notice(next ? "자동 하이라이트 켜짐 (Shift+H)" : "자동 하이라이트 꺼짐");
+              }}
+            >
+              <Highlighter size={13} />
+              <span>자동 하이라이트</span>
+            </button>
+            <button
+              type="button"
+              className={cx("pdf-ai-toolbar-btn", inboxFilterStore.get().sourcePath === path && "is-active")}
+              title="좌측 수집함에서 이 문서의 하이라이트만 모아보기"
+              onClick={() => path && openInboxForSource(path, title)}
+            >
+              <BookMarked size={13} />
+              <span>수집함{pdfMarksCount > 0 ? ` (${pdfMarksCount})` : ""}</span>
+            </button>
+          </span>,
           toolbarTarget,
         )}
 
@@ -647,17 +724,19 @@ export function PdfAiOverlay({
                   title={`${c.label} 하이라이트 저장 (이후 드래그해 문서·라이브러리에 끌어다 놓기)`}
                   onClick={() => {
                     if (path && textSel.rectsPct.length > 0) {
-                      addPdfHighlightMark({
+                      const created = addPdfHighlightMark({
                         pdfPath: path,
                         page: textSel.page,
                         rects: textSel.rectsPct,
                         color: c.id,
+                        mediaKind: "pdf",
                         excerpt: textSel.text,
                       });
+                      setActiveMarkPop({ mark: created, top: textSel.top + 44, left: textSel.left });
                     }
                     window.getSelection()?.removeAllRanges();
                     setTextSel(null);
-                    notice("형광펜 저장 완료 — 드래그해 문서나 라이브러리에 끌어다 놓으세요.");
+                    notice("형광펜 저장 완료 — N: 메모 · T: 태그 · 드래그로 인용");
                   }}
                 />
               ))}
@@ -714,90 +793,37 @@ export function PdfAiOverlay({
           document.body,
         )}
 
-      {/* Ultra-slim pill when clicking an existing highlight or right after area capture */}
-      {activeMarkPop &&
-        createPortal(
-          <div
-            className="pdf-hl-pill"
-            style={{ top: activeMarkPop.top, left: activeMarkPop.left }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="pdf-hl-dots">
-              {COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={cx(
-                    "pdf-hl-dot",
-                    `mod-${c.id}`,
-                    (activeMarkPop.mark.color ?? "yellow") === c.id && "is-active",
-                  )}
-                  title={c.label}
-                  onClick={() => {
-                    updatePdfHighlightColor(activeMarkPop.mark.id, c.id);
-                    setActiveMarkPop((prev) =>
-                      prev ? { ...prev, mark: { ...prev.mark, color: c.id } } : null,
-                    );
-                  }}
-                />
-              ))}
-            </div>
-            <span className="pdf-hl-sep" />
-            <button
-              type="button"
-              className="pdf-hl-btn"
-              title="채팅에서 인용"
-              onClick={() => {
-                const m = activeMarkPop.mark;
-                addChatContextChip({
-                  kind: "pdf",
-                  label: `${title} (p.${m.page})`,
-                  path,
-                  detail: `${title} (p.${m.page})\n${m.excerpt}`,
-                });
-                if (m.thumbnailDataUrl) {
-                  addChatImageAttachment({
-                    dataUrl: m.thumbnailDataUrl,
-                    label: `${title} (p.${m.page})`,
-                    path,
-                    page: m.page,
-                    extractedText: m.excerpt,
-                  });
-                }
-                setActiveMarkPop(null);
-                notice("AI 채팅 입력창에 인라인 칩으로 추가했습니다.");
-              }}
-            >
-              <MessageCircle size={15} strokeWidth={1.75} />
-              <span>채팅에서 인용</span>
-            </button>
-            <button
-              type="button"
-              className="pdf-hl-btn"
-              title="코멘트로 매니저 호출"
-              onClick={() => {
-                const { mark, top, left } = activeMarkPop;
-                setActiveMarkPop(null);
-                openCommentForExcerpt(mark.excerpt, mark.page, top, left);
-              }}
-            >
-              <MessageSquarePlus size={15} strokeWidth={1.75} />
-              <span>코멘트</span>
-            </button>
-            <button
-              type="button"
-              className="pdf-hl-ico-btn is-danger"
-              title="하이라이트 삭제"
-              onClick={() => {
-                removePdfHighlightMark(activeMarkPop.mark.id);
-                setActiveMarkPop(null);
-              }}
-            >
-              <Trash2 size={15} strokeWidth={1.75} />
-            </button>
-          </div>,
-          document.body,
-        )}
+      {/* Full Readwise Highlight Popover (Colors, Note N, Tags T, .h1/.c1, Ghostreader AI, Favorite, Comment) */}
+      {activeMarkPop && (
+        <ReadwiseHighlightPopover
+          markId={activeMarkPop.mark.id}
+          top={activeMarkPop.top}
+          left={activeMarkPop.left}
+          onClose={() => setActiveMarkPop(null)}
+          onQuoteToChat={(m) => {
+            addChatContextChip({
+              kind: "pdf",
+              label: `${title} (p.${m.page})`,
+              path,
+              detail: `${title} (p.${m.page})\n${m.excerpt}${m.note ? `\n메모: ${m.note}` : ""}`,
+            });
+            if (m.thumbnailDataUrl) {
+              addChatImageAttachment({
+                dataUrl: m.thumbnailDataUrl,
+                label: `${title} (p.${m.page})`,
+                path,
+                page: m.page,
+                extractedText: m.excerpt,
+              });
+            }
+            notice("AI 채팅 입력창에 인라인 칩으로 추가했습니다.");
+          }}
+          onComment={(m, rect) => {
+            setActiveMarkPop(null);
+            openCommentForExcerpt(m.excerpt, m.page, rect.top, rect.left);
+          }}
+        />
+      )}
     </>
   );
 }

@@ -80,7 +80,18 @@ const MenuItem: React.FC<MenuItemProps> = ({
   >
     <span className="shrink-0">{icon}</span>
     <span className="flex-1 truncate">{label}</span>
-    {hint && <span className="shrink-0 text-[10px] text-(--text-faint)">{hint}</span>}
+    {hint && (
+      <span className="shrink-0 inline-flex items-center gap-0.5 text-[10px] text-(--text-faint)">
+        {hint.split('+').map((k, idx) => (
+          <React.Fragment key={`${k}-${idx}`}>
+            {idx > 0 && <span className="opacity-60">+</span>}
+            <kbd className="px-1 py-0.5 rounded bg-(--background-modifier-hover) border border-(--background-modifier-border) font-sans text-[9.5px] leading-none text-(--text-muted)">
+              {k}
+            </kbd>
+          </React.Fragment>
+        ))}
+      </span>
+    )}
     {trailing}
   </button>
 );
@@ -241,24 +252,23 @@ export const OutlineContextMenu: React.FC<OutlineContextMenuProps> = ({
         onSelect={run(() => actions.setFoldAll(targetIds, true))}
       />
 
+      <Separator />
       {isSingle && (
-        <>
-          <Separator />
-          <MenuItem
-            icon={<Link2 className="w-3.5 h-3.5 text-(--text-muted)" />}
-            label="내부 링크 복사"
-            onSelect={run(() => void actions.copyNodeLink(item.id))}
-          />
-          {host.nodeMenuItems?.(item.id, targetIds).map((extra) => (
-            <MenuItem
-              key={extra.label}
-              icon={<PanelRight className="w-3.5 h-3.5 text-(--text-muted)" />}
-              label={extra.label}
-              onSelect={run(extra.run)}
-            />
-          ))}
-        </>
+        <MenuItem
+          icon={<Link2 className="w-3.5 h-3.5 text-(--text-muted)" />}
+          label="내부 링크 복사"
+          onSelect={run(() => void actions.copyNodeLink(item.id))}
+        />
       )}
+      {host.nodeMenuItems?.(item.id, targetIds).map((extra) => (
+        <MenuItem
+          key={extra.label}
+          icon={<PanelRight className="w-3.5 h-3.5 text-(--text-muted)" />}
+          label={extra.label}
+          hint={extra.hint}
+          onSelect={run(extra.run)}
+        />
+      ))}
       <MenuItem
         icon={<Download className="w-3.5 h-3.5 text-(--text-muted)" />}
         label="내보내기 (텍스트 파일)"

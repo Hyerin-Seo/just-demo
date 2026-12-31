@@ -1,6 +1,7 @@
 import { activeEditor, createStore, getWritingTab, isReferenceView, layout, settings, vault, viewFor, visibleTabs, webViewFor } from "../app/store";
 import type { ViewState } from "@just-demo/tab-layout";
 import { applyAiNoteUpdateFromPrompt } from "./doc-notes-store";
+import { aiTabContextStore, getOpenTabsSnapshot, resolveSelectedAiTabPaths } from "./tab-groups-store";
 import { getSourceSummary, isPdfSource, pdfSource } from "./pdf-summary";
 import { findSummaryBullet, type SourceSummary } from "./source-summary";
 import {
@@ -506,6 +507,16 @@ export function sendDummyChatMessage(prompt: string, segments?: ChatSegment[]) {
     jenniUi.set({ messages: [...cur, userMsg, buildSourceReply(source.item, summary, source.summaryId)] });
     return;
   }
+  const tabCtxState = aiTabContextStore.get();
+  const tabSnap = getOpenTabsSnapshot(layout);
+  const selectedTabPaths = resolveSelectedAiTabPaths(tabSnap, tabCtxState);
+  const activeTabGroup = tabSnap.groups.find((g) => g.active) ?? null;
+  const tabCtxLabel =
+    selectedTabPaths.length > 0
+      ? tabCtxState.mode === "active-group" && activeTabGroup
+        ? `[${activeTabGroup.title}] 그룹(${selectedTabPaths.length}개 탭: ${selectedTabPaths.map((p) => p.split("/").pop()).join(", ")})`
+        : `열린 탭 ${selectedTabPaths.length}개(${selectedTabPaths.map((p) => p.split("/").pop()).join(", ")})`
+      : "";
   const replyMsg: ChatMessage = {
     id: `msg-a-${Date.now() + 1}`,
     role: "assistant",
@@ -517,15 +528,19 @@ export function sendDummyChatMessage(prompt: string, segments?: ChatSegment[]) {
           ? `좌측 Notes 업데이트 완료: "${noteUpdated.cardTitle}"`
           : attachedImages.length > 0
             ? "선택한 PDF 영역 설명 (더미 응답)"
-            : "요청하신 내용 정리 (더미 응답)",
+            : tabCtxLabel
+              ? `${tabCtxState.mode === "active-group" && activeTabGroup ? `[${activeTabGroup.title}] ` : ""}탭 컨텍스트 교차 분석 (더미 응답)`
+              : "요청하신 내용 정리 (더미 응답)",
         paragraphs: [
           noteUpdated
             ? `좌측 Sticky 탭의 [${noteUpdated.cardTitle}] 포스트잇에 요청하신 내용을 바로 반영했습니다. 앞으로 이 문서에서 생성·검토할 때 업데이트된 내용이 자동 참조됩니다.`
             : attachedImages.length > 0
               ? `첨부하신 PDF 캡처 [${imgLabels}]${imgSnippet ? ` ("${imgSnippet}…")` : ""} 영역의 핵심 내용을 분석했습니다. 실제 AI 연결 시 캡처 이미지와 해당 페이지 텍스트가 함께 멀티모달 컨텍스트로 전달됩니다.`
               : chipNames
-                ? `문장 안에 첨부하신 [${chipNames}] 컨텍스트와 요청을 함께 분석했습니다. 실제 AI 연결 시 첨부된 파일·폴더·선택 문장·불릿이 그대로 컨텍스트로 전달됩니다.`
-                : `"${userMsg.plainText}" 요청을 바탕으로 현재 문서와 볼트 자료를 대조했습니다. 실제 AI 연결 시 이 영역에 스트리밍 응답과 출처 검증 결과가 실시간으로 표시됩니다.`,
+                ? `문장 안에 첨부하신 [${chipNames}] 컨텍스트${tabCtxLabel ? ` 및 ${tabCtxLabel}` : ""}와 요청을 함께 분석했습니다. 실제 AI 연결 시 첨부된 파일·폴더·선택 문장·불릿이 그대로 컨텍스트로 전달됩니다.`
+                : tabCtxLabel
+                  ? `${tabCtxLabel}을(를) 컨텍스트로 함께 묶어 "${userMsg.plainText}" 요청을 분석했습니다. 탭 그룹을 전환하거나 체크박스로 대상 탭을 바꾸면 해당 묶음 기준으로 즉시 응답 범위가 전환됩니다.`
+                  : `"${userMsg.plainText}" 요청을 바탕으로 현재 문서와 볼트 자료를 대조했습니다. 실제 AI 연결 시 이 영역에 스트리밍 응답과 출처 검증 결과가 실시간으로 표시됩니다.`,
         ],
         bullets: [
           {

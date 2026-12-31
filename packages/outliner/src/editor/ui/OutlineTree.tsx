@@ -9,6 +9,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState, useSyncExtern
 import { type NodeId, flattenTree } from '../../core';
 import { useEditorStore, useEditorWindow, useOutlineHost, useOutlineRoots } from '../session/context';
 import { OutlineRow, type OutlineRowHandlers } from './OutlineRow';
+import { OutlineInlineTable } from './OutlineInlineTable';
 import { OutlineContextMenu } from './OutlineContextMenu';
 import { OutlineMoveDialog } from './OutlineMoveDialog';
 import { OutlineSelectionBar } from './OutlineSelectionBar';
@@ -213,6 +214,9 @@ export const OutlineTree: React.FC = React.memo(function OutlineTree() {
                   handlers={handlers}
                   inlineGhost={isEmpty || isInlineDiff ? inlineGhost : undefined}
                 />
+                {item.node.viewMode === 'table' && !item.isFolded && item.hasChildren && (
+                  <OutlineInlineTable node={item.node} depth={item.depth} />
+                )}
                 {!isEmpty && !isInlineDiff && inlineGhost && (
                   <div
                     className="group/row flex items-start relative rounded leading-[1.7] text-sm"

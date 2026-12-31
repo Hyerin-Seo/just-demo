@@ -453,6 +453,141 @@ export function deleteSlotMemo(slotId: string) {
   setSlots(cur.filter((s) => s.id !== slotId));
 }
 
+export function clearSlotsForPath(pagePath: string) {
+  const cur = slotMemoStore.get().slots;
+  const next = cur.filter((s) => s.pagePath !== pagePath);
+  if (next.length !== cur.length) setSlots(next);
+}
+
+/**
+ * Clone Sticky Notes (`SlotMemoRecord`) attached to extracted bullets/sections
+ * from `sourcePath` into a newly created dedicated file `targetPath`,
+ * remapping `lineNo` (for `.md` targets) and `outlineNodeId` (for `.outline` targets).
+ */
+export function cloneSlotMemosToTarget(params: {
+  sourcePath: string;
+  targetPath: string;
+  sourceLineRange?: { from: number; to: number };
+  sourceNodeIds?: Set<string>;
+  nodeIdMap?: Map<string, string>;
+  targetMdText?: string;
+  extractedText?: string;
+  /** Parsed target outline nodes (for mapping `.md` sticky notes to exact child bullet IDs) */
+  targetNodes?: Array<{ id: string; text: string; sourceLine?: number }>;
+}): number {
+  const {
+    sourcePath,
+    targetPath,
+    sourceLineRange,
+    sourceNodeIds,
+    nodeIdMap,
+    targetMdText,
+    extractedText,
+    targetNodes,
+  } = params;
+  if (!sourcePath || !targetPath || sourcePath === targetPath) return 0;
+
+  const cur = slotMemoStore.get().slots;
+  const candidates = cur.filter((s) => s.pagePath === sourcePath && !s.resolved);
+  if (candidates.length === 0) return 0;
+
+  const stripMd = (raw: string) =>
+    raw
+      .replace(/^\s*[-*+•]\s+/, "")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/[*`]+/g, "")
+      .replace(/\[[\d\s.,\-–]+\]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const textPool = stripMd(extractedText ?? targetMdText ?? "");
+  const matched = candidates.filter((s) => {
+    if (sourceNodeIds && s.outlineNodeId && sourceNodeIds.has(s.outlineNodeId)) return true;
+    if (
+      sourceLineRange &&
+      s.lineNo >= sourceLineRange.from &&
+      s.lineNo <= sourceLineRange.to
+    ) {
+      return true;
+    }
+    if (textPool.length >= 6) {
+      const anchor = stripMd(s.anchorSnippet || "");
+      if (anchor.length >= 6 && textPool.includes(anchor.slice(0, 18))) return true;
+      if (
+        s.revisions.some((r) => {
+          const d = stripMd(r.draftText || "");
+          return d.length >= 8 && textPool.includes(d.slice(0, 18));
+        })
+      ) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  if (matched.length === 0) return 0;
+
+  const targetLines = targetMdText ? targetMdText.split("\n") : [];
+  const findTargetLine = (s: SlotMemoRecord): number => {
+    if (targetLines.length === 0) return 1;
+    const anchor = stripMd(s.anchorSnippet || "");
+    const latestDraft = stripMd(
+      [...s.revisions].reverse().find((r) => r.draftText.trim().length >= 6)?.draftText ?? "",
+    );
+    const needles = [anchor.slice(0, 18), latestDraft.slice(0, 18)].filter((x) => x.length >= 6);
+    for (const needle of needles) {
+      const idx = targetLines.findIndex((ln) => stripMd(ln).includes(needle));
+      if (idx >= 0) return idx + 1;
+    }
+    if (sourceLineRange) {
+      const rel = Math.max(0, s.lineNo - sourceLineRange.from);
+      return Math.min(targetLines.length, Math.max(1, rel + 1));
+    }
+    return 1;
+  };
+
+  const findTargetNodeId = (s: SlotMemoRecord): string => {
+    const mapped = nodeIdMap?.get(s.outlineNodeId);
+    if (mapped && (!targetNodes || targetNodes.some((tn) => tn.id === mapped))) return mapped;
+    if (targetNodes && targetNodes.length > 0) {
+      const byLine = targetNodes.find((tn) => tn.sourceLine !== undefined && tn.sourceLine === s.lineNo);
+      if (byLine) return byLine.id;
+      const anchor = stripMd(s.anchorSnippet || "");
+      const latestDraft = stripMd(
+        [...s.revisions].reverse().find((r) => r.draftText.trim().length >= 6)?.draftText ?? "",
+      );
+      const needles = [anchor.slice(0, 18), latestDraft.slice(0, 18)].filter((x) => x.length >= 6);
+      for (const needle of needles) {
+        const byText = targetNodes.find((tn) => stripMd(tn.text).includes(needle));
+        if (byText) return byText.id;
+      }
+      return targetNodes[0].id;
+    }
+    return s.outlineNodeId;
+  };
+
+  const now = Date.now();
+  const cloned: SlotMemoRecord[] = matched.map((s, idx) => ({
+    ...s,
+    id: `slot-ext-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+    pagePath: targetPath,
+    outlinePath: targetPath,
+    lineNo: findTargetLine(s),
+    outlineNodeId: findTargetNodeId(s),
+    revisions: s.revisions.map((r, rIdx) => ({
+      ...r,
+      id: `rev-ext-${now}-${idx}-${rIdx}`,
+    })),
+    sources: [...s.sources],
+    clips: s.clips ? s.clips.map((c) => ({ ...c })) : undefined,
+    attachments: s.attachments ? s.attachments.map((a) => ({ ...a })) : undefined,
+    updatedAt: now,
+  }));
+
+  setSlots([...cur, ...cloned]);
+  return cloned.length;
+}
+
 // Keep Context memos attached to a document when the file or its parent folder is renamed.
 queueMicrotask(() => {
   vault.subscribe((ev) => {

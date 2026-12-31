@@ -1,46 +1,16 @@
 import type { ReactNode } from "react";
-import { Bookmark, ChevronLeft, ChevronRight, Images, MessageCircle, PanelLeft, Rows3, Search, TextAlignStart, ZoomIn, ZoomOut } from "lucide-react";
-import { cx, notice, openMenu, type MenuItem } from "@just-demo/ui";
-import { getWritingTab, settings, useStore, visibleTabs } from "../app/store";
-import { addDocLibraryItem, docLibraryStore } from "./doc-library-store";
-import { isPdfSource } from "./pdf-summary";
-import { addChatContextChip, getRightPanelView, getVisibleSource, jenniUi, openSourceChat, showSourceView, toggleSaveCitation } from "./store";
+import { ChevronLeft, ChevronRight, Images, MessageCircle, PanelLeft, Rows3, Search, TextAlignStart, ZoomIn, ZoomOut } from "lucide-react";
+import { cx, openMenu, type MenuItem } from "@just-demo/ui";
+import { settings, useStore } from "../app/store";
+import { addChatContextChip, getRightPanelView, getVisibleSource, openSourceChat, showSourceView } from "./store";
 import type { CitationItem } from "./types";
 
 /* The two bars above every source, shared by the source reader and the PDF tab so they look and work alike. */
 
-/** Title, "라이브러리에 추가", and buttons for the views that are not already in the right panel. */
+/** Title and buttons for the views that are not already in the right panel. */
 export function SourceTopbar({ item, page, leading, trailing }: { item: CitationItem; page: number; leading?: ReactNode; trailing?: ReactNode }) {
-  const { savedCitationIds } = useStore(jenniUi);
-  const { byDoc } = useStore(docLibraryStore);
   const { rightOpen } = useStore(settings);
-  const isPdf = isPdfSource(item);
   const shown = rightOpen && getVisibleSource()?.item.id === item.id ? getRightPanelView() : null;
-
-  const doc = visibleTabs().find((t) => t.view.type === "markdown") ?? getWritingTab();
-  const docPath = doc?.view.type === "markdown" ? (doc.view.path ?? "") : "";
-  const inDocLibrary = (byDoc[docPath] ?? []).some((x) =>
-    isPdf ? x.path === item.vaultPath : x.citationId === item.id || x.title === item.narrativeLabel,
-  );
-  // A PDF is saved to the library of a document, so it needs one that is open.
-  const canAdd = isPdf ? Boolean(docPath) && !inDocLibrary : !inDocLibrary && !savedCitationIds.includes(item.id);
-
-  const addToLibrary = () => {
-    if (!isPdf && !savedCitationIds.includes(item.id)) toggleSaveCitation(item.id);
-    if (docPath) {
-      addDocLibraryItem(docPath, {
-        kind: isPdf ? "pdf" : "citation",
-        title: item.narrativeLabel,
-        insertText: item.inlineLabel,
-        meta: isPdf ? `볼트 PDF · ${item.vaultPath}` : `${item.venue} · ${item.year}`,
-        excerpt: isPdf ? item.abstract || `${item.title} PDF 자료입니다.` : `${item.title} — ${item.abstract}`,
-        ...(isPdf ? { path: item.vaultPath } : { citationId: item.id }),
-        selectedForAi: true,
-        isCandidate: false,
-      });
-    }
-    notice(`"${item.narrativeLabel}"을(를) 라이브러리에 추가했습니다`);
-  };
 
   const openChat = () => {
     const selected = window.getSelection()?.toString().trim() ?? "";
@@ -62,30 +32,31 @@ export function SourceTopbar({ item, page, leading, trailing }: { item: Citation
         </span>
       </div>
       <div className="jn-reader-topbar-right">
-        {canAdd && (
-          <button type="button" className="jn-reader-primary-btn" onClick={addToLibrary}>
-            <Bookmark size={13} />
-            <span>라이브러리에 추가</span>
-          </button>
-        )}
-        {shown !== "summary" && (
-          <button type="button" className="jn-reader-top-btn" onClick={() => showSourceView("summary")}>
-            <TextAlignStart size={14} />
-            <span>AI 요약</span>
-          </button>
-        )}
-        {shown !== "figures" && (
-          <button type="button" className="jn-reader-top-btn" onClick={() => showSourceView("figures")}>
-            <Images size={14} />
-            <span>그림 및 표</span>
-          </button>
-        )}
-        {shown !== "chat" && (
-          <button type="button" className="jn-reader-top-btn" title="이 출처로 질문하기 (글을 선택하면 그 부분을 첨부)" onClick={openChat}>
-            <MessageCircle size={14} />
-            <span>AI 채팅</span>
-          </button>
-        )}
+        <button
+          type="button"
+          className={cx("jn-reader-top-btn", shown === "summary" && "is-active")}
+          onClick={() => showSourceView("summary")}
+        >
+          <TextAlignStart size={14} />
+          <span>AI 요약</span>
+        </button>
+        <button
+          type="button"
+          className={cx("jn-reader-top-btn", shown === "figures" && "is-active")}
+          onClick={() => showSourceView("figures")}
+        >
+          <Images size={14} />
+          <span>그림 및 표</span>
+        </button>
+        <button
+          type="button"
+          className={cx("jn-reader-top-btn", shown === "chat" && "is-active")}
+          title="이 출처로 질문하기 (글을 선택하면 그 부분을 첨부)"
+          onClick={openChat}
+        >
+          <MessageCircle size={14} />
+          <span>AI 채팅</span>
+        </button>
         {trailing}
       </div>
     </header>

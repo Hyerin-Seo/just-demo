@@ -21,7 +21,11 @@ export {
   setGhostSuggestion,
   acceptGhostSuggestion,
   dismissGhostSuggestion,
+  liveEditZoneField,
+  setLiveEditZone,
+  setChatQuoteRanges,
   type GhostSuggestionData,
+  type LiveEditZoneData,
 } from "./ghost-suggest";
 export {
   commentHighlightsExtension,

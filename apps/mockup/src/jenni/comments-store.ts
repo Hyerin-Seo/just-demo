@@ -620,6 +620,12 @@ export function deleteCommentThread(threadId: string) {
   cancelManagerWork(threadId);
 }
 
+export function clearCommentsForPath(pagePath: string) {
+  const cur = commentsStore.get().threads;
+  const next = cur.filter((t) => t.pagePath !== pagePath);
+  if (next.length !== cur.length) setThreads(next);
+}
+
 export function toggleCommentReaction(threadId: string, replyId: string, emoji: string) {
   const next = commentsStore.get().threads.map((t) => {
     if (t.id !== threadId) return t;
@@ -772,6 +778,139 @@ export function formatRelativeTime(ts: number): string {
   const hr = Math.floor(min / 60);
   if (hr < 24) return `${hr}h ago`;
   return `${Math.floor(hr / 24)}d ago`;
+}
+
+/**
+ * Clone comment threads attached to extracted bullets/sections from `sourcePath`
+ * into a newly created dedicated file `targetPath`, remapping line ranges (`.md`)
+ * or `nodeId` (`.outline`).
+ */
+export function cloneCommentThreadsToTarget(params: {
+  sourcePath: string;
+  targetPath: string;
+  sourceLineRange?: { from: number; to: number };
+  sourceNodeIds?: Set<string>;
+  nodeIdMap?: Map<string, string>;
+  targetMdText?: string;
+  extractedText?: string;
+  targetIsOutline?: boolean;
+  /** Parsed target outline nodes (for mapping `.md` comments to exact child bullet IDs) */
+  targetNodes?: Array<{ id: string; text: string; sourceLine?: number }>;
+}): number {
+  const {
+    sourcePath,
+    targetPath,
+    sourceLineRange,
+    sourceNodeIds,
+    nodeIdMap,
+    targetMdText,
+    extractedText,
+    targetIsOutline,
+    targetNodes,
+  } = params;
+  if (!sourcePath || !targetPath || sourcePath === targetPath) return 0;
+
+  const cur = commentsStore.get().threads;
+  const candidates = cur.filter((t) => t.pagePath === sourcePath && !t.resolved);
+  if (candidates.length === 0) return 0;
+
+  const stripMd = (raw: string) =>
+    raw
+      .replace(/^\s*[-*+•]\s+/, "")
+      .replace(/\*\*([^*]+)\*\*/g, "$1")
+      .replace(/[*`]+/g, "")
+      .replace(/\[[\d\s.,\-–]+\]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
+
+  const textPool = stripMd(extractedText ?? targetMdText ?? "");
+  const matched = candidates.filter((t) => {
+    if (t.nodeId && sourceNodeIds?.has(t.nodeId)) return true;
+    if (
+      sourceLineRange &&
+      typeof t.lineFrom === "number" &&
+      t.lineFrom >= sourceLineRange.from &&
+      t.lineFrom <= sourceLineRange.to
+    ) {
+      return true;
+    }
+    if (textPool.length >= 6 && t.quote) {
+      const q = stripMd(t.quote);
+      if (q.length >= 6 && textPool.includes(q.slice(0, 18))) return true;
+    }
+    return false;
+  });
+
+  if (matched.length === 0) return 0;
+
+  const targetLines = targetMdText ? targetMdText.split("\n") : [];
+  const findTargetLine = (t: CommentThread): number => {
+    if (targetLines.length === 0) return 1;
+    const q = stripMd(t.quote || "");
+    if (q.length >= 6) {
+      const needle = q.slice(0, 18);
+      const idx = targetLines.findIndex((ln) => stripMd(ln).includes(needle));
+      if (idx >= 0) return idx + 1;
+    }
+    if (sourceLineRange && typeof t.lineFrom === "number") {
+      const rel = Math.max(0, t.lineFrom - sourceLineRange.from);
+      return Math.min(targetLines.length, Math.max(1, rel + 1));
+    }
+    return 1;
+  };
+
+  const findTargetNodeId = (t: CommentThread): string | undefined => {
+    if (t.nodeId) {
+      const mapped = nodeIdMap?.get(t.nodeId) ?? t.nodeId;
+      if (!targetNodes || targetNodes.some((tn) => tn.id === mapped)) return mapped;
+    }
+    if (targetNodes && targetNodes.length > 0) {
+      if (typeof t.lineFrom === "number") {
+        const byLine = targetNodes.find((tn) => tn.sourceLine !== undefined && tn.sourceLine === t.lineFrom);
+        if (byLine) return byLine.id;
+      }
+      const q = stripMd(t.quote || "");
+      if (q.length >= 6) {
+        const needle = q.slice(0, 18);
+        const byText = targetNodes.find((tn) => stripMd(tn.text).includes(needle));
+        if (byText) return byText.id;
+      }
+      return targetNodes[0].id;
+    }
+    return t.nodeId;
+  };
+
+  const now = Date.now();
+  const maxPin = cur.reduce((m, t) => Math.max(m, t.pinNumber ?? 0), 0);
+  const cloned: CommentThread[] = matched.map((t, idx) => {
+    const mappedLine = targetIsOutline ? undefined : findTargetLine(t);
+    const mappedNodeId = targetIsOutline ? findTargetNodeId(t) : t.nodeId;
+    return {
+      ...t,
+      id: `cmt-ext-${now}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      pinNumber: maxPin + idx + 1,
+      pagePath: targetPath,
+      targetKind: targetIsOutline ? "node" : t.targetKind === "node" ? "block" : t.targetKind,
+      lineFrom: mappedLine,
+      lineTo: mappedLine,
+      nodeId: mappedNodeId,
+      from: undefined,
+      to: undefined,
+      replies: t.replies.map((r, rIdx) => ({
+        ...r,
+        id: `rep-ext-${now}-${idx}-${rIdx}-${Math.random().toString(36).slice(2, 5)}`,
+        evidence: r.evidence ? r.evidence.map((ev) => ({ ...ev })) : undefined,
+        attachedSources: r.attachedSources ? [...r.attachedSources] : undefined,
+        images: r.images ? [...r.images] : undefined,
+        reactions: r.reactions ? [...r.reactions] : undefined,
+      })),
+    };
+  });
+
+  const next = [...cloned, ...cur];
+  saveThreads(next);
+  commentsStore.set({ threads: next });
+  return cloned.length;
 }
 
 // Keep comment threads attached to a document when the file or its parent folder is renamed.

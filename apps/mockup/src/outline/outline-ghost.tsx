@@ -345,19 +345,6 @@ export function renderOutlineGhostForNode(path: string, nodeId: string, original
           >
             {ghost.hideOriginal ? <EyeOff size={14} strokeWidth={1.9} /> : <Eye size={14} strokeWidth={1.9} />}
           </button>
-          <button
-            type="button"
-            className="cm-inline-diff-btn is-switch"
-            title="원문을 유지하고 뒤에 이어쓰기로 전환"
-            aria-label="이어쓰기로 전환"
-            onMouseDown={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              switchOutlineGhostMode(path, "ghost");
-            }}
-          >
-            <CornerDownRight size={13} strokeWidth={2} />
-          </button>
         </span>
         {activeHunk &&
           createPortal(
@@ -450,9 +437,24 @@ export function renderOutlineGhostForNode(path: string, nodeId: string, original
             className="cm-ghost-refine"
             onClick={(e) => {
               e.stopPropagation();
+              const barEl = e.currentTarget.closest(".cm-ghost-bar") ?? e.currentTarget;
+              const r = barEl.getBoundingClientRect();
               window.dispatchEvent(
-                new CustomEvent("jenni:outline-open-context", {
-                  detail: { path, nodeId: ghost.nodeId },
+                new CustomEvent("jenni:open-ghost-refine", {
+                  detail: {
+                    rect: {
+                      top: Math.round(r.bottom + 8),
+                      left: Math.round(r.left),
+                      width: 560,
+                      outlineTarget: {
+                        path,
+                        nodeId: ghost.nodeId,
+                        text: activeVariant.text,
+                        citation: activeVariant.citation,
+                        citationId: activeVariant.citationId,
+                      },
+                    },
+                  },
                 }),
               );
             }}

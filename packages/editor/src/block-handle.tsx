@@ -669,6 +669,7 @@ class BlockHandle {
       },
       { title: "코멘트 남기기", icon: <MessageSquarePlus />, onClick: () => this.commentOnBlock(b) },
       { title: "채팅에서 인용", icon: <MessageCircle />, onClick: emitBlockAction("ai-chat") },
+      { title: "하이라이트", icon: <Highlighter />, onClick: emitBlockAction("highlight") },
       {
         title: "검토",
         icon: <ShieldCheck />,
@@ -717,6 +718,8 @@ const SLASH_SVGS: Record<string, string> = {
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M16 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V8Z"/><path d="M15 3v4a2 2 0 0 0 2 2h4"/></svg>',
   comment:
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/><path d="M12 7v6"/><path d="M9 10h6"/></svg>',
+  highlight:
+    '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m9 11-6 6v3h9l3-3"/><path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/></svg>',
   bullet:
     '<svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="3.5" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="3.5" cy="18" r="1" fill="currentColor" stroke="none"/></svg>',
   ordered:
@@ -777,22 +780,9 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
     return slashStart;
   };
 
-  const continueOption: Completion & { glyph?: string; iconKey?: string } = {
-    label: "AI 이어쓰기",
-    type: "slash",
-    iconKey: "continue",
-    boost: SLASH_ITEMS.length + 30,
-    section: "AI · 작성",
-    apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
-      stripSlash(view, to);
-      window.requestAnimationFrame(() => {
-        window.dispatchEvent(new CustomEvent("jenni:trigger-ghost"));
-      });
-    },
-  };
-
   const aiChatOption: Completion & { glyph?: string; iconKey?: string } = {
-    label: "AI 채팅에 첨부",
+    label: "채팅에서 인용",
+    detail: "Ctrl+L",
     type: "slash",
     iconKey: "chat",
     boost: SLASH_ITEMS.length + 25,
@@ -807,10 +797,11 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
   };
 
   const fillOption: Completion & { glyph?: string; iconKey?: string } = {
-    label: "메모",
+    label: "포스트잇",
+    detail: "Alt+\\",
     type: "slash",
     iconKey: "memo",
-    boost: SLASH_ITEMS.length + 20,
+    boost: SLASH_ITEMS.length + 30,
     section: "AI · 작성",
     apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
       const slashStart = stripSlash(view, to);
@@ -823,6 +814,7 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
 
   const commentOption: Completion & { glyph?: string; iconKey?: string } = {
     label: "코멘트 남기기",
+    detail: "Ctrl+Shift+M",
     type: "slash",
     iconKey: "comment",
     boost: SLASH_ITEMS.length + 15,
@@ -847,14 +839,41 @@ export function slashCompletion(ctx: CompletionContext): CompletionResult | null
     },
   };
 
+  const highlightOption: Completion & { glyph?: string; iconKey?: string } = {
+    label: "하이라이트",
+    detail: "H",
+    type: "slash",
+    iconKey: "highlight",
+    boost: SLASH_ITEMS.length + 10,
+    section: "AI · 작성",
+    apply: (view: EditorView, _c: Completion, _f: number, to: number) => {
+      const pos = stripSlash(view, to);
+      const ln = view.state.doc.lineAt(pos);
+      const coords = view.coordsAtPos(pos);
+      window.requestAnimationFrame(() => {
+        window.dispatchEvent(
+          new CustomEvent("jenni:block-action", {
+            detail: {
+              action: "highlight",
+              text: ln.text.trim() || `L${ln.number}`,
+              from: ln.from,
+              to: ln.to,
+              rect: coords ? { top: coords.top, left: coords.left, bottom: coords.bottom } : { top: 240, left: 420 },
+            },
+          }),
+        );
+      });
+    },
+  };
+
   return {
     from,
     validFor: /^[^\s/]*$/,
     options: [
-      continueOption,
       aiChatOption,
       fillOption,
       commentOption,
+      highlightOption,
       ...SLASH_ITEMS.map(
         (it, i): Completion & { glyph?: string; iconKey?: string } => ({
           label: it.label,

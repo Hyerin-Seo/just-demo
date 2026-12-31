@@ -1,6 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Highlighter, MessageCircle, MessageSquarePlus, ShieldCheck, StickyNote } from "lucide-react";
+import {
+  Calendar,
+  Highlighter,
+  MessageCircle,
+  MessageSquarePlus,
+  Minus,
+  Pencil,
+  Quote,
+  ShieldCheck,
+  StickyNote,
+} from "lucide-react";
 import { generateNodeId, type OutlineNode } from "@vibe/outliner/core";
 import { cx, notice } from "@just-demo/ui";
 import { settings, useStore, vault } from "../app/store";
@@ -13,7 +23,8 @@ import {
   showOutlineGhostForPath,
   subscribeOutlineGhost,
 } from "../outline/outline-ghost";
-import { docLibraryStore, harvestToLibrary, pdfHighlightStore } from "./doc-library-store";
+import { docLibraryStore, pdfHighlightStore } from "./doc-library-store";
+import { captureHighlightAndOpenPopover } from "./ReadwiseHighlightPopover";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { InlineNotePopover } from "./InlineNotePopover";
 import { buildSlotDraft } from "./SlotMemoOverlay";
@@ -166,6 +177,17 @@ export function OutlineInteractiveLayer({
     left: number;
   } | null>(null);
   const selBarRef = useRef<HTMLDivElement>(null);
+  const [olSlash, setOlSlash] = useState<{
+    nodeId: string;
+    rowEl: HTMLElement;
+    inputEl: HTMLElement;
+    top: number;
+    left: number;
+    query: string;
+    activeIdx: number;
+  } | null>(null);
+  const olSlashRef = useRef<HTMLDivElement>(null);
+  const olSlashFilterRef = useRef<HTMLInputElement>(null);
 
   const pageSlots = useMemo(
     () => sMemos.slots.filter((sl) => sl.pagePath === path && !sl.resolved),
@@ -217,6 +239,7 @@ export function OutlineInteractiveLayer({
       }
     };
 
+    pruneOutlineStickies();
     const unsub = vault.subscribe((e) => {
       if (e.type !== "modify" || e.file.path !== path) return;
       if (timer !== null) window.clearTimeout(timer);
@@ -280,7 +303,7 @@ export function OutlineInteractiveLayer({
     [pageSlots, shellRef],
   );
 
-  // `Alt+\` inside `.outline` opens the exact same Note popover as `.md`
+  // `Alt+\` inside `.outline` opens Sticky (edit existing if present, create new if absent)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.altKey && (e.key === "\\" || e.code === "Backslash")) {
@@ -302,6 +325,55 @@ export function OutlineInteractiveLayer({
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [shellRef, openNoteForRowEl]);
+
+  // Fabric-style `/` gray chip + Slash Command Menu inside `.outline` bullets
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key !== "/" || e.ctrlKey || e.metaKey || e.altKey) return;
+      const t = e.target as HTMLElement | null;
+      if (!t || !shell.contains(t)) return;
+      if (!t.isContentEditable) return;
+      if (t.closest(".nlm-fn-popover, .ol-slash-wrap")) return;
+      const rowEl = t.closest<HTMLElement>("[data-node-id]");
+      if (!rowEl || !rowEl.dataset.nodeId) return;
+
+      const sel = window.getSelection();
+      const range = sel && sel.rangeCount > 0 ? sel.getRangeAt(0) : null;
+      const rect = range?.getBoundingClientRect();
+      const rowRect = rowEl.getBoundingClientRect();
+      const top = rect && rect.height > 0 ? rect.top : rowRect.top;
+      const left = rect && rect.left > 0 ? rect.left : rowRect.left + 24;
+
+      e.preventDefault();
+      e.stopPropagation();
+      setOlSlash({
+        nodeId: rowEl.dataset.nodeId,
+        rowEl,
+        inputEl: t,
+        top: Math.max(56, Math.min(window.innerHeight - 320, top)),
+        left: Math.max(16, Math.min(window.innerWidth - 280, left)),
+        query: "",
+        activeIdx: 0,
+      });
+      window.requestAnimationFrame(() => olSlashFilterRef.current?.focus());
+    };
+
+    const onOutsideDown = (e: MouseEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && olSlashRef.current?.contains(t)) return;
+      setOlSlash(null);
+    };
+
+    shell.addEventListener("keydown", onKeyDown, true);
+    document.addEventListener("mousedown", onOutsideDown);
+    return () => {
+      shell.removeEventListener("keydown", onKeyDown, true);
+      document.removeEventListener("mousedown", onOutsideDown);
+    };
+  }, [shellRef]);
 
   const findRowElForSlot = useCallback(
     (shell: HTMLElement, slot: SlotMemoRecord): HTMLElement | null => {
@@ -349,9 +421,9 @@ export function OutlineInteractiveLayer({
           marked.add(rowEl);
         }
         const r = rowEl.getBoundingClientRect();
-        const hasPin = pageThreads.some((t) => t.nodeId === nodeId);
         const top = Math.round(r.top - shellRect.top + scrollTop + 6);
-        const right = Math.max(12, Math.round(shellRect.right - r.right - (hasPin ? 64 : 34)));
+        // Reserve 34px to the right so Comment pin / Hover 💬+ sits side-by-side without ever colliding
+        const right = Math.max(42, Math.round(shellRect.right - r.right - 30));
         nextBadges.push({ slot, num: idx + 1, nodeId, top, right });
       });
 
@@ -600,8 +672,10 @@ export function OutlineInteractiveLayer({
 
         const r = rowEl.getBoundingClientRect();
         const top = Math.round(r.top - shellRect.top + scrollTop + 4);
-        // `.vibe-outliner` reserves a 48px right gutter; place the 28px slim pin cleanly inside that gutter (10px after row)
-        const right = Math.max(10, Math.round(shellRect.right - r.right - 38));
+        const matchingBadge = noteBadges.find((b) => b.nodeId === t.nodeId);
+        const right = matchingBadge
+          ? Math.max(8, matchingBadge.right - 32)
+          : Math.max(10, Math.round(shellRect.right - r.right - 38));
         nextPins.push({ thread: t, top, right });
       }
       markRows(shell, "ol-comment-row-hl", marked);
@@ -618,7 +692,7 @@ export function OutlineInteractiveLayer({
       window.removeEventListener("resize", syncPinsAndHighlights);
       window.clearInterval(id);
     };
-  }, [pageThreads, c.selectedThreadId, c.activePopover?.threadId, c.focusedThreadId, shellRef, tabVisible]);
+  }, [pageThreads, noteBadges, c.selectedThreadId, c.activePopover?.threadId, c.focusedThreadId, shellRef, tabVisible]);
 
   // 2) Hovering any bullet row shows the subtle right-edge `💬+` comment button
   useEffect(() => {
@@ -710,7 +784,7 @@ export function OutlineInteractiveLayer({
         words,
         nodeId: rowEl?.dataset.nodeId,
         top: Math.max(56, Math.min(window.innerHeight - 80, rect.top - 48)),
-        left: Math.min(window.innerWidth - 320, Math.max(24, rect.left)),
+        left: Math.max(16, Math.min(window.innerWidth - 540, rect.left)),
       });
     };
 
@@ -781,17 +855,73 @@ export function OutlineInteractiveLayer({
     };
   }, [shellRef]);
 
+  const jState = useStore(jenniUi);
+
+  // Sync persistent highlight on `.outline` bullets currently attached as AI Chat context chips
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    const chips = [...jState.contextChips, ...jState.pendingInlineChips];
+    const activeIds = new Set<string>();
+    for (const ch of chips) {
+      if (ch.path && ch.path !== path) continue;
+      if (ch.nodeIds) {
+        for (const id of ch.nodeIds) activeIds.add(id);
+      }
+    }
+    const syncQuotedRows = () => {
+      for (const row of shell.querySelectorAll<HTMLElement>("[data-node-id]")) {
+        const id = row.dataset.nodeId ?? "";
+        const want = activeIds.has(id);
+        if (row.classList.contains("ol-chat-quoted-row") !== want) {
+          row.classList.toggle("ol-chat-quoted-row", want);
+        }
+      }
+    };
+    syncQuotedRows();
+    const mo = new MutationObserver(() => syncQuotedRows());
+    mo.observe(shell, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    return () => mo.disconnect();
+  }, [jState.contextChips, jState.pendingInlineChips, path, shellRef]);
+
+  // Spotlight Focus mode for `.outline` while an inline Sticky popover is open
+  useEffect(() => {
+    const shell = shellRef.current;
+    if (!shell) return;
+    for (const el of shell.querySelectorAll<HTMLElement>(".ol-spotlight-focus")) {
+      el.classList.remove("ol-spotlight-focus");
+    }
+    if (!notePop) {
+      shell.classList.remove("ol-has-spotlight");
+      return;
+    }
+    shell.classList.add("ol-has-spotlight");
+    const targetEl = notePop.nodeId
+      ? shell.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(notePop.nodeId)}"]`)
+      : null;
+    if (targetEl) {
+      targetEl.classList.add("ol-spotlight-focus");
+    }
+    return () => {
+      shell.classList.remove("ol-has-spotlight");
+      if (targetEl) targetEl.classList.remove("ol-spotlight-focus");
+    };
+  }, [notePop, shellRef]);
+
   const file = path ? vault.getFileByPath(path) : null;
 
   return (
     <>
-      {/* Right-side Comment button per bullet */}
-      {hoveredRow && !pins.some((p) => p.thread.nodeId === hoveredRow.nodeId) && (
+      {/* Right-side Comment button per bullet (shifts cleanly right of any Sticky badge on the same row) */}
+      {hoveredRow && !pins.some((p) => p.thread.nodeId === hoveredRow.nodeId) && (() => {
+        const badgeOnRow = noteBadges.find((b) => b.nodeId === hoveredRow.nodeId);
+        const hoverRight = badgeOnRow ? Math.max(8, badgeOnRow.right - 32) : hoveredRow.right;
+        return (
         <div
           className="ol-hover-actions"
           style={{
             top: hoveredRow.top,
-            right: hoveredRow.right,
+            right: hoverRight,
           }}
         >
           <button
@@ -818,7 +948,8 @@ export function OutlineInteractiveLayer({
             <MessageSquarePlus size={14} />
           </button>
         </div>
-      )}
+        );
+      })()}
 
       {/* Unified InlineNotePopover for `.outline` (`Alt+\`, hover 📝, or `①` badge) */}
       {notePop &&
@@ -1026,24 +1157,29 @@ export function OutlineInteractiveLayer({
             <button
               type="button"
               className="jenni-sel-btn is-accent"
-              title="포스트잇 없이 선택한 불릿을 바로 AI 편집·다듬기 (인라인 Diff)"
+              title="포스트잇 없이 선택한 문장을 바로 AI 편집·다듬기"
               onClick={() => {
-                const targetNodeId = selBar.nodeId;
+                const targetNodeId = selBar.nodeId ?? "";
                 const origText = selBar.text;
+                const top = selBar.top + 44;
+                const left = selBar.left;
                 setSelBar(null);
-                const { draftText, citation, citationId } = buildSlotDraft(
-                  origText,
-                  [],
-                  true,
-                  origText,
+                window.dispatchEvent(
+                  new CustomEvent("jenni:open-ghost-refine", {
+                    detail: {
+                      rect: {
+                        top,
+                        left,
+                        width: 520,
+                        outlineTarget: {
+                          path,
+                          nodeId: targetNodeId,
+                          text: origText,
+                        },
+                      },
+                    },
+                  }),
                 );
-                showOutlineGhost({
-                  nodeId: targetNodeId,
-                  mode: "diff",
-                  text: draftText,
-                  citation,
-                  citationId,
-                });
               }}
             >
               <span>AI 편집</span>
@@ -1100,6 +1236,7 @@ export function OutlineInteractiveLayer({
                   label: file ? file.basename : "아웃라인",
                   path: path || undefined,
                   detail: selBar.text,
+                  nodeIds: selBar.nodeId ? [selBar.nodeId] : undefined,
                 });
                 setSelBar(null);
               }}
@@ -1122,30 +1259,255 @@ export function OutlineInteractiveLayer({
             <button
               type="button"
               className="jenni-sel-btn"
-              title="선택한 불릿 내용을 라이브러리 발췌 하이라이트로 수집"
+              title="하이라이트로 수집 (색상 · 메모 · #태그)"
               onClick={() => {
-                const fileName = file ? file.name : "아웃라인.outline";
-                const snippet = selBar.text.slice(0, 64) + (selBar.text.length > 64 ? "…" : "");
-                harvestToLibrary({
-                  kind: "highlight",
-                  title: snippet,
-                  insertText: selBar.text,
-                  meta: `아웃라인 발췌 · ${fileName}`,
-                  excerpt: selBar.text,
-                  path: path || undefined,
-                  sourceRef: fileName,
-                  origin: "user",
-                });
+                const popRect = selBarRef.current?.getBoundingClientRect();
+                const text = selBar.text;
+                window.getSelection()?.removeAllRanges();
                 setSelBar(null);
+                captureHighlightAndOpenPopover({
+                  pdfPath: path || "아웃라인.outline",
+                  page: 1,
+                  mediaKind: "doc",
+                  excerpt: text,
+                  anchorRect: popRect
+                    ? { top: popRect.top, left: popRect.left, bottom: popRect.bottom, right: popRect.right, width: popRect.width, height: popRect.height }
+                    : null,
+                });
               }}
             >
               <Highlighter size={13} />
-              <span>발췌</span>
+              <span>하이라이트</span>
             </button>
             <span className="jenni-sel-count">{selBar.words}단어</span>
           </div>,
           document.body,
         )}
+
+      {/* Fabric-style `/Type to filter...` gray chip + Slash Command Menu for `.outline` */}
+      {olSlash &&
+        (() => {
+          const quote = getBulletText(olSlash.rowEl);
+          const todayIso = new Date().toISOString().slice(0, 10);
+          const insertTextAtBullet = (snippet: string) => {
+            olSlash.inputEl.focus();
+            document.execCommand("insertText", false, snippet);
+          };
+          const allSlashItems: Array<{
+            id: string;
+            section: string;
+            label: string;
+            hint?: string;
+            icon: React.ReactNode;
+            run: () => void;
+          }> = [
+            {
+              id: "sticky",
+              section: "AI · 작성",
+              label: "포스트잇",
+              hint: "Alt+\\",
+              icon: <StickyNote size={14} strokeWidth={1.75} />,
+              run: () => openNoteForRowEl(olSlash.rowEl),
+            },
+            {
+              id: "chat-quote",
+              section: "AI · 작성",
+              label: "채팅에서 인용",
+              hint: "Ctrl+L",
+              icon: <MessageCircle size={14} strokeWidth={1.75} />,
+              run: () => {
+                addChatContextChip({
+                  kind: "selection",
+                  label: file ? file.basename : "아웃라인",
+                  path: path || undefined,
+                  detail: quote || "빈 불릿",
+                  nodeIds: [olSlash.nodeId],
+                });
+              },
+            },
+            {
+              id: "comment",
+              section: "AI · 작성",
+              label: "코멘트 남기기",
+              hint: "Ctrl+Shift+M",
+              icon: <MessageSquarePlus size={14} strokeWidth={1.75} />,
+              run: () => {
+                const r = olSlash.rowEl.getBoundingClientRect();
+                openNewCommentPopover({
+                  pagePath: path,
+                  targetKind: "node",
+                  nodeId: olSlash.nodeId,
+                  quote: quote || "빈 불릿",
+                  rect: { top: r.top, left: r.left, right: r.right, bottom: r.bottom },
+                });
+              },
+            },
+            {
+              id: "highlight",
+              section: "AI · 작성",
+              label: "하이라이트",
+              hint: "H",
+              icon: <Highlighter size={14} strokeWidth={1.75} />,
+              run: () => {
+                const excerpt = quote || "아웃라인 발췌";
+                const r = olSlash.rowEl.getBoundingClientRect();
+                captureHighlightAndOpenPopover({
+                  pdfPath: path || "아웃라인.outline",
+                  page: 1,
+                  mediaKind: "doc",
+                  title: excerpt.slice(0, 48),
+                  excerpt,
+                  anchorRect: { top: r.top, left: r.left, bottom: r.bottom, right: r.right },
+                });
+              },
+            },
+            {
+              id: "ai-edit",
+              section: "AI · 작성",
+              label: "AI 편집",
+              icon: <Pencil size={14} strokeWidth={1.75} />,
+              run: () => {
+                const r = olSlash.rowEl.getBoundingClientRect();
+                window.dispatchEvent(
+                  new CustomEvent("jenni:open-ghost-refine", {
+                    detail: {
+                      rect: {
+                        top: Math.round(r.bottom + 10),
+                        left: Math.round(Math.max(16, r.left)),
+                        width: Math.max(480, Math.min(680, Math.round(r.width || 560))),
+                        outlineTarget: {
+                          path,
+                          nodeId: olSlash.nodeId,
+                          text: quote,
+                        },
+                      },
+                    },
+                  }),
+                );
+              },
+            },
+            {
+              id: "today",
+              section: "블록",
+              label: `오늘 날짜 (${todayIso})`,
+              icon: <Calendar size={14} strokeWidth={1.75} />,
+              run: () => insertTextAtBullet(todayIso),
+            },
+            {
+              id: "quote",
+              section: "블록",
+              label: "인용구",
+              icon: <Quote size={14} strokeWidth={1.75} />,
+              run: () => insertTextAtBullet("> "),
+            },
+            {
+              id: "divider",
+              section: "블록",
+              label: "구분선",
+              icon: <Minus size={14} strokeWidth={1.75} />,
+              run: () => insertTextAtBullet("---"),
+            },
+          ];
+          const q = olSlash.query.trim().toLowerCase();
+          const filtered = q
+            ? allSlashItems.filter((it) => it.label.toLowerCase().includes(q) || it.section.toLowerCase().includes(q))
+            : allSlashItems;
+          const clampedIdx = Math.min(olSlash.activeIdx, Math.max(0, filtered.length - 1));
+
+          return createPortal(
+            <div
+              ref={olSlashRef}
+              className="ol-slash-wrap"
+              style={{ top: olSlash.top, left: olSlash.left }}
+              onMouseDown={(e) => e.stopPropagation()}
+            >
+              <div className="ol-slash-chip">
+                <span className="ol-slash-prefix">/</span>
+                <input
+                  ref={olSlashFilterRef}
+                  type="text"
+                  className="ol-slash-input"
+                  placeholder="명령어 검색..."
+                  value={olSlash.query}
+                  onChange={(e) =>
+                    setOlSlash((prev) => (prev ? { ...prev, query: e.target.value, activeIdx: 0 } : null))
+                  }
+                  onKeyDown={(e) => {
+                    if (e.key === "Escape") {
+                      e.preventDefault();
+                      setOlSlash(null);
+                      olSlash.inputEl.focus();
+                    } else if (e.key === "Backspace" && olSlash.query === "") {
+                      e.preventDefault();
+                      setOlSlash(null);
+                      olSlash.inputEl.focus();
+                    } else if (e.key === "ArrowDown") {
+                      e.preventDefault();
+                      setOlSlash((prev) =>
+                        prev ? { ...prev, activeIdx: (prev.activeIdx + 1) % Math.max(1, filtered.length) } : null,
+                      );
+                    } else if (e.key === "ArrowUp") {
+                      e.preventDefault();
+                      setOlSlash((prev) =>
+                        prev
+                          ? {
+                              ...prev,
+                              activeIdx: (prev.activeIdx - 1 + Math.max(1, filtered.length)) % Math.max(1, filtered.length),
+                            }
+                          : null,
+                      );
+                    } else if (e.key === "Enter") {
+                      e.preventDefault();
+                      const chosen = filtered[clampedIdx];
+                      setOlSlash(null);
+                      chosen?.run();
+                    }
+                  }}
+                />
+              </div>
+              <div className="ol-slash-menu" role="menu">
+                {filtered.length === 0 ? (
+                  <div className="ol-slash-empty">일치하는 명령어가 없습니다</div>
+                ) : (
+                  filtered.map((it, idx) => {
+                    const showSection = idx === 0 || filtered[idx - 1]?.section !== it.section;
+                    return (
+                      <div key={it.id}>
+                        {showSection && <div className="ol-slash-section">{it.section}</div>}
+                        <button
+                          type="button"
+                          role="menuitem"
+                          className={cx("ol-slash-item", idx === clampedIdx && "is-active")}
+                          onMouseEnter={() =>
+                            setOlSlash((prev) => (prev ? { ...prev, activeIdx: idx } : null))
+                          }
+                          onClick={() => {
+                            setOlSlash(null);
+                            it.run();
+                          }}
+                        >
+                          <span className="ol-slash-glyph">{it.icon}</span>
+                          <span className="ol-slash-label">{it.label}</span>
+                          {it.hint && (
+                            <span className={cx("fb-kbd-group", idx === clampedIdx && "is-on-dark")}>
+                              {it.hint.split("+").map((k, kIdx) => (
+                                <span key={`${k}-${kIdx}`} className="fb-kbd-wrap">
+                                  {kIdx > 0 && <span className="fb-kbd-plus">+</span>}
+                                  <kbd className="fb-kbd">{k}</kbd>
+                                </span>
+                              ))}
+                            </span>
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>,
+            document.body,
+          );
+        })()}
     </>
   );
 }

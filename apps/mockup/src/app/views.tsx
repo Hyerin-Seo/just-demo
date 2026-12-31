@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { FileOutput, ArrowLeft, ArrowRight, BookOpen, EllipsisVertical, FilePlus2, FolderInput, Highlighter, Link, ListFilter, MessageCircle, MessageSquarePlus, Pencil, PanelLeft, Scan, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye, X } from "lucide-react";
+import { FileOutput, ArrowLeft, ArrowRight, Bookmark, BookMarked, BookOpen, MoreHorizontal, FilePlus2, FolderInput, Highlighter, Link, ListFilter, MessageCircle, MessageSquarePlus, Pencil, PanelLeft, Scan, Search, SquareSplitHorizontal, SquareSplitVertical, Trash2, Code2, Eye, X } from "lucide-react";
 import { MarkdownView, embedFor, type ViewMode } from "@just-demo/editor";
 import { OutlineLeaf } from "../outline/OutlineLeaf";
 import { OUTLINE_CODE_BLOCK, mountOutlineEmbed } from "../outline/outline-embed";
@@ -32,6 +32,7 @@ import {
 } from "../jenni/comments-store";
 import { avatarStore } from "../jenni/avatar-store";
 import { addChatContextChip, addChatImageAttachment, jenniUi, openCitationPopover, type SourceOrigin } from "../jenni/store";
+import { bookmarksStore, toggleBookmark } from "../jenni/tab-groups-store";
 import {
   HARVEST_CLIP_MIME,
   addPdfHighlightMark,
@@ -41,15 +42,19 @@ import {
   matchLibraryOrMediaForFile,
   pdfHighlightStore,
   readHarvestDragPayload,
+  readwisePrefsStore,
   removePdfHighlightMark,
   resolveHarvestTargetDocPath,
   saveClipImageToVault,
   setActiveHarvestDrag,
-  updatePdfHighlightColor,
+  setReadwisePrefs,
+  updatePdfHighlightMark,
   type HarvestClipDragPayload,
-  type PdfHighlightColor,
   type PdfHighlightMark,
+  type PdfHighlightRectPct,
 } from "../jenni/doc-library-store";
+import { ReadwiseHighlightPopover } from "../jenni/ReadwiseHighlightPopover";
+import { inboxFilterStore, openInboxForSource } from "../jenni/ReadwiseNotebookPanel";
 import type { CitationItem } from "../jenni/types";
 import { PdfSourceLeaf } from "../jenni/PdfSourceLeaf";
 import { useInlineGhost } from "../jenni/useInlineGhost";
@@ -270,11 +275,11 @@ function MarkdownLeaf({ ctx, path }: { ctx: ViewContext; path: string }) {
           <button
             type="button"
             className="gb-scaffold-float-btn"
-            title="스캐폴드 목차 열기"
+            title="Storyline 목차 열기"
             onClick={() => layout.updateViewState(ctx.tab.id, { scaffoldOpen: true })}
           >
             <ListFilter size={14} />
-            <span>스캐폴드</span>
+            <span>Storyline</span>
           </button>
         )}
         <EditorZoomBreadcrumb path={path} />
@@ -365,13 +370,7 @@ function formatMediaTime(sec: number): string {
   return `${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
 }
 
-const HL_COLORS: Array<{ id: PdfHighlightColor; label: string }> = [
-  { id: "yellow", label: "노란 형광펜" },
-  { id: "green", label: "초록 형광펜" },
-  { id: "blue", label: "파란 형광펜" },
-];
-
-/** Image viewer with Heptabase-style area highlight marks + direct drag-and-drop harvesting. */
+/** Image viewer with Readwise + Heptabase area highlight marks, 8-way resize & direct drag-and-drop harvesting. */
 function ImageLeaf({ path }: { path: string }) {
   const file = vault.getFileByPath(path)!;
   const emb = embedFor(vault, file);
@@ -379,8 +378,10 @@ function ImageLeaf({ path }: { path: string }) {
   const [cropMode, setCropMode] = useState(false);
   const [dragBox, setDragBox] = useState<{ left: number; top: number; width: number; height: number } | null>(null);
   const [activeMarkPop, setActiveMarkPop] = useState<{ mark: PdfHighlightMark; top: number; left: number } | null>(null);
+  const [resizingMark, setResizingMark] = useState<{ markId: string; rect: PdfHighlightRectPct } | null>(null);
   const startRef = useRef<{ x: number; y: number } | null>(null);
   const hlState = useStore(pdfHighlightStore);
+  const rwPrefs = useStore(readwisePrefsStore);
   const imgMarks = hlState.marks.filter((m) => m.pdfPath === path);
   const cState = useStore(commentsStore);
   const avatars = useStore(avatarStore);
@@ -390,7 +391,7 @@ function ImageLeaf({ path }: { path: string }) {
     if (!cropMode && !activeMarkPop) return;
     const onDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement | null;
-      if (!t || t.closest(".pdf-hl-pill, .pdf-harvest-mark")) return;
+      if (!t || t.closest(".pdf-hl-pill, .rw-hl-pop-wrap, .pdf-harvest-mark")) return;
       setActiveMarkPop(null);
     };
     const onKey = (e: KeyboardEvent) => {
@@ -415,6 +416,77 @@ function ImageLeaf({ path }: { path: string }) {
       </div>
     );
   }
+
+  const cropImageByPct = (img: HTMLImageElement, rc: PdfHighlightRectPct): string | undefined => {
+    if (!img.naturalWidth || !img.naturalHeight) return undefined;
+    const sx = Math.max(0, Math.floor((rc.leftPct / 100) * img.naturalWidth));
+    const sy = Math.max(0, Math.floor((rc.topPct / 100) * img.naturalHeight));
+    const sw = Math.max(1, Math.min(img.naturalWidth - sx, Math.ceil((rc.widthPct / 100) * img.naturalWidth)));
+    const sh = Math.max(1, Math.min(img.naturalHeight - sy, Math.ceil((rc.heightPct / 100) * img.naturalHeight)));
+    const off = document.createElement("canvas");
+    off.width = sw;
+    off.height = sh;
+    const ctx = off.getContext("2d");
+    if (!ctx) return undefined;
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+    return off.toDataURL("image/png");
+  };
+
+  const startResizeMark = (
+    e: React.MouseEvent,
+    mark: PdfHighlightMark,
+    orig: PdfHighlightRectPct,
+    dir: "nw" | "n" | "ne" | "e" | "se" | "s" | "sw" | "w",
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const img = imgRef.current;
+    if (!img) return;
+    const r = img.getBoundingClientRect();
+    if (r.width <= 0 || r.height <= 0) return;
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const minPct = 3;
+    let latest: PdfHighlightRectPct = { ...orig };
+    setResizingMark({ markId: mark.id, rect: latest });
+
+    const onMove = (ev: MouseEvent) => {
+      const dxPct = ((ev.clientX - startX) / r.width) * 100;
+      const dyPct = ((ev.clientY - startY) / r.height) * 100;
+      let left = orig.leftPct;
+      let top = orig.topPct;
+      let right = orig.leftPct + orig.widthPct;
+      let bottom = orig.topPct + orig.heightPct;
+
+      if (dir.includes("w")) left = Math.max(0, Math.min(right - minPct, orig.leftPct + dxPct));
+      if (dir.includes("e")) right = Math.min(100, Math.max(left + minPct, orig.leftPct + orig.widthPct + dxPct));
+      if (dir.includes("n")) top = Math.max(0, Math.min(bottom - minPct, orig.topPct + dyPct));
+      if (dir.includes("s")) bottom = Math.min(100, Math.max(top + minPct, orig.topPct + orig.heightPct + dyPct));
+
+      latest = { leftPct: left, topPct: top, widthPct: right - left, heightPct: bottom - top };
+      setResizingMark({ markId: mark.id, rect: latest });
+    };
+
+    const onUp = () => {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+      setResizingMark(null);
+      const nextThumb = cropImageByPct(img, latest) ?? mark.thumbnailDataUrl;
+      updatePdfHighlightMark(mark.id, { rects: [latest], thumbnailDataUrl: nextThumb });
+      const freshRect = img.getBoundingClientRect();
+      const boxLeft = freshRect.left + (latest.leftPct / 100) * freshRect.width;
+      const boxBottom = freshRect.top + ((latest.topPct + latest.heightPct) / 100) * freshRect.height;
+      setActiveMarkPop({
+        mark: { ...mark, rects: [latest], thumbnailDataUrl: nextThumb },
+        top: Math.min(window.innerHeight - 52, boxBottom + 6),
+        left: Math.min(window.innerWidth - 280, Math.max(16, boxLeft)),
+      });
+    };
+
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  };
 
   const finishCrop = (box: { left: number; top: number; width: number; height: number }) => {
     const img = imgRef.current;
@@ -454,7 +526,7 @@ function ImageLeaf({ path }: { path: string }) {
           heightPct: Math.min(100, (h / r.height) * 100),
         },
       ],
-      color: "yellow",
+      mediaKind: "image",
       title: `${file.basename} 영역 캡처`,
       excerpt: `${file.name} 영역 캡처`,
       thumbnailDataUrl: dataUrl,
@@ -529,8 +601,18 @@ function ImageLeaf({ path }: { path: string }) {
           {cropMode ? <X size={13} /> : <Scan size={13} />}
           <span>{cropMode ? "선택 종료" : "영역 캡처"}</span>
         </button>
+        <button
+          type="button"
+          className={cx("pdf-ai-toolbar-btn", inboxFilterStore.get().sourcePath === path && "is-active")}
+          title="좌측 수집함에서 이 이미지의 하이라이트만 모아보기"
+          onClick={() => openInboxForSource(path, file.basename)}
+        >
+          <BookMarked size={13} />
+          <span>수집함{imgMarks.length > 0 ? ` (${imgMarks.length})` : ""}</span>
+        </button>
       </div>
-      <div className="image-container">
+      <div className="rw-split-body">
+        <div className="image-container rw-split-main">
         <div className="image-harvest-stage">
           <img
             ref={imgRef}
@@ -550,39 +632,57 @@ function ImageLeaf({ path }: { path: string }) {
           {(imgMarks.length > 0 || imgThreads.length > 0) && (
             <div className="pdf-harvest-marks-layer">
               {imgMarks.map((m) =>
-                m.rects.map((rc, idx) => (
-                  <div
-                    key={`${m.id}-${idx}`}
-                    className={cx("pdf-harvest-mark is-area", `mod-${m.color ?? "yellow"}`)}
-                    style={{
-                      left: `${rc.leftPct}%`,
-                      top: `${rc.topPct}%`,
-                      width: `${rc.widthPct}%`,
-                      height: `${rc.heightPct}%`,
-                    }}
-                    draggable
-                    title="드래그해 문서·라이브러리로 끌어다 놓기 (클릭: 옵션)"
-                    onDragStart={(e) => {
-                      e.stopPropagation();
-                      setActiveMarkPop(null);
-                      const payload = buildImgPayload(m);
-                      setActiveHarvestDrag(payload);
-                      e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
-                      e.dataTransfer.setData("text/plain", `![[${path}]]`);
-                      e.dataTransfer.effectAllowed = "copy";
-                    }}
-                    onDragEnd={() => clearActiveHarvestDrag()}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      const r = e.currentTarget.getBoundingClientRect();
-                      setActiveMarkPop({
-                        mark: m,
-                        top: Math.min(window.innerHeight - 52, r.bottom + 6),
-                        left: Math.min(window.innerWidth - 280, Math.max(16, r.left)),
-                      });
-                    }}
-                  />
-                )),
+                m.rects.map((origRc, idx) => {
+                  const rc = resizingMark && resizingMark.markId === m.id && idx === 0 ? resizingMark.rect : origRc;
+                  const isSelected = activeMarkPop?.mark.id === m.id || resizingMark?.markId === m.id;
+                  return (
+                    <div
+                      key={`${m.id}-${idx}`}
+                      className={cx("pdf-harvest-mark is-area", `mod-${m.color ?? "yellow"}`, isSelected && "is-selected")}
+                      style={{
+                        left: `${rc.leftPct}%`,
+                        top: `${rc.topPct}%`,
+                        width: `${rc.widthPct}%`,
+                        height: `${rc.heightPct}%`,
+                      }}
+                      draggable={!resizingMark}
+                      title="드래그해 문서·라이브러리로 끌어다 놓기 · 모서리 핸들로 크기 재조정"
+                      onDragStart={(e) => {
+                        if (resizingMark) {
+                          e.preventDefault();
+                          return;
+                        }
+                        e.stopPropagation();
+                        setActiveMarkPop(null);
+                        const payload = buildImgPayload(m);
+                        setActiveHarvestDrag(payload);
+                        e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+                        e.dataTransfer.setData("text/plain", `![[${path}]]`);
+                        e.dataTransfer.effectAllowed = "copy";
+                      }}
+                      onDragEnd={() => clearActiveHarvestDrag()}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        const r = e.currentTarget.getBoundingClientRect();
+                        setActiveMarkPop({
+                          mark: m,
+                          top: Math.min(window.innerHeight - 52, r.bottom + 6),
+                          left: Math.min(window.innerWidth - 280, Math.max(16, r.left)),
+                        });
+                      }}
+                    >
+                      {(["nw", "n", "ne", "e", "se", "s", "sw", "w"] as const).map((dir) => (
+                        <span
+                          key={dir}
+                          className={cx("pdf-mark-handle", `is-${dir}`)}
+                          draggable={false}
+                          onMouseDown={(e) => startResizeMark(e, m, rc, dir)}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                      ))}
+                    </div>
+                  );
+                }),
               )}
               {imgThreads.map((thread, tIdx) => {
                 const matchedMark = thread.nodeId ? imgMarks.find((m) => m.id === thread.nodeId) : undefined;
@@ -642,6 +742,7 @@ function ImageLeaf({ path }: { path: string }) {
             </div>
           )}
         </div>
+        </div>
       </div>
       {cropMode && (
         <div className="pdf-ai-capture-overlay" onMouseDown={onOverlayMouseDown}>
@@ -653,101 +754,51 @@ function ImageLeaf({ path }: { path: string }) {
           )}
         </div>
       )}
-      {activeMarkPop &&
-        createPortal(
-          <div
-            className="pdf-hl-pill"
-            style={{ top: activeMarkPop.top, left: activeMarkPop.left }}
-            onMouseDown={(e) => e.stopPropagation()}
-          >
-            <div className="pdf-hl-dots">
-              {HL_COLORS.map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={cx(
-                    "pdf-hl-dot",
-                    `mod-${c.id}`,
-                    (activeMarkPop.mark.color ?? "yellow") === c.id && "is-active",
-                  )}
-                  title={c.label}
-                  onClick={() => {
-                    updatePdfHighlightColor(activeMarkPop.mark.id, c.id);
-                    setActiveMarkPop((prev) =>
-                      prev ? { ...prev, mark: { ...prev.mark, color: c.id } } : null,
-                    );
-                  }}
-                />
-              ))}
-            </div>
-            <span className="pdf-hl-sep" />
-            <button
-              type="button"
-              className="pdf-hl-btn"
-              onClick={() => {
-                const m = activeMarkPop.mark;
-                addChatContextChip({
-                  kind: "quote",
-                  label: `${file.name} (영역)`,
-                  path,
-                  detail: `${file.name} 영역 캡처`,
-                });
-                addChatImageAttachment({
-                  dataUrl: m.thumbnailDataUrl ?? emb.src,
-                  label: `${file.name} (영역)`,
-                  path,
-                });
-                setActiveMarkPop(null);
-                notice("AI 채팅 입력창에 인라인 칩으로 추가했습니다.");
-              }}
-            >
-              <MessageCircle size={15} strokeWidth={1.75} />
-              <span>채팅에서 인용</span>
-            </button>
-            <button
-              type="button"
-              className="pdf-hl-btn"
-              onClick={() => {
-                const { mark, top, left } = activeMarkPop;
-                setActiveMarkPop(null);
-                openNewCommentPopover({
-                  pagePath: path,
-                  targetKind: "node",
-                  nodeId: mark.id,
-                  quote: mark.title || `${file.name} 영역 캡처`,
-                  rect: { top, left, right: left + 160, bottom: top + 24 },
-                });
-              }}
-            >
-              <MessageSquarePlus size={15} strokeWidth={1.75} />
-              <span>코멘트</span>
-            </button>
-            <button
-              type="button"
-              className="pdf-hl-ico-btn is-danger"
-              title="하이라이트 삭제"
-              onClick={() => {
-                removePdfHighlightMark(activeMarkPop.mark.id);
-                setActiveMarkPop(null);
-              }}
-            >
-              <Trash2 size={15} strokeWidth={1.75} />
-            </button>
-          </div>,
-          document.body,
-        )}
+      {activeMarkPop && (
+        <ReadwiseHighlightPopover
+          markId={activeMarkPop.mark.id}
+          top={activeMarkPop.top}
+          left={activeMarkPop.left}
+          onClose={() => setActiveMarkPop(null)}
+          onQuoteToChat={(m) => {
+            addChatContextChip({
+              kind: "quote",
+              label: `${file.name} (영역)`,
+              path,
+              detail: `${file.name} 영역 캡처${m.note ? `\n메모: ${m.note}` : ""}`,
+            });
+            addChatImageAttachment({
+              dataUrl: m.thumbnailDataUrl ?? emb.src,
+              label: `${file.name} (영역)`,
+              path,
+            });
+            notice("AI 채팅 입력창에 인라인 칩으로 추가했습니다.");
+          }}
+          onComment={(m, rect) => {
+            setActiveMarkPop(null);
+            openNewCommentPopover({
+              pagePath: path,
+              targetKind: "node",
+              nodeId: m.id,
+              quote: m.title || `${file.name} 영역 캡처`,
+              rect: { top: rect.top, left: rect.left, right: rect.left + 160, bottom: rect.top + 24 },
+            });
+          }}
+        />
+      )}
     </div>
   );
 }
 
-/** Audio and video files open in a player with draggable frame/moment capture (Heptabase spec). */
+/** Audio and video files open in a player with Readwise persistent timestamp highlights & H shortcut. */
 function MediaLeaf({ path, kind }: { path: string; kind: "audio" | "video" }) {
   const file = vault.getFileByPath(path)!;
   const src = vault.read(file);
   const videoRef = useRef<HTMLVideoElement>(null);
   const audioRef = useRef<HTMLAudioElement>(null);
-  const [clips, setClips] = useState<Array<{ id: string; stamp: string; sec: number; thumb?: string }>>([]);
-  if (!src.startsWith("data:")) return <UnsupportedView path={path} />;
+  const hlState = useStore(pdfHighlightStore);
+  const rwPrefs = useStore(readwisePrefsStore);
+  const mediaMarks = hlState.marks.filter((m) => m.pdfPath === path);
 
   const captureMoment = () => {
     const el = kind === "video" ? videoRef.current : audioRef.current;
@@ -767,8 +818,43 @@ function MediaLeaf({ path, kind }: { path: string; kind: "audio" | "video" }) {
         /* ignore */
       }
     }
-    setClips((prev) => [{ id: `mc-${Date.now()}`, stamp, sec, thumb }, ...prev]);
-    notice(`${stamp} 지점을 캡처했습니다 — 카드를 드래그해 문서나 라이브러리에 끌어다 놓으세요.`);
+    addPdfHighlightMark({
+      pdfPath: path,
+      page: 1,
+      rects: [],
+      mediaKind: kind,
+      timestampSec: sec,
+      timestampLabel: stamp,
+      title: `${file.basename} (${stamp})`,
+      excerpt: `${file.name} ${stamp} 구간 하이라이트`,
+      thumbnailDataUrl: thumb,
+    });
+    notice(`${stamp} 지점을 Readwise 하이라이트로 저장했습니다 (H).`);
+  };
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.tagName === "INPUT" || target?.tagName === "TEXTAREA" || target?.isContentEditable) return;
+      if (!e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "h") {
+        e.preventDefault();
+        captureMoment();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [path, kind]);
+
+  if (!src.startsWith("data:")) return <UnsupportedView path={path} />;
+
+  const seekTo = (sec?: number) => {
+    if (sec === undefined) return;
+    const el = kind === "video" ? videoRef.current : audioRef.current;
+    if (el) {
+      el.currentTime = sec;
+      void el.play().catch(() => {});
+    }
   };
 
   return (
@@ -777,57 +863,75 @@ function MediaLeaf({ path, kind }: { path: string; kind: "audio" | "video" }) {
         <button
           type="button"
           className="pdf-ai-toolbar-btn"
-          title={kind === "video" ? "현재 재생 프레임 캡처 (드래그해 문서·라이브러리에 끌어다 놓기)" : "현재 재생 시점 캡처"}
+          title={kind === "video" ? "현재 재생 프레임 하이라이트 저장 (H)" : "현재 재생 시점 하이라이트 저장 (H)"}
           onClick={captureMoment}
         >
           <Scan size={13} />
-          <span>{kind === "video" ? "프레임 캡처" : "구간 캡처"}</span>
+          <span>{kind === "video" ? "프레임 하이라이트 (H)" : "구간 하이라이트 (H)"}</span>
+        </button>
+        <button
+          type="button"
+          className={cx("pdf-ai-toolbar-btn", inboxFilterStore.get().sourcePath === path && "is-active")}
+          title="좌측 수집함에서 이 미디어의 하이라이트만 모아보기"
+          onClick={() => openInboxForSource(path, file.basename)}
+        >
+          <BookMarked size={13} />
+          <span>수집함{mediaMarks.length > 0 ? ` (${mediaMarks.length})` : ""}</span>
         </button>
       </div>
-      <div className={kind === "audio" ? "audio-container" : "video-container"}>
-        {kind === "audio" ? <audio ref={audioRef} controls src={src} /> : <video ref={videoRef} controls src={src} />}
-      </div>
-      {clips.length > 0 && (
-        <div className="media-captured-strip">
-          {clips.map((c) => {
-            const payload: HarvestClipDragPayload = {
-              kind: "highlight",
-              title: `${file.basename} (${c.stamp})`,
-              excerpt: `${file.name} ${c.stamp} 구간`,
-              insertText: `[[${path}]] (${c.stamp})`,
-              path,
-              sourceRef: `${file.name} · ${c.stamp}`,
-              thumbnailDataUrl: c.thumb,
-            };
-            return (
-              <div
-                key={c.id}
-                className="media-captured-chip"
-                draggable
-                title="드래그해 문서·라이브러리·AI 채팅으로 끌어다 놓기"
-                onDragStart={(e) => {
-                  setActiveHarvestDrag(payload);
-                  e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
-                  e.dataTransfer.setData("text/plain", payload.insertText);
-                  e.dataTransfer.effectAllowed = "copy";
-                }}
-                onDragEnd={() => clearActiveHarvestDrag()}
-              >
-                {c.thumb && <img src={c.thumb} alt={c.stamp} className="media-captured-thumb" />}
-                <span className="media-captured-stamp">{c.stamp}</span>
-                <button
-                  type="button"
-                  className="pdf-hl-ico-btn"
-                  title="삭제"
-                  onClick={() => setClips((prev) => prev.filter((x) => x.id !== c.id))}
-                >
-                  <X size={11} />
-                </button>
-              </div>
-            );
-          })}
+      <div className="rw-split-body">
+        <div className="rw-split-main rw-media-col">
+          <div className={kind === "audio" ? "audio-container" : "video-container"}>
+            {kind === "audio" ? <audio ref={audioRef} controls src={src} /> : <video ref={videoRef} controls src={src} />}
+          </div>
+          {mediaMarks.length > 0 && (
+            <div className="media-captured-strip">
+              {mediaMarks.map((m) => {
+                const stamp = m.timestampLabel ?? "00:00";
+                const payload: HarvestClipDragPayload = {
+                  kind: "highlight",
+                  title: m.title || `${file.basename} (${stamp})`,
+                  excerpt: m.excerpt,
+                  insertText: `[[${path}]] (${stamp})`,
+                  path,
+                  sourceRef: `${file.name} · ${stamp}`,
+                  thumbnailDataUrl: m.thumbnailDataUrl,
+                };
+                return (
+                  <div
+                    key={m.id}
+                    className="media-captured-chip"
+                    draggable
+                    title="클릭: 해당 시점으로 이동 · 드래그: 문서·라이브러리로 인용"
+                    onClick={() => seekTo(m.timestampSec)}
+                    onDragStart={(e) => {
+                      setActiveHarvestDrag(payload);
+                      e.dataTransfer.setData(HARVEST_CLIP_MIME, JSON.stringify(payload));
+                      e.dataTransfer.setData("text/plain", payload.insertText);
+                      e.dataTransfer.effectAllowed = "copy";
+                    }}
+                    onDragEnd={() => clearActiveHarvestDrag()}
+                  >
+                    {m.thumbnailDataUrl && <img src={m.thumbnailDataUrl} alt={stamp} className="media-captured-thumb" />}
+                    <span className="media-captured-stamp">{stamp}</span>
+                    <button
+                      type="button"
+                      className="pdf-hl-ico-btn"
+                      title="삭제"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        removePdfHighlightMark(m.id);
+                      }}
+                    >
+                      <X size={11} />
+                    </button>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -867,12 +971,21 @@ function viewHeaderParts(ctx: ViewContext) {
       );
     }
     items.push(
-      { title: "Split right", icon: <SquareSplitHorizontal />, onClick: () => layout.splitTab(tab.id, "right") },
-      { title: "Split down", icon: <SquareSplitVertical />, onClick: () => layout.splitTab(tab.id, "down") },
-      { title: "Open in new tab", icon: <FilePlus2 />, onClick: () => layout.duplicateTab(tab.id) },
+      { title: "오른쪽으로 분할", icon: <SquareSplitHorizontal />, onClick: () => layout.splitTab(tab.id, "right") },
+      { title: "아래로 분할", icon: <SquareSplitVertical />, onClick: () => layout.splitTab(tab.id, "down") },
+      { title: "새 탭에서 복제", icon: <FilePlus2 />, onClick: () => layout.duplicateTab(tab.id) },
       { separator: true },
       {
-        title: "Rename...",
+        title: bookmarksStore.get().paths.includes(path) ? "책갈피에서 제거" : "책갈피에 추가",
+        icon: <Bookmark fill={bookmarksStore.get().paths.includes(path) ? "currentColor" : "none"} />,
+        onClick: () => {
+          const added = toggleBookmark(path);
+          const name = path.split("/").pop() ?? path;
+          notice(added ? `"${name}"을(를) 책갈피에 추가했습니다.` : `"${name}" 책갈피를 해제했습니다.`);
+        },
+      },
+      {
+        title: "이름 바꾸기...",
         icon: <Pencil />,
         hotkey: "F2",
         onClick: () => {
@@ -881,20 +994,20 @@ function viewHeaderParts(ctx: ViewContext) {
         },
       },
       {
-        title: "Move file to...",
+        title: "파일 이동...",
         icon: <FolderInput />,
         onClick: () => window.dispatchEvent(new CustomEvent("run-command", { detail: "move" })),
       },
       {
-        title: "Copy path",
+        title: "경로 복사",
         icon: <Link />,
         onClick: () => {
           void navigator.clipboard?.writeText(path);
-          notice("Path copied to clipboard");
+          notice("경로가 복사되었습니다");
         },
       },
       {
-        title: "Reveal file in navigation",
+        title: "탐색기에서 위치 보기",
         icon: <PanelLeft />,
         onClick: () => {
           settings.set({ leftOpen: true, leftTab: "files" });
@@ -902,16 +1015,16 @@ function viewHeaderParts(ctx: ViewContext) {
           explorer.clickSelect(path, {});
         },
       },
-      ...(isMd ? ([{ title: "Find...", icon: <Search />, hotkey: formatHotkey("Mod+F"), onClick: () => window.dispatchEvent(new CustomEvent("run-command", { detail: "find" })) }] as MenuItem[]) : []),
+      ...(isMd ? ([{ title: "문서 내 찾기...", icon: <Search />, hotkey: formatHotkey("Mod+F"), onClick: () => window.dispatchEvent(new CustomEvent("run-command", { detail: "find" })) }] as MenuItem[]) : []),
       { separator: true },
       {
-        title: "Delete file",
+        title: "파일 삭제",
         icon: <Trash2 />,
         warning: true,
         onClick: async () => {
           if (!file) return;
           if (settings.get().confirmDelete) {
-            const r = await openConfirm({ title: "Delete file", message: `Are you sure you want to delete "${file.basename}"?`, confirmText: "Delete", warning: true });
+            const r = await openConfirm({ title: "파일 삭제", message: `"${file.basename}" 파일을 삭제할까요?`, confirmText: "삭제", warning: true });
             if (!r.ok) return;
           }
           vault.trash(file);
@@ -923,17 +1036,17 @@ function viewHeaderParts(ctx: ViewContext) {
 
   const nav = (
         <div className="view-header-nav-buttons">
-          <button className={cx("clickable-icon", !tab.back.length && "is-disabled")} aria-label="Navigate back" title="Navigate back" disabled={!tab.back.length} onClick={() => layout.goBack(tab.id)}>
+          <button className={cx("clickable-icon", !tab.back.length && "is-disabled")} aria-label="뒤로" title="뒤로" disabled={!tab.back.length} onClick={() => layout.goBack(tab.id)}>
             <ArrowLeft />
           </button>
-          <button className={cx("clickable-icon", !tab.forward.length && "is-disabled")} aria-label="Navigate forward" title="Navigate forward" disabled={!tab.forward.length} onClick={() => layout.goForward(tab.id)}>
+          <button className={cx("clickable-icon", !tab.forward.length && "is-disabled")} aria-label="앞으로" title="앞으로" disabled={!tab.forward.length} onClick={() => layout.goForward(tab.id)}>
             <ArrowRight />
           </button>
         </div>
   );
   const more = (
-        <button className="clickable-icon view-action" aria-label="More options" title="More options" onClick={openMore}>
-          <EllipsisVertical />
+        <button className="clickable-icon view-action" aria-label="더 보기" title="더 보기" onClick={openMore}>
+          <MoreHorizontal />
         </button>
   );
   return { file, path, isMd, isOutline, reading, toggleReading, nav, more };
@@ -941,6 +1054,8 @@ function viewHeaderParts(ctx: ViewContext) {
 
 function ViewHeader({ ctx }: { ctx: ViewContext }) {
   const { path, isMd, reading, toggleReading, nav, more } = viewHeaderParts(ctx);
+  const bm = useStore(bookmarksStore);
+  const bookmarked = Boolean(path && bm.paths.includes(path));
 
   return (
     <div className="view-header">
@@ -951,6 +1066,20 @@ function ViewHeader({ ctx }: { ctx: ViewContext }) {
         <BreadcrumbBar path={path} tabId={ctx.tab.id} />
       </div>
       <div className="view-actions">
+        {path && (
+          <button
+            className={cx("clickable-icon view-action", bookmarked && "is-active")}
+            aria-label={bookmarked ? "책갈피에서 제거" : "책갈피에 추가"}
+            title={bookmarked ? "책갈피에서 제거" : "책갈피에 추가"}
+            onClick={() => {
+              const added = toggleBookmark(path);
+              const name = path.split("/").pop() ?? path;
+              notice(added ? `"${name}"을(를) 책갈피에 추가했습니다.` : `"${name}" 책갈피를 해제했습니다.`);
+            }}
+          >
+            <Bookmark fill={bookmarked ? "currentColor" : "none"} />
+          </button>
+        )}
         <DocRemindButton path={path} />
         {isMd && (
           <button className="clickable-icon view-action" aria-label={reading ? "Currently in reading view. Click to edit" : "Currently editing. Click to switch to reading view"} title={reading ? "Edit (Ctrl+E)" : "Reading view (Ctrl+E)"} onClick={toggleReading}>

@@ -367,16 +367,6 @@ class InlineDiffWidget extends WidgetType {
       ),
     );
 
-    if (this.data.onSwitchToContinue) {
-      bar.appendChild(
-        mkIconBtn(SVG_CONTINUE, "원문을 유지하고 뒤에 이어쓰기로 전환", "is-switch", () => {
-          const cur = view.state.field(inlineDiffField, false);
-          view.dispatch({ effects: setInlineDiff.of(null) });
-          cur?.onSwitchToContinue?.();
-        }),
-      );
-    }
-
     wrap.appendChild(bar);
     return wrap;
   }

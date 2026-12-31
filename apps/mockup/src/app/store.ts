@@ -20,6 +20,12 @@ import {
   createOutlineTestDemoNode,
 } from "../jenni/citation-test-seed";
 import {
+  FABRIC_TEST_MD_CONTENT,
+  FABRIC_TEST_MD_PATH,
+  READWISE_TEST_MD_CONTENT,
+  READWISE_TEST_MD_PATH,
+} from "../jenni/readwise-test-seed";
+import {
   PARIS_BINARY_ASSETS,
   PARIS_BLOG_PATH,
   PARIS_BLOG_STARTER_CONTENT,
@@ -112,7 +118,7 @@ export interface Settings {
   rightOpen: boolean;
   leftWidth: number;
   rightWidth: number;
-  leftTab: "files" | "search" | "tags";
+  leftTab: "files" | "search" | "bookmarks" | "groups" | "highlights" | "templates";
   /** Settings → Editor → "Convert pasted HTML to Markdown". */
   autoConvertHtml: boolean;
   /** Settings → Files and links → "Default location for new attachments" ("/", "./", "./sub" or a folder). */
@@ -281,6 +287,44 @@ runSeedOnce("seed-citation-test-v3", () => {
     const alreadyOpen = layout.getGroups().some((g) => g.tabs.some((t) => t.view.path === CITATION_TEST_MD_PATH));
     if (!alreadyOpen) layout.open(viewFor(testFile), "tab");
     explorer.reveal(CITATION_TEST_MD_PATH);
+  }
+});
+
+// Ensure the Fabric Self-Organizing AI test page exists once and opens right away.
+const hasFabricTestTab = layout
+  .getGroups()
+  .some((g) => g.tabs.some((t) => t.view.path === FABRIC_TEST_MD_PATH));
+if (currentVault.id === DEMO_VAULT_ID && hasFabricTestTab && !vault.getFileByPath(FABRIC_TEST_MD_PATH)) {
+  vault.create(FABRIC_TEST_MD_PATH, FABRIC_TEST_MD_CONTENT);
+}
+runSeedOnce("seed-fabric-test-v1", () => {
+  if (currentVault.id !== DEMO_VAULT_ID) return;
+  if (!vault.getFileByPath(FABRIC_TEST_MD_PATH)) {
+    vault.create(FABRIC_TEST_MD_PATH, FABRIC_TEST_MD_CONTENT);
+  }
+  const fbFile = vault.getFileByPath(FABRIC_TEST_MD_PATH);
+  if (fbFile) {
+    const alreadyOpen = layout.getGroups().some((g) => g.tabs.some((t) => t.view.path === FABRIC_TEST_MD_PATH));
+    if (!alreadyOpen) layout.open(viewFor(fbFile), "tab");
+    explorer.reveal(FABRIC_TEST_MD_PATH);
+  }
+});
+const hasReadwiseTestTab = layout
+  .getGroups()
+  .some((g) => g.tabs.some((t) => t.view.path === READWISE_TEST_MD_PATH));
+if (currentVault.id === DEMO_VAULT_ID && hasReadwiseTestTab && !vault.getFileByPath(READWISE_TEST_MD_PATH)) {
+  vault.create(READWISE_TEST_MD_PATH, READWISE_TEST_MD_CONTENT);
+}
+runSeedOnce("seed-readwise-test-v1", () => {
+  if (currentVault.id !== DEMO_VAULT_ID) return;
+  if (!vault.getFileByPath(READWISE_TEST_MD_PATH)) {
+    vault.create(READWISE_TEST_MD_PATH, READWISE_TEST_MD_CONTENT);
+  }
+  const rwFile = vault.getFileByPath(READWISE_TEST_MD_PATH);
+  if (rwFile) {
+    const alreadyOpen = layout.getGroups().some((g) => g.tabs.some((t) => t.view.path === READWISE_TEST_MD_PATH));
+    if (!alreadyOpen) layout.open(viewFor(rwFile), "tab");
+    explorer.reveal(READWISE_TEST_MD_PATH);
   }
 });
 

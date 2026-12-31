@@ -807,6 +807,17 @@ export function JenniNotesTab({
       .filter((r): r is InlinePromptRef => Boolean(r));
   };
 
+  const isSlotTargetEmpty = (slot: SlotMemoRecord): boolean => {
+    if (path.endsWith(".outline")) {
+      return !slot.anchorSnippet.trim();
+    }
+    const view = activeEditor.api?.getEditorView();
+    if (view && slot.lineNo >= 1 && slot.lineNo <= view.state.doc.lines) {
+      return view.state.doc.line(slot.lineNo).text.trim().length === 0;
+    }
+    return !slot.anchorSnippet.trim();
+  };
+
   const handleGenerate = (slot: SlotMemoRecord, mode: "refine" | "continue" = "refine") => {
     const lineNo = onJumpToSlot(slot) ?? slot.lineNo;
     const refs = getActiveInlineRefs(slot);
@@ -865,9 +876,20 @@ export function JenniNotesTab({
       return;
     }
     if (mode === "refine") {
-      previewDraftAsDiff(lineNo, draftText, citation, citationId);
+      if (view && lineNo >= 1 && lineNo <= view.state.doc.lines && !view.state.doc.line(lineNo).text.trim()) {
+        // 빈 줄이면 자동으로 초안 작성(회색 Tab 제안)으로 표시
+        previewDraftAsGhost(lineNo, draftText, citation, citationId);
+      } else {
+        previewDraftAsDiff(lineNo, draftText, citation, citationId);
+      }
     } else {
-      previewDraftAsGhost(lineNo, draftText, citation, citationId);
+      // 포스트잇 초안 작성: 현재 커서가 빈 줄이면 그 자리에, 아니면 대상 줄에 회색 Tab 제안 표시
+      const cursorLine =
+        view && !path.endsWith(".outline")
+          ? view.state.doc.lineAt(view.state.selection.main.head)
+          : null;
+      const draftTargetLine = cursorLine && cursorLine.text.trim() === "" ? cursorLine.number : lineNo;
+      previewDraftAsGhost(draftTargetLine, draftText, citation, citationId);
     }
   };
 
@@ -1359,23 +1381,26 @@ export function JenniNotesTab({
             </div>
           )}
 
-          <div className="jn-sp-exp-foot is-end is-sticky-foot is-dual">
-            <button
-              type="button"
-              className="jn-sp-btn is-secondary-cta"
-              title="기존 문장을 유지하고 뒤에 다음 문장 이어쓰기"
-              onClick={() => handleGenerate(slot, "continue")}
-            >
-              이어쓰기
-            </button>
-            <button
-              type="button"
-              className="jn-sp-btn is-gen is-primary-cta"
-              title="포스트잇 내용을 현재 블록에 수정 적용 (인라인 Diff)"
-              onClick={() => handleGenerate(slot, "refine")}
-            >
-              수정 적용
-            </button>
+          <div className="jn-sp-exp-foot is-end is-sticky-foot">
+            {isSlotTargetEmpty(slot) ? (
+              <button
+                type="button"
+                className="jn-sp-btn is-gen is-primary-cta"
+                title="모아둔 포스트잇 자료·메모로 빈 줄에 AI 초안 제안 (Tab 수락)"
+                onClick={() => handleGenerate(slot, "continue")}
+              >
+                초안 작성
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="jn-sp-btn is-gen is-primary-cta"
+                title="포스트잇 내용을 현재 블록에 수정 적용 (인라인 Diff)"
+                onClick={() => handleGenerate(slot, "refine")}
+              >
+                수정 적용
+              </button>
+            )}
           </div>
         </div>
         {renderLightbox()}
@@ -1599,23 +1624,26 @@ export function JenniNotesTab({
                     );
                   })()}
 
-                  <div className="jn-sp-card-foot is-end is-dual">
-                    <button
-                      type="button"
-                      className="jn-sp-btn is-secondary-cta"
-                      title="기존 문장을 유지하고 뒤에 다음 문장 이어쓰기"
-                      onClick={() => handleGenerate(slot, "continue")}
-                    >
-                      이어쓰기
-                    </button>
-                    <button
-                      type="button"
-                      className="jn-sp-btn is-gen is-primary-cta"
-                      title="포스트잇 내용을 현재 블록에 수정 적용 (인라인 Diff)"
-                      onClick={() => handleGenerate(slot, "refine")}
-                    >
-                      수정 적용
-                    </button>
+                  <div className="jn-sp-card-foot is-end">
+                    {isSlotTargetEmpty(slot) ? (
+                      <button
+                        type="button"
+                        className="jn-sp-btn is-gen is-primary-cta"
+                        title="모아둔 포스트잇 자료·메모로 빈 줄에 AI 초안 제안 (Tab 수락)"
+                        onClick={() => handleGenerate(slot, "continue")}
+                      >
+                        초안 작성
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        className="jn-sp-btn is-gen is-primary-cta"
+                        title="포스트잇 내용을 현재 블록에 수정 적용 (인라인 Diff)"
+                        onClick={() => handleGenerate(slot, "refine")}
+                      >
+                        수정 적용
+                      </button>
+                    )}
                   </div>
                 </div>
               );

@@ -17,6 +17,7 @@ import {
   migrateOutlineLibraryToDoc,
   setActiveHarvestDrag,
 } from "../jenni/doc-library-store";
+import { captureHighlightAndOpenPopover } from "../jenni/ReadwiseHighlightPopover";
 import { openNewCommentPopover } from "../jenni/comments-store";
 import { buildSlotDraft } from "../jenni/SlotMemoOverlay";
 import { slotMemoStore, stripInlineRefTokens } from "../jenni/slot-memo-store";
@@ -37,6 +38,8 @@ import {
   showMirrorLocations,
   subscribeMirrors,
 } from "./mirror-registry";
+import { promptExtractBulletsToFile } from "./extract-bullet";
+import { promptExtractToTemplate, promptInsertTemplateIntoOutline } from "./template-extract";
 
 export interface MockupHostOptions {
   /** The outline file being edited (a tab can change files, so it is asked each time). */
@@ -80,12 +83,120 @@ function addOutlineNodesToAiChat(roots: OutlineNode[], ids: string[], srcPath: s
     label,
     path: srcPath || undefined,
     detail: outlineNodesToMarkdown(picked),
+    nodeIds: ids,
   });
   notice(
     totalSelected > 1
       ? `아웃라인 ${totalSelected}개 항목을 AI 채팅에 추가했습니다.`
       : "불릿을 AI 채팅 컨텍스트에 추가했습니다.",
   );
+}
+
+function openOutlineAiEditPopover(
+  p: string,
+  nodeId: string,
+  text: string,
+  anchorEl?: HTMLElement | null,
+) {
+  const rowEl =
+    anchorEl ??
+    (nodeId ? document.querySelector<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`) : null);
+  const r = rowEl?.getBoundingClientRect();
+  const rect = r
+    ? {
+        top: Math.round(r.bottom + 10),
+        left: Math.round(Math.max(16, r.left)),
+        width: Math.max(480, Math.min(680, Math.round(r.width || 560))),
+      }
+    : { top: 240, left: 320, width: 560 };
+  window.dispatchEvent(
+    new CustomEvent("jenni:open-ghost-refine", {
+      detail: {
+        rect: {
+          ...rect,
+          outlineTarget: {
+            path: p,
+            nodeId,
+            text,
+          },
+        },
+      },
+    }),
+  );
+}
+
+function toggleInlineTableForIds(
+  roots: OutlineNode[],
+  effectiveIds: string[],
+  onCommitRoots: (next: OutlineNode[]) => void,
+) {
+  const picked = collectTopSelectedNodes(roots, effectiveIds);
+  if (picked.length === 0) return;
+
+  // Case 1: Single bullet selected -> toggle `viewMode: 'table' | 'bullets'` directly on it
+  if (picked.length === 1) {
+    const target = picked[0];
+    if (target.viewMode === "table") {
+      const update = (list: OutlineNode[]): OutlineNode[] =>
+        list.map((n) =>
+          n.id === target.id
+            ? { ...n, viewMode: "bullets" as const }
+            : n.children.length > 0
+              ? { ...n, children: update(n.children) }
+              : n,
+        );
+      onCommitRoots(update(roots));
+      notice("일반 불릿 아웃라인으로 전환했습니다.");
+      return;
+    }
+    if (target.children.length > 0) {
+      const update = (list: OutlineNode[]): OutlineNode[] =>
+        list.map((n) =>
+          n.id === target.id
+            ? { ...n, viewMode: "table" as const, isFolded: false }
+            : n.children.length > 0
+              ? { ...n, children: update(n.children) }
+              : n,
+        );
+      onCommitRoots(update(roots));
+      notice("인라인 테이블 뷰(Dataview)로 전환했습니다.");
+      return;
+    }
+  }
+
+  // Case 2: Multiple bullets selected (or leaf bullet) -> group under an inline Table parent right in place
+  const pickedIdSet = new Set(picked.map((n) => n.id));
+  const now = Date.now();
+  const groupTitle =
+    picked.length > 1
+      ? `${(picked[0].text || "항목").trim().slice(0, 20)} 외 ${picked.length - 1}개 테이블`
+      : `${(picked[0].text || "항목").trim().slice(0, 24)} 테이블`;
+  const tableParent: OutlineNode = {
+    id: generateNodeId(),
+    text: groupTitle,
+    viewMode: "table",
+    isFolded: false,
+    children: picked,
+    createdAt: now,
+    updatedAt: now,
+  };
+  let inserted = false;
+  const wrapInPlace = (list: OutlineNode[]): OutlineNode[] => {
+    const out: OutlineNode[] = [];
+    for (const n of list) {
+      if (pickedIdSet.has(n.id)) {
+        if (!inserted) {
+          inserted = true;
+          out.push(tableParent);
+        }
+        continue;
+      }
+      out.push(n.children.length > 0 ? { ...n, children: wrapInPlace(n.children) } : n);
+    }
+    return out;
+  };
+  onCommitRoots(wrapInPlace(roots));
+  notice(`선택한 ${picked.length}개 불릿을 인라인 테이블 뷰(Dataview)로 묶었습니다.`);
 }
 
 export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoots }: MockupHostOptions): OutlineHost {
@@ -300,7 +411,7 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
     getInlineGhostVersion: () => getOutlineGhostVersion(),
     subscribeInlineGhost: (listener) => subscribeOutlineGhost(listener),
     nodeMenuItems: (nodeId, targetIds) => {
-      const items: Array<{ label: string; run: () => void }> = [];
+      const items: Array<{ label: string; hint?: string; run: () => void }> = [];
       if (getRoots) {
         const node = findNode(getRoots(), nodeId);
         if (node) {
@@ -310,23 +421,12 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
             run: () => {
               const p = sourcePath() || layout.getActiveTab()?.view.path || "";
               const orig = (node.text || "").trim();
-              const { draftText, citation, citationId } = buildSlotDraft(
-                orig || "핵심 내용 다듬기",
-                [],
-                true,
-                orig || undefined,
-              );
-              showOutlineGhostForPath(p, {
-                nodeId,
-                mode: orig.length > 0 ? "diff" : "ghost",
-                text: draftText,
-                citation,
-                citationId,
-              });
+              openOutlineAiEditPopover(p, nodeId, orig);
             },
           });
           items.push({
             label: "포스트잇",
+            hint: "Alt+\\",
             run: () => {
               window.dispatchEvent(
                 new CustomEvent("jenni:outline-open-context", {
@@ -340,6 +440,7 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
           });
           items.push({
             label: "코멘트 남기기",
+            hint: "Ctrl+Shift+M",
             run: () => {
               const rowEl = document.querySelector<HTMLElement>(`[data-node-id="${nodeId}"]`);
               const r = rowEl?.getBoundingClientRect();
@@ -359,10 +460,97 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
               effectiveIds.length > 1
                 ? `채팅에서 인용 (${effectiveIds.length}개)`
                 : "채팅에서 인용",
+            hint: "Ctrl+L",
             run: () => {
               addOutlineNodesToAiChat(getRoots(), effectiveIds, sourcePath());
             },
           });
+          items.push({
+            label:
+              effectiveIds.length > 1
+                ? `하이라이트 (${effectiveIds.length}개)`
+                : "하이라이트",
+            hint: "H",
+            run: () => {
+              const p = sourcePath() || layout.getActiveTab()?.view.path || "";
+              const picked = collectTopSelectedNodes(getRoots(), effectiveIds);
+              const excerpt =
+                picked.length > 0
+                  ? outlineNodesToMarkdown(picked)
+                  : (node.text || "빈 불릿").trim();
+              const title = ((picked[0]?.text || node.text || "아웃라인 발췌").trim()).slice(0, 48);
+              const candidates = Array.from(
+                document.querySelectorAll<HTMLElement>(`[data-node-id="${CSS.escape(nodeId)}"]`),
+              );
+              const visibleRow = candidates.find((el) => {
+                const rect = el.getBoundingClientRect();
+                return rect.width > 0 && rect.height > 0;
+              });
+              const r = visibleRow?.getBoundingClientRect();
+              captureHighlightAndOpenPopover({
+                pdfPath: p || "아웃라인.outline",
+                page: 1,
+                mediaKind: "doc",
+                title,
+                excerpt,
+                anchorRect: r
+                  ? { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height }
+                  : null,
+              });
+            },
+          });
+          if (onCommitRoots && !sourcePath().endsWith(".md") && (node.children.length > 0 || effectiveIds.length > 1 || node.viewMode === "table")) {
+            items.push({
+              label:
+                node.viewMode === "table" && effectiveIds.length === 1
+                  ? "불릿 뷰로 전환"
+                  : effectiveIds.length > 1
+                    ? `테이블 뷰로 보기 (${effectiveIds.length}개)`
+                    : "테이블 뷰로 보기 (Dataview)",
+              run: () => {
+                toggleInlineTableForIds(getRoots(), effectiveIds, onCommitRoots);
+              },
+            });
+          }
+          items.push({
+            label:
+              effectiveIds.length > 1
+                ? `전용 파일로 빼기 (${effectiveIds.length}개)…`
+                : "전용 파일로 빼기…",
+            run: () => {
+              promptExtractBulletsToFile({
+                sourceFile: getFile(),
+                roots: getRoots(),
+                selectedIds: effectiveIds,
+                onCommitSourceRoots: onCommitRoots,
+              });
+            },
+          });
+          items.push({
+            label:
+              effectiveIds.length > 1
+                ? `템플릿으로 빼기 (${effectiveIds.length}개)…`
+                : "템플릿으로 빼기…",
+            run: () => {
+              promptExtractToTemplate({
+                sourceFile: getFile(),
+                roots: getRoots(),
+                selectedIds: effectiveIds,
+              });
+            },
+          });
+          if (onCommitRoots && !sourcePath().endsWith(".md")) {
+            items.push({
+              label: "템플릿 불러오기…",
+              run: () => {
+                promptInsertTemplateIntoOutline({
+                  roots: getRoots(),
+                  targetNodeId: nodeId,
+                  onCommitRoots,
+                });
+              },
+            });
+          }
           items.push({
             label: "검토",
             run: () => {
@@ -387,17 +575,153 @@ export function createMockupHost({ getFile, getPortalRoot, getRoots, onCommitRoo
       return items;
     },
     selectionBarActions: getRoots
-      ? (selectedIds) => [
-          {
-            id: "add-to-ai-chat",
-            label: "AI 채팅에 추가",
-            title: "선택한 아웃라인 항목들을 AI 채팅 컨텍스트에 추가 (Ctrl+L)",
-            primary: true,
-            run: (ids) => {
-              addOutlineNodesToAiChat(getRoots(), ids.length ? ids : selectedIds, sourcePath());
+      ? (selectedIds) => {
+          const resolveIds = (ids: string[]) => (ids.length ? ids : selectedIds);
+          const collectCombinedText = (ids: string[]) =>
+            ids
+              .map((id) => findNode(getRoots(), id)?.text?.trim() ?? "")
+              .filter(Boolean)
+              .join("\n");
+          return [
+            {
+              id: "ai-edit-multi",
+              label: "AI 편집",
+              title: "선택한 불릿들을 AI로 한 번에 다듬기",
+              primary: true,
+              run: (ids) => {
+                const eff = resolveIds(ids);
+                const firstId = eff[0];
+                if (!firstId) return;
+                const p = sourcePath() || layout.getActiveTab()?.view.path || "";
+                const combined = collectCombinedText(eff);
+                const lastId = eff[eff.length - 1] ?? firstId;
+                const anchorEl = document.querySelector<HTMLElement>(
+                  `[data-node-id="${CSS.escape(lastId)}"]`,
+                );
+                openOutlineAiEditPopover(p, firstId, combined, anchorEl);
+              },
             },
-          },
-        ]
+            {
+              id: "sticky-multi",
+              label: "포스트잇",
+              title: "선택한 불릿에 포스트잇 열기 (Alt+\\)",
+              run: (ids) => {
+                const eff = resolveIds(ids);
+                const firstId = eff[0];
+                if (!firstId) return;
+                window.dispatchEvent(
+                  new CustomEvent("jenni:outline-open-context", {
+                    detail: {
+                      path: sourcePath() || layout.getActiveTab()?.view.path || "",
+                      nodeId: firstId,
+                    },
+                  }),
+                );
+              },
+            },
+            {
+              id: "comment-multi",
+              label: "코멘트",
+              title: "선택한 불릿들에 코멘트 남기기 (Ctrl+Shift+M)",
+              run: (ids) => {
+                const eff = resolveIds(ids);
+                const firstId = eff[0];
+                if (!firstId) return;
+                const rowEl = document.querySelector<HTMLElement>(`[data-node-id="${firstId}"]`);
+                const r = rowEl?.getBoundingClientRect();
+                const combined = collectCombinedText(eff);
+                openNewCommentPopover({
+                  pagePath: sourcePath() || layout.getActiveTab()?.view.path || "",
+                  targetKind: "node",
+                  nodeId: firstId,
+                  quote: combined || `${eff.length}개 불릿 선택`,
+                  rect: r
+                    ? { top: r.top, left: r.left, right: r.right, bottom: r.bottom }
+                    : { top: 180, left: 420, right: 500, bottom: 204 },
+                });
+              },
+            },
+            {
+              id: "highlight-multi",
+              label: "하이라이트",
+              title: "선택한 불릿들을 하이라이트로 수집 (색상 · 메모 · #태그)",
+              run: (ids) => {
+                const eff = resolveIds(ids);
+                const p = sourcePath() || layout.getActiveTab()?.view.path || "";
+                const picked = collectTopSelectedNodes(getRoots(), eff);
+                const excerpt =
+                  picked.length > 0 ? outlineNodesToMarkdown(picked) : collectCombinedText(eff);
+                const title = ((picked[0]?.text || "아웃라인 발췌").trim()).slice(0, 48);
+                const visibleRow = eff[0]
+                  ? Array.from(
+                      document.querySelectorAll<HTMLElement>(`[data-node-id="${CSS.escape(eff[0])}"]`),
+                    ).find((el) => {
+                      const rect = el.getBoundingClientRect();
+                      return rect.width > 0 && rect.height > 0;
+                    })
+                  : null;
+                const barEl = document.querySelector<HTMLElement>(".outline-menu-pop");
+                const r = visibleRow?.getBoundingClientRect() ?? barEl?.getBoundingClientRect();
+                captureHighlightAndOpenPopover({
+                  pdfPath: p || "아웃라인.outline",
+                  page: 1,
+                  mediaKind: "doc",
+                  title,
+                  excerpt: excerpt || `${eff.length}개 불릿 발췌`,
+                  anchorRect: r
+                    ? { top: r.top, left: r.left, bottom: r.bottom, right: r.right, width: r.width, height: r.height }
+                    : null,
+                });
+              },
+            },
+            ...(onCommitRoots && !sourcePath().endsWith(".md")
+              ? [
+                  {
+                    id: "inline-table-view",
+                    label: "테이블 뷰",
+                    title: "선택한 불릿들을 아웃라인 안에서 바로 인라인 Dataview 테이블로 보기",
+                    run: (ids: string[]) => {
+                      toggleInlineTableForIds(getRoots(), resolveIds(ids), onCommitRoots);
+                    },
+                  },
+                ]
+              : []),
+            {
+              id: "extract-to-file",
+              label: "파일로 빼기",
+              title: "선택한 불릿 묶음을 전용 .outline / .md 파일로 분리하고 원본 자리에 링크/임베드 자동 연결",
+              run: (ids) => {
+                promptExtractBulletsToFile({
+                  sourceFile: getFile(),
+                  roots: getRoots(),
+                  selectedIds: resolveIds(ids),
+                  onCommitSourceRoots: onCommitRoots,
+                });
+              },
+            },
+            {
+              id: "extract-to-template",
+              label: "템플릿 만들기",
+              title: "원본은 유지하고, 선택한 불릿 구조를 재사용 가능한 슬롯 템플릿(템플릿/)으로 저장",
+              run: (ids) => {
+                promptExtractToTemplate({
+                  sourceFile: getFile(),
+                  roots: getRoots(),
+                  selectedIds: resolveIds(ids),
+                });
+              },
+            },
+            {
+              id: "add-to-ai-chat",
+              label: "채팅에서 인용",
+              title: "선택한 아웃라인 항목들을 AI 채팅 컨텍스트에 추가 (Ctrl+L)",
+              keepSelection: true,
+              run: (ids) => {
+                addOutlineNodesToAiChat(getRoots(), resolveIds(ids), sourcePath());
+              },
+            },
+          ];
+        }
       : undefined,
     onExternalOutlineDrop:
       getRoots && onCommitRoots

@@ -1,4 +1,4 @@
-import { EditorSelection, Prec, StateEffect, StateField, type Extension } from "@codemirror/state";
+import { EditorSelection, Prec, StateEffect, StateField, type Extension, type Range } from "@codemirror/state";
 import { Decoration, EditorView, ViewPlugin, WidgetType, keymap, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 
 export interface GhostVariant {
@@ -414,6 +414,123 @@ const ghostSelectionWatcher = ViewPlugin.fromClass(
   },
 );
 
+export interface LiveEditZoneData {
+  from: number;
+  to: number;
+  originalText: string;
+}
+
+export const setLiveEditZone = StateEffect.define<LiveEditZoneData | null>();
+
+export const liveEditZoneField = StateField.define<LiveEditZoneData | null>({
+  create: () => null,
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setLiveEditZone)) return e.value;
+    }
+    if (!value) return null;
+    if (tr.docChanged) {
+      const nextFrom = tr.changes.mapPos(value.from, 1);
+      const nextTo = Math.max(nextFrom, tr.changes.mapPos(value.to, 1));
+      return { ...value, from: nextFrom, to: nextTo };
+    }
+    return value;
+  },
+});
+
+const liveEditZoneDecorations = EditorView.decorations.compute([liveEditZoneField, "doc"], (state): DecorationSet => {
+  const data = state.field(liveEditZoneField);
+  if (!data) return Decoration.none;
+  const doc = state.doc;
+  const from = Math.max(0, Math.min(data.from, doc.length));
+  const to = Math.max(from, Math.min(data.to, doc.length));
+  const startLine = doc.lineAt(from).number;
+  const endLine = doc.lineAt(to).number;
+  const decos: Range<Decoration>[] = [];
+  for (let ln = 1; ln <= doc.lines; ln++) {
+    const line = doc.line(ln);
+    if (ln >= startLine && ln <= endLine) {
+      decos.push(Decoration.line({ class: "cm-live-edit-focus-line" }).range(line.from));
+    } else {
+      decos.push(Decoration.line({ class: "cm-live-edit-dimmed-line" }).range(line.from));
+    }
+  }
+  if (to > from) {
+    decos.push(Decoration.mark({ class: "cm-live-edit-zone" }).range(from, to));
+  }
+  return Decoration.set(decos, true);
+});
+
+const liveEditEditorAttr = EditorView.editorAttributes.compute([liveEditZoneField], (state) => ({
+  class: state.field(liveEditZoneField) ? "cm-has-live-edit" : "",
+}));
+
+const liveEditWatcher = ViewPlugin.fromClass(
+  class {
+    update(u: ViewUpdate) {
+      if (!u.docChanged) return;
+      const zone = u.state.field(liveEditZoneField, false);
+      if (!zone) return;
+      const from = Math.max(0, Math.min(zone.from, u.state.doc.length));
+      const to = Math.max(from, Math.min(zone.to, u.state.doc.length));
+      const currentText = u.state.sliceDoc(from, to);
+      queueMicrotask(() => {
+        window.dispatchEvent(
+          new CustomEvent("jenni:live-edit-changed", {
+            detail: { from, to, currentText },
+          }),
+        );
+      });
+    }
+  },
+);
+
+export const setChatQuoteRanges = StateEffect.define<Array<{ from: number; to: number }>>();
+
+const chatQuoteRangesField = StateField.define<Array<{ from: number; to: number }>>({
+  create: () => [],
+  update(value, tr) {
+    for (const e of tr.effects) {
+      if (e.is(setChatQuoteRanges)) return e.value;
+    }
+    if (tr.docChanged && value.length > 0) {
+      return value
+        .map((r) => ({
+          from: tr.changes.mapPos(r.from, 1),
+          to: tr.changes.mapPos(r.to, -1),
+        }))
+        .filter((r) => r.to > r.from);
+    }
+    return value;
+  },
+});
+
+const chatQuoteDecorations = EditorView.decorations.compute([chatQuoteRangesField, "doc"], (state): DecorationSet => {
+  const ranges = state.field(chatQuoteRangesField);
+  if (!ranges.length) return Decoration.none;
+  const docLen = state.doc.length;
+  const decos: Range<Decoration>[] = [];
+  for (const r of ranges) {
+    const from = Math.max(0, Math.min(r.from, docLen));
+    const to = Math.max(from, Math.min(r.to, docLen));
+    if (to > from) {
+      decos.push(Decoration.mark({ class: "cm-chat-quoted-range" }).range(from, to));
+    }
+  }
+  return Decoration.set(decos, true);
+});
+
 export function ghostSuggestExtension(): Extension {
-  return [ghostSuggestionField, ghostDecorations, ghostKeymap, ghostSelectionWatcher];
+  return [
+    ghostSuggestionField,
+    ghostDecorations,
+    ghostKeymap,
+    ghostSelectionWatcher,
+    liveEditZoneField,
+    liveEditZoneDecorations,
+    liveEditEditorAttr,
+    liveEditWatcher,
+    chatQuoteRangesField,
+    chatQuoteDecorations,
+  ];
 }

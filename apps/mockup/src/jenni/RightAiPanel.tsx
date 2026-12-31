@@ -4,6 +4,7 @@ import {
   BookmarkPlus,
   BookOpen,
   Check,
+  ChefHat,
   ChevronDown,
   ChevronRight,
   ChevronsRight,
@@ -16,6 +17,7 @@ import {
   GripVertical,
   History,
   Image as ImageIcon,
+  Layers,
   Library,
   ListTree,
   Loader2,
@@ -28,6 +30,7 @@ import {
   SquarePen,
   ThumbsDown,
   ThumbsUp,
+  Trash2,
   X,
 } from "lucide-react";
 import { EditorSelection } from "@codemirror/state";
@@ -40,19 +43,40 @@ import {
   type SendTargetRequest,
 } from "./SendToTargetMenu";
 import { OUTLINE_DRAG_MIME, outlineNodesToMarkdown, type ExternalOutlineDragPayload } from "@vibe/outliner/editor";
-import { activeEditor, getWritingTab, layout, settings, useStore, vault, useLayoutState } from "../app/store";
+import { activeEditor, getWritingTab, layout, openFile, settings, useStore, vault, useLayoutState } from "../app/store";
+import { slotMemoStore } from "./slot-memo-store";
 import { DUMMY_CHAT_HISTORY, DUMMY_CITATIONS } from "./dummy-data";
 import { CommentsPaneBody } from "./CommentOverlay";
 import {
   clearActiveHarvestDrag,
   docLibraryStore,
+  ensureHighlightClassified,
   harvestSessionStore,
   harvestToLibrary,
   hasHarvestDrag,
+  pdfHighlightStore,
   readHarvestDragPayload,
   resolveHarvestTargetDocPath,
+  smartSearchHighlights,
 } from "./doc-library-store";
 import { TargetDocPicker } from "./TargetDocPicker";
+import {
+  MascotCustomizerModal,
+  MascotSvg,
+  addCustomRecipe,
+  mascotStore,
+  openMascotCustomizer,
+  recipesStore,
+  removeCustomRecipe,
+} from "./MascotStudio";
+import {
+  aiTabContextStore,
+  getOpenTabsSnapshot,
+  resolveSelectedAiTabPaths,
+  setAiTabContextMode,
+  toggleAiTabPath,
+  toggleAiTabPaths,
+} from "./tab-groups-store";
 import {
   addChatContextChip,
   addChatImageAttachment,
@@ -243,6 +267,7 @@ function messageToPlainText(msg: ChatMessage): string {
 
 export const RightAiPanel = memo(function RightAiPanel() {
   const j = useStore(jenniUi);
+  const mascot = useStore(mascotStore);
   useLayoutState();
   const source = getVisibleSource();
   const view = getRightPanelView();
@@ -427,9 +452,20 @@ export const RightAiPanel = memo(function RightAiPanel() {
           >
             <ChevronsRight size={16} />
           </button>
-          <span className="jenni-right-title">
-            {PANEL_TITLE[view]}
-          </span>
+          {view === "chat" ? (
+            <button
+              type="button"
+              className="fb-mascot-header-btn"
+              title="내 AI 캐릭터(보라돌이) 꾸미기"
+              onClick={openMascotCustomizer}
+            >
+              <MascotSvg size={20} />
+              <span className="jenni-right-title">{mascot.name}</span>
+              <ChevronDown size={12} className="fb-mascot-chev" />
+            </button>
+          ) : (
+            <span className="jenni-right-title">{PANEL_TITLE[view]}</span>
+          )}
         </div>
 
         <div className="jenni-right-header-right">
@@ -519,6 +555,7 @@ export const RightAiPanel = memo(function RightAiPanel() {
           <ChatPaneBody hidden={view !== "chat"} />
         </>
       )}
+      <MascotCustomizerModal />
     </aside>
   );
 });
@@ -544,12 +581,122 @@ function chipSvgMarkup(kind: ContextChip["kind"]): string {
   return `<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/></svg>`;
 }
 
+function flashElementHighlight(el: HTMLElement) {
+  el.scrollIntoView({ behavior: "smooth", block: "center" });
+  el.classList.remove("jenni-chip-jump-flash");
+  void el.offsetWidth;
+  el.classList.add("jenni-chip-jump-flash");
+  window.setTimeout(() => el.classList.remove("jenni-chip-jump-flash"), 2100);
+}
+
+/**
+ * Click any inline context chip (Sticky note, bullet, quote, file) in the AI chat composer
+ * or message history to open its source tab, scroll it to the center, and visually flash it.
+ */
+function jumpToChipLocation(chip: ContextChip) {
+  const allSlots = slotMemoStore.get().slots;
+  const matchedSlot =
+    allSlots.find((s) => {
+      if (chip.path && s.pagePath !== chip.path) return false;
+      const lbl = chip.label.trim();
+      if (lbl && (s.title === lbl || s.title.includes(lbl) || lbl.includes(s.title))) return true;
+      if (chip.detail && s.memo && chip.detail.includes(s.memo.slice(0, 18))) return true;
+      return false;
+    }) ??
+    allSlots.find((s) => chip.label.trim().length >= 3 && s.title.includes(chip.label.trim()));
+
+  const targetPath = chip.path || matchedSlot?.pagePath || layout.getActiveTab()?.view.path || "";
+  if (targetPath && vault.getFileByPath(targetPath)) {
+    const curPath = layout.getActiveTab()?.view.path;
+    if (curPath !== targetPath) {
+      openFile(targetPath, "tab");
+    }
+  } else if (!matchedSlot && !chip.nodeIds?.length) {
+    notice("연결된 원본 위치를 찾을 수 없습니다.");
+    return;
+  }
+
+  const locateAndFlash = () => {
+    // 1) Outliner bullet target (`.outline` file)
+    const targetNodeId = chip.nodeIds?.[0] ?? matchedSlot?.outlineNodeId;
+    if (targetNodeId) {
+      const candidates = Array.from(
+        document.querySelectorAll<HTMLElement>(`[data-node-id="${CSS.escape(targetNodeId)}"]`),
+      );
+      const visibleRow = candidates.find((el) => {
+        const r = el.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+      });
+      if (visibleRow) {
+        flashElementHighlight(visibleRow);
+        if (matchedSlot) {
+          slotMemoStore.set({ activeSlotId: matchedSlot.id });
+        }
+        return;
+      }
+    }
+
+    // 2) Markdown editor target (CodeMirror)
+    const view = activeEditor.api?.getEditorView();
+    if (view) {
+      let targetLine = matchedSlot?.lineNo ?? 0;
+
+      if (!targetLine && chip.lineRange) {
+        const m = chip.lineRange.match(/(\d+)/);
+        if (m) targetLine = Number(m[1]);
+      }
+
+      if (!targetLine && chip.detail) {
+        const needle = chip.detail
+          .split("\n")
+          .map((l) => l.replace(/^\s*[-*+>]\s*/, "").replace(/\*\*/g, "").trim())
+          .find((l) => l.length >= 6)
+          ?.slice(0, 22);
+        if (needle) {
+          const full = view.state.doc.toString();
+          const idx = full.indexOf(needle);
+          if (idx >= 0) targetLine = view.state.doc.lineAt(idx).number;
+        }
+      }
+
+      const clamped = Math.max(1, Math.min(targetLine || 1, view.state.doc.lines));
+      const line = view.state.doc.line(clamped);
+      view.dispatch({
+        selection: { anchor: line.from, head: line.to },
+        effects: EditorView.scrollIntoView(line.from, { y: "center" }),
+      });
+      view.focus();
+      window.dispatchEvent(
+        new CustomEvent("jenni:highlight-slot-line", {
+          detail: { path: targetPath, lineNo: clamped, slotId: matchedSlot?.id },
+        }),
+      );
+      if (matchedSlot) {
+        slotMemoStore.set({ activeSlotId: matchedSlot.id });
+      }
+    }
+  };
+
+  window.setTimeout(locateAndFlash, 90);
+}
+
 function createInlineChipElement(chip: ContextChip, onRemove: () => void): HTMLSpanElement {
   const span = document.createElement("span");
-  span.className = `jenni-inline-chip mod-${chip.kind}`;
+  span.className = `jenni-inline-chip mod-${chip.kind} is-jumpable`;
   span.contentEditable = "false";
   span.dataset.chipJson = JSON.stringify(chip);
-  span.title = chip.detail ?? chip.path ?? chip.label;
+  span.title = `${chip.detail ?? chip.path ?? chip.label}\n(클릭하면 원본 위치로 이동)`;
+  span.addEventListener("mousedown", (e) => {
+    if ((e.target as HTMLElement | null)?.closest(".jenni-inline-chip-x")) return;
+    e.preventDefault();
+    e.stopPropagation();
+  });
+  span.addEventListener("click", (e) => {
+    if ((e.target as HTMLElement | null)?.closest(".jenni-inline-chip-x")) return;
+    e.preventDefault();
+    e.stopPropagation();
+    jumpToChipLocation(chip);
+  });
 
   const icon = document.createElement("span");
   icon.className = "jenni-inline-chip-icon";
@@ -672,6 +819,45 @@ function ChatPaneBody({ hidden }: { hidden: boolean }) {
   const [mentionOpen, setMentionOpen] = useState(false);
   const [mentionQuery, setMentionQuery] = useState("");
   const [attachOpen, setAttachOpen] = useState(false);
+  const [recipesOpen, setRecipesOpen] = useState(false);
+  const [addingRecipe, setAddingRecipe] = useState(false);
+  const [newRecipeTitle, setNewRecipeTitle] = useState("");
+  const [newRecipePrompt, setNewRecipePrompt] = useState("");
+  const recipesMenuRef = useRef<HTMLDivElement>(null);
+  const recipes = useStore(recipesStore);
+  const [tabsMenuOpen, setTabsMenuOpen] = useState(false);
+  const tabsMenuRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (!recipesOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (recipesMenuRef.current && !recipesMenuRef.current.contains(e.target as Node)) {
+        setRecipesOpen(false);
+        setAddingRecipe(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown, true);
+    return () => window.removeEventListener("mousedown", onDown, true);
+  }, [recipesOpen]);
+  const tabCtx = useStore(aiTabContextStore);
+  const tabSnapshot = useMemo(() => getOpenTabsSnapshot(layout), [layoutState]);
+  const selectedTabPaths = useMemo(
+    () => resolveSelectedAiTabPaths(tabSnapshot, tabCtx),
+    [tabSnapshot, tabCtx],
+  );
+  const activeTabGroup = useMemo(
+    () => tabSnapshot.groups.find((g) => g.active) ?? null,
+    [tabSnapshot],
+  );
+  useEffect(() => {
+    if (!tabsMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (tabsMenuRef.current && !tabsMenuRef.current.contains(e.target as Node)) {
+        setTabsMenuOpen(false);
+      }
+    };
+    window.addEventListener("mousedown", onDown, true);
+    return () => window.removeEventListener("mousedown", onDown, true);
+  }, [tabsMenuOpen]);
   const [chatSelection, setChatSelection] = useState<{ text: string; top: number; left: number } | null>(null);
   const [sendMenu, setSendMenu] = useState<SendTargetRequest | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -705,6 +891,12 @@ function ChatPaneBody({ hidden }: { hidden: boolean }) {
       document.removeEventListener("keydown", onKey);
     };
   }, [mentionOpen, attachOpen]);
+
+  const hlStore = useStore(pdfHighlightStore);
+  const mentionHighlights = useMemo(() => {
+    const matched = smartSearchHighlights(hlStore.marks, mentionQuery);
+    return matched.slice(0, 6).map(ensureHighlightClassified);
+  }, [hlStore.marks, mentionQuery]);
 
   const vaultItems = useMemo(() => {
     const folders = vault
@@ -1064,6 +1256,49 @@ function ChatPaneBody({ hidden }: { hidden: boolean }) {
       <div className="jenni-composer-wrap">
         {mentionOpen && (
           <div className="jenni-mention-popover">
+            {mentionHighlights.length > 0 && (
+              <>
+                <div className="jenni-mention-head">Fabric 하이라이트 · 클립 (@)</div>
+                {mentionHighlights.map((m) => (
+                  <button
+                    key={m.id}
+                    type="button"
+                    className="jenni-mention-item"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => {
+                      const el = composerRef.current;
+                      const sel = window.getSelection();
+                      if (el && sel && sel.rangeCount > 0 && el.contains(sel.anchorNode) && sel.anchorNode?.nodeType === Node.TEXT_NODE) {
+                        const textNode = sel.anchorNode as Text;
+                        const before = textNode.data.slice(0, sel.anchorOffset);
+                        const match = before.match(/(?:^|\s)(@[^\s]*)$/);
+                        if (match) {
+                          const start = sel.anchorOffset - match[1].length;
+                          const r = document.createRange();
+                          r.setStart(textNode, start);
+                          r.setEnd(textNode, sel.anchorOffset);
+                          sel.removeAllRanges();
+                          sel.addRange(r);
+                        }
+                      }
+                      insertChipAtCaret({
+                        id: `hl-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                        kind: "quote",
+                        label: (m.title || m.excerpt).slice(0, 28),
+                        path: m.pdfPath.startsWith("http") ? undefined : m.pdfPath,
+                        detail: `${m.excerpt}${m.note ? `\n메모: ${m.note}` : ""}`,
+                      });
+                      setMentionOpen(false);
+                      setMentionQuery("");
+                    }}
+                  >
+                    <Quote size={13} />
+                    <span className="jenni-mention-name">{m.title || m.excerpt.slice(0, 36)}</span>
+                    <span className="jenni-mention-ext">{m.aiSpace ?? "클립"}</span>
+                  </button>
+                ))}
+              </>
+            )}
             <div className="jenni-mention-head">볼트 파일 · 폴더 언급 (@)</div>
             {vaultItems.map((item) => (
               <button
@@ -1145,6 +1380,205 @@ function ChatPaneBody({ hidden }: { hidden: boolean }) {
             <Library size={13} />
             <span>라이브러리 묻기</span>
           </button>
+
+          {tabSnapshot.allTabs.length > 0 && (
+            <div className="jenni-popover-anchor" ref={tabsMenuRef}>
+              <button
+                type="button"
+                className={cx(
+                  "jenni-chip-toggle",
+                  selectedTabPaths.length > 0 && "is-on",
+                )}
+                title={
+                  tabCtx.mode === "active-group" && activeTabGroup
+                    ? `활성 탭 그룹 "${activeTabGroup.title}" 자동 추적 (${selectedTabPaths.length}개 탭)`
+                    : selectedTabPaths.length > 0
+                      ? `열린 탭 ${selectedTabPaths.length}/${tabSnapshot.allTabs.length}개 컨텍스트 포함`
+                      : "열린 탭 / 탭 그룹 컨텍스트 선택"
+                }
+                onClick={() => setTabsMenuOpen((v) => !v)}
+              >
+                {tabCtx.mode === "active-group" && activeTabGroup ? (
+                  <span
+                    className="jenni-tabs-dot"
+                    style={{ background: activeTabGroup.hex }}
+                  />
+                ) : (
+                  <Layers size={13} />
+                )}
+                <span>
+                  {tabCtx.mode === "active-group" && activeTabGroup
+                    ? `${activeTabGroup.title} (${selectedTabPaths.length})`
+                    : tabCtx.mode === "off"
+                      ? "열린 탭 끔"
+                      : `열린 탭 ${selectedTabPaths.length}/${tabSnapshot.allTabs.length}`}
+                </span>
+                <ChevronDown size={11} />
+              </button>
+
+              {tabsMenuOpen && (
+                <div className="jenni-tabs-pop">
+                  <div className="jenni-tabs-pop-head">
+                    <span className="jenni-tabs-pop-title">열린 탭 · 그룹 컨텍스트</span>
+                    <div className="jenni-tabs-pop-actions">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          aiTabContextStore.set({
+                            mode: "manual",
+                            selectedPaths: tabSnapshot.allTabs.map((t) => t.path),
+                          });
+                        }}
+                      >
+                        모두 선택
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setAiTabContextMode("off")}
+                      >
+                        끄기
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    className={cx(
+                      "jenni-tabs-auto-row",
+                      tabCtx.mode === "active-group" && "is-on",
+                    )}
+                    onClick={() =>
+                      setAiTabContextMode(
+                        tabCtx.mode === "active-group" ? "off" : "active-group",
+                      )
+                    }
+                  >
+                    <span className="jenni-tabs-check">
+                      {tabCtx.mode === "active-group" && <Check size={10} />}
+                    </span>
+                    <span className="jenni-tabs-auto-label">
+                      활성 탭 그룹 자동 추적
+                      <small>
+                        {activeTabGroup
+                          ? `현재: ${activeTabGroup.title} (${activeTabGroup.tabs.length})`
+                          : "활성 탭이 그룹에 속하면 자동 전환"}
+                      </small>
+                    </span>
+                  </button>
+
+                  <div className="jenni-tabs-pop-list">
+                    {tabSnapshot.groups.map((g) => {
+                      const groupPaths = g.tabs.map((t) => t.path);
+                      const checkedCount = groupPaths.filter((p) =>
+                        selectedTabPaths.includes(p),
+                      ).length;
+                      const allChecked =
+                        groupPaths.length > 0 && checkedCount === groupPaths.length;
+                      return (
+                        <div key={g.id} className="jenni-tabs-group-sec">
+                          <button
+                            type="button"
+                            className="jenni-tabs-group-head"
+                            onClick={() =>
+                              toggleAiTabPaths(groupPaths, !allChecked, selectedTabPaths)
+                            }
+                          >
+                            <span
+                              className={cx(
+                                "jenni-tabs-check",
+                                allChecked && "is-checked",
+                                !allChecked && checkedCount > 0 && "is-partial",
+                              )}
+                            >
+                              {allChecked && <Check size={10} />}
+                            </span>
+                            <span
+                              className="jenni-tabs-dot"
+                              style={{ background: g.hex }}
+                            />
+                            <span className="jenni-tabs-group-name">{g.title}</span>
+                            {g.active && (
+                              <span className="jenni-tabs-active-badge">활성</span>
+                            )}
+                            <span className="jenni-tabs-count">
+                              {checkedCount}/{g.tabs.length}
+                            </span>
+                          </button>
+
+                          {g.tabs.map((t) => {
+                            const checked = selectedTabPaths.includes(t.path);
+                            return (
+                              <button
+                                key={t.tabId}
+                                type="button"
+                                className={cx(
+                                  "jenni-tabs-item-row",
+                                  checked && "is-checked",
+                                )}
+                                onClick={() =>
+                                  toggleAiTabPath(t.path, !checked, selectedTabPaths)
+                                }
+                              >
+                                <span
+                                  className={cx(
+                                    "jenni-tabs-check",
+                                    checked && "is-checked",
+                                  )}
+                                >
+                                  {checked && <Check size={10} />}
+                                </span>
+                                <FileText size={11} />
+                                <span className="jenni-tabs-item-name">
+                                  {t.title}
+                                </span>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      );
+                    })}
+
+                    {tabSnapshot.ungrouped.length > 0 && (
+                      <div className="jenni-tabs-group-sec">
+                        <div className="jenni-tabs-ungrouped-label">
+                          그룹 외 탭 ({tabSnapshot.ungrouped.length})
+                        </div>
+                        {tabSnapshot.ungrouped.map((t) => {
+                          const checked = selectedTabPaths.includes(t.path);
+                          return (
+                            <button
+                              key={t.tabId}
+                              type="button"
+                              className={cx(
+                                "jenni-tabs-item-row",
+                                checked && "is-checked",
+                              )}
+                              onClick={() =>
+                                toggleAiTabPath(t.path, !checked, selectedTabPaths)
+                              }
+                            >
+                              <span
+                                className={cx(
+                                  "jenni-tabs-check",
+                                  checked && "is-checked",
+                                )}
+                              >
+                                {checked && <Check size={10} />}
+                              </span>
+                              <FileText size={11} />
+                              <span className="jenni-tabs-item-name">
+                                {t.title}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {j.includeCurrentDoc && (
             <span className="jenni-chip-context" title={activeFile?.path ?? "현재 문서"}>
@@ -1316,8 +1750,9 @@ const ChatMessageCard = memo(function ChatMessageCard({
                 ) : (
                   <span
                     key={seg.chip.id + "-" + i}
-                    className={cx("jenni-inline-chip", `mod-${seg.chip.kind}`, "is-readonly")}
-                    title={seg.chip.detail ?? seg.chip.path ?? seg.chip.label}
+                    className={cx("jenni-inline-chip", `mod-${seg.chip.kind}`, "is-readonly is-jumpable")}
+                    title={`${seg.chip.detail ?? seg.chip.path ?? seg.chip.label}\n(클릭하면 원본 위치로 이동)`}
+                    onClick={() => jumpToChipLocation(seg.chip)}
                   >
                     <span className="jenni-inline-chip-icon">
                       <ChipIcon kind={seg.chip.kind} />
@@ -1333,7 +1768,12 @@ const ChatMessageCard = memo(function ChatMessageCard({
               {msg.chips && msg.chips.length > 0 && (
                 <div className="jenni-msg-user-chips">
                   {msg.chips.map((c) => (
-                    <span key={c.id} className="jenni-chip-context is-readonly" title={c.detail ?? c.path ?? c.label}>
+                    <span
+                      key={c.id}
+                      className="jenni-chip-context is-readonly is-jumpable"
+                      title={`${c.detail ?? c.path ?? c.label}\n(클릭하면 원본 위치로 이동)`}
+                      onClick={() => jumpToChipLocation(c)}
+                    >
                       <ChipIcon kind={c.kind} />
                       <span>{c.label}</span>
                       {c.lineRange && <span className="jenni-chip-line">{c.lineRange}</span>}

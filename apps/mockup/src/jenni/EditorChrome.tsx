@@ -13,9 +13,11 @@ import {
   StickyNote,
   X,
 } from "lucide-react";
+import { setChatQuoteRanges } from "@just-demo/editor";
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, getWritingTab, layout, openFile, settings, ui, useStore, vault, useLayoutState } from "../app/store";
-import { harvestToLibrary } from "./doc-library-store";
+import { captureHighlightAndOpenPopover } from "./ReadwiseHighlightPopover";
+import { docLibraryStore } from "./doc-library-store";
 import { DUMMY_CITATIONS } from "./dummy-data";
 import { addChatContextChip, jenniUi, openCitationPopover } from "./store";
 import { openNewCommentPopover } from "./comments-store";
@@ -48,19 +50,6 @@ export function EditorPromptTrigger() {
       >
         <AtSign size={13} />
         <span>인용</span>
-      </button>
-
-      <button
-        type="button"
-        className="jenni-inline-suggest-btn"
-        title={
-          j.noteFlowVariant === "v1"
-            ? "이어쓰기 (Alt+\\) — 바로 고스트 제안 후 메모로 방향 지정"
-            : "이어쓰기 (Alt+\\) — 메모가 없으면 근거 1줄 입력 후 생성"
-        }
-        onClick={() => triggerGhostAtCursor()}
-      >
-        <span>이어쓰기</span>
       </button>
     </div>
   );
@@ -196,6 +185,10 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
     const syncSelectionBar = () => {
       const container = containerRef.current;
       if (!container) return;
+      if (jenniUi.get().ghostRefineOpen || document.querySelector(".jenni-refine-inline-wrap")) {
+        if (jenniUi.get().selectionBar) jenniUi.set({ selectionBar: null });
+        return;
+      }
 
       // 1) Prefer CodeMirror 6's authoritative selection (handles Live Preview DOM re-renders on mouseup)
       const view = activeEditor.api?.getEditorView();
@@ -214,7 +207,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
                   text,
                   words,
                   top: Math.max(56, Math.min(window.innerHeight - 80, anchorCoords.top - 48)),
-                  left: Math.min(window.innerWidth - 360, Math.max(24, anchorCoords.left)),
+                  left: Math.max(16, Math.min(window.innerWidth - 540, anchorCoords.left)),
                 },
               });
               return;
@@ -250,7 +243,7 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
           text,
           words,
           top: Math.max(56, Math.min(window.innerHeight - 80, rect.top - 48)),
-          left: Math.min(window.innerWidth - 360, Math.max(24, rect.left)),
+          left: Math.max(16, Math.min(window.innerWidth - 540, rect.left)),
         },
       });
     };
@@ -271,8 +264,14 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       const view = activeEditor.api?.getEditorView();
       let lineRange: string | undefined;
       let snippet = fallbackText ?? "";
+      let selFrom: number | undefined;
+      let selTo: number | undefined;
       if (view) {
         const sel = view.state.selection.main;
+        if (!sel.empty) {
+          selFrom = sel.from;
+          selTo = sel.to;
+        }
         const fromLine = view.state.doc.lineAt(sel.from).number;
         const toLine = view.state.doc.lineAt(sel.to).number;
         lineRange = fromLine === toLine ? `#L${fromLine}` : `#L${fromLine}-${toLine}`;
@@ -284,6 +283,8 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
         path: path || undefined,
         lineRange,
         detail: `${path ? `${path}${lineRange ? ` ${lineRange}` : ""}\n` : ""}${snippet}`,
+        from: selFrom,
+        to: selTo,
       });
       jenniUi.set({ selectionBar: null });
     };
@@ -356,7 +357,20 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
   }, [containerRef]);
 
   const bar = j.selectionBar;
-  if (!bar) return null;
+  // Sync persistent highlight ranges in CodeMirror for every active AI Chat context chip belonging to this doc
+  useEffect(() => {
+    const view = activeEditor.api?.getEditorView();
+    const container = containerRef.current;
+    if (!view || !container || !container.contains(view.dom)) return;
+    const activePath = getWritingTab()?.view.path ?? "";
+    const chips = [...j.contextChips, ...j.pendingInlineChips];
+    const ranges = chips
+      .filter((ch) => (!ch.path || ch.path === activePath) && typeof ch.from === "number" && typeof ch.to === "number" && ch.to > ch.from)
+      .map((ch) => ({ from: ch.from!, to: ch.to! }));
+    view.dispatch({ effects: setChatQuoteRanges.of(ranges) });
+  }, [j.contextChips, j.pendingInlineChips, containerRef]);
+
+  if (!bar || j.ghostRefineOpen) return null;
 
   const quoteSelectionToChat = (fallbackText?: string) => {
     const path = getWritingTab()?.view.path ?? "";
@@ -364,8 +378,14 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
     const view = activeEditor.api?.getEditorView();
     let lineRange: string | undefined;
     let snippet = fallbackText ?? "";
+    let selFrom: number | undefined;
+    let selTo: number | undefined;
     if (view) {
       const sel = view.state.selection.main;
+      if (!sel.empty) {
+        selFrom = sel.from;
+        selTo = sel.to;
+      }
       const fromLine = view.state.doc.lineAt(sel.from).number;
       const toLine = view.state.doc.lineAt(sel.to).number;
       lineRange = fromLine === toLine ? `#L${fromLine}` : `#L${fromLine}-${toLine}`;
@@ -377,11 +397,14 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       path: path || undefined,
       lineRange,
       detail: `${path ? `${path}${lineRange ? ` ${lineRange}` : ""}\n` : ""}${snippet}`,
+      from: selFrom,
+      to: selTo,
     });
     jenniUi.set({ selectionBar: null });
   };
 
   return (
+    <>
     <div
       ref={barRef}
       className="jenni-selection-bar"
@@ -514,32 +537,36 @@ export function EditorSelectionBar({ containerRef }: { containerRef: React.RefOb
       <button
         type="button"
         className="jenni-sel-btn"
-        title="선택 영역을 라이브러리 발췌 하이라이트로 수집"
+        title="하이라이트로 수집 (색상 · 메모 · #태그)"
         onClick={() => {
           const activePath = getWritingTab()?.view.path ?? "";
           const view = activeEditor.api?.getEditorView();
           const sel = view?.state.selection.main;
           const lineNo = view && sel ? view.state.doc.lineAt(sel.from).number : 1;
-          const fileName = activePath.split("/").pop() ?? "문서.md";
-          const snippet = bar.text.slice(0, 64) + (bar.text.length > 64 ? "…" : "");
-          harvestToLibrary({
-            kind: "highlight",
-            title: snippet,
-            insertText: bar.text,
-            meta: `문서 발췌 · L${lineNo}`,
-            excerpt: bar.text,
-            path: activePath || undefined,
-            sourceRef: `${fileName} · L${lineNo}`,
-            origin: "user",
-          });
+          const popRect = barRef.current?.getBoundingClientRect();
+          const text = bar.text;
+          if (view && sel) {
+            view.dispatch({ selection: { anchor: sel.to } });
+          }
+          window.getSelection()?.removeAllRanges();
           jenniUi.set({ selectionBar: null });
+          captureHighlightAndOpenPopover({
+            pdfPath: activePath || "현재 문서.md",
+            page: lineNo,
+            mediaKind: "doc",
+            excerpt: text,
+            anchorRect: popRect
+              ? { top: popRect.top, left: popRect.left, bottom: popRect.bottom, right: popRect.right, width: popRect.width, height: popRect.height }
+              : null,
+          });
         }}
       >
         <Highlighter size={13} />
-        <span>발췌</span>
+        <span>하이라이트</span>
       </button>
       <span className="jenni-sel-count">{bar.words}단어</span>
     </div>
+    </>
   );
 }
 
@@ -580,10 +607,12 @@ export function EditorReferencesSection() {
 }
 
 /** Clean Obsidian Docs-style References footer for `.outline` documents (matching LINKS TO THIS PAGE). */
-export function OutlineReferencesSection() {
-  const j = useStore(jenniUi);
-  const savedCitations = j.savedCitationIds
-    .map((id) => DUMMY_CITATIONS[id])
+export function OutlineReferencesSection({ path }: { path?: string }) {
+  const libState = useStore(docLibraryStore);
+  const docItems = path ? (libState.byDoc[path] ?? []) : [];
+  const savedCitations = docItems
+    .filter((it) => it.kind === "citation" || Boolean(it.citationId))
+    .map((it) => (it.citationId ? DUMMY_CITATIONS[it.citationId] : undefined))
     .filter((c): c is NonNullable<typeof c> => Boolean(c));
 
   if (savedCitations.length === 0) return null;

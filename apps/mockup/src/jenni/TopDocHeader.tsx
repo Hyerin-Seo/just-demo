@@ -1,6 +1,7 @@
 import {
   ArrowLeft,
   ArrowRight,
+  Bookmark,
   BookOpen,
   Code2,
   FilePlus2,
@@ -21,6 +22,7 @@ import { explorer, layout, setTabMode, settings, useStore, vault } from "../app/
 import { formatHotkey } from "../app/commands";
 import { BreadcrumbBar } from "./BreadcrumbBar";
 import { DocRemindButton } from "./FileTreeProbe";
+import { bookmarksStore, toggleBookmark } from "./tab-groups-store";
 
 /**
  * Slim sub-header inside each Markdown leaf, sitting directly beneath the
@@ -30,12 +32,21 @@ import { DocRemindButton } from "./FileTreeProbe";
  */
 export function DocActionBar({ ctx }: { ctx: ViewContext }) {
   const s = useStore(settings);
+  const bm = useStore(bookmarksStore);
   const { tab } = ctx;
 
   const path = tab.view.path ?? "";
   const file = path ? vault.getFileByPath(path) : null;
+  const bookmarked = Boolean(path && bm.paths.includes(path));
   const mode = (tab.view.mode as ViewMode) ?? s.defaultMode;
   const reading = mode === "reading";
+
+  const handleToggleBookmark = () => {
+    if (!path) return;
+    const added = toggleBookmark(path);
+    const name = path.split("/").pop() ?? path;
+    notice(added ? `"${name}"을(를) 책갈피에 추가했습니다.` : `"${name}" 책갈피를 해제했습니다.`);
+  };
 
   const toggleReading = () => {
     if (reading) {
@@ -70,6 +81,11 @@ export function DocActionBar({ ctx }: { ctx: ViewContext }) {
     ];
     if (path) {
       items.push(
+        {
+          title: bookmarked ? "책갈피에서 제거" : "책갈피에 추가",
+          icon: <Bookmark fill={bookmarked ? "currentColor" : "none"} />,
+          onClick: handleToggleBookmark,
+        },
         {
           title: "파일 이동...",
           icon: <FolderInput />,
@@ -157,6 +173,17 @@ export function DocActionBar({ ctx }: { ctx: ViewContext }) {
       </div>
 
       <div className="jenni-top-header-actions">
+        {path && (
+          <button
+            type="button"
+            className={cx("jenni-header-icon-btn", bookmarked && "is-active")}
+            aria-label={bookmarked ? "책갈피에서 제거" : "책갈피에 추가"}
+            title={bookmarked ? "책갈피에서 제거" : "책갈피에 추가"}
+            onClick={handleToggleBookmark}
+          >
+            <Bookmark size={15} fill={bookmarked ? "currentColor" : "none"} />
+          </button>
+        )}
         <DocRemindButton path={path} />
         <button
           type="button"

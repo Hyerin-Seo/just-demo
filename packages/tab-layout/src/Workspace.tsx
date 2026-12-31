@@ -11,9 +11,20 @@ import {
   type PointerEvent as RPointerEvent,
   type ReactNode,
 } from "react";
-import { ArrowLeftRight, ArrowUpDown, ChevronDown, Copy, Link, Pin, PinOff, Plus, SquareSplitHorizontal, SquareSplitVertical, Unlink, X } from "lucide-react";
+import { ArrowLeftRight, ArrowUpDown, ChevronDown, Copy, FolderPlus, Layers, Link, Pin, PinOff, Plus, SquareSplitHorizontal, SquareSplitVertical, Trash2, Ungroup, Unlink, X } from "lucide-react";
 import { cx, isModEvent, openMenu, type MenuItem } from "@just-demo/ui";
-import { LayoutModel, type DockZone, type LayoutNode, type Split, type Tab, type TabGroup, type ViewState } from "./model";
+import {
+  CHROME_TAB_GROUP_COLORS,
+  CHROME_TAB_GROUP_COLOR_ORDER,
+  LayoutModel,
+  type ChromeTabGroupMeta,
+  type DockZone,
+  type LayoutNode,
+  type Split,
+  type Tab,
+  type TabGroup,
+  type ViewState,
+} from "./model";
 
 export const TAB_MIME = "application/x-just-demo-tab";
 
@@ -77,6 +88,8 @@ interface DropPreview {
   groupId: string;
   zone: DockZone;
   index?: number;
+  /** Chrome-style center merge onto an existing tab */
+  mergeTargetTabId?: string;
 }
 
 export function Workspace(props: WorkspaceProps) {
@@ -102,7 +115,27 @@ export function Workspace(props: WorkspaceProps) {
     e.dataTransfer.dropEffect = e.dataTransfer.types.includes(TAB_MIME) ? "move" : "copy";
     const groupEl = (e.currentTarget as HTMLElement).closest(".workspace-tabs") as HTMLElement;
     if (area === "header") {
-      const headers = Array.from(groupEl.querySelectorAll<HTMLElement>(".workspace-tab-header"));
+      const headers = Array.from(groupEl.querySelectorAll<HTMLElement>(".workspace-tab-header[data-tab-id]"));
+      const isTabDrag = e.dataTransfer.types.includes(TAB_MIME);
+      // Chrome-style drop on middle 44% of another tab -> merge into a Tab Group!
+      if (isTabDrag) {
+        for (const h of headers) {
+          const r = h.getBoundingClientRect();
+          const targetTabId = h.dataset.tabId;
+          if (targetTabId && targetTabId !== draggingTab.current && e.clientX >= r.left && e.clientX <= r.right) {
+            const rx = (e.clientX - r.left) / Math.max(r.width, 1);
+            if (rx >= 0.28 && rx <= 0.72) {
+              setDrop({
+                groupId: group.id,
+                zone: "center",
+                mergeTargetTabId: targetTabId,
+                rect: { left: r.left, top: r.top, width: r.width, height: r.height },
+              });
+              return;
+            }
+          }
+        }
+      }
       let index = headers.length;
       for (let i = 0; i < headers.length; i++) {
         const r = headers[i].getBoundingClientRect();
@@ -150,7 +183,8 @@ export function Workspace(props: WorkspaceProps) {
     e.stopPropagation();
     const tabId = e.dataTransfer.getData(TAB_MIME) || draggingTab.current;
     if (tabId) {
-      if (drop.index !== undefined) props.model.moveTab(tabId, drop.groupId, drop.index);
+      if (drop.mergeTargetTabId) props.model.mergeTabsIntoGroup(tabId, drop.mergeTargetTabId);
+      else if (drop.index !== undefined) props.model.moveTab(tabId, drop.groupId, drop.index);
       else props.model.dockTab(tabId, drop.groupId, drop.zone);
     } else props.onExternalDrop?.(e.dataTransfer, { groupId: drop.groupId, zone: drop.zone, index: drop.index });
     setDrop(null);
@@ -196,7 +230,12 @@ export function Workspace(props: WorkspaceProps) {
     >
       {renderNode(state.root)}
       <div
-        className={cx("workspace-drop-overlay", drop && "is-visible", drop?.index !== undefined && "mod-insert")}
+        className={cx(
+          "workspace-drop-overlay",
+          drop && "is-visible",
+          drop?.index !== undefined && "mod-insert",
+          drop?.mergeTargetTabId && "mod-merge",
+        )}
         style={drop ? { transform: `translate(${drop.rect.left}px, ${drop.rect.top}px)`, width: drop.rect.width, height: drop.rect.height } : undefined}
       />
     </div>
@@ -282,6 +321,27 @@ function TabGroupView(p: {
   const { group, active, props } = p;
   const { model } = props;
   const innerRef = useRef<HTMLDivElement>(null);
+  const tabGroups = model.getTabGroups();
+  const [groupPop, setGroupPop] = useState<{ id: string; top: number; left: number } | null>(null);
+  const [chipDropId, setChipDropId] = useState<string | null>(null);
+  const groupPopRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!groupPop) return;
+    const onDown = (ev: MouseEvent) => {
+      if (groupPopRef.current?.contains(ev.target as Node)) return;
+      setGroupPop(null);
+    };
+    const onKey = (ev: KeyboardEvent) => {
+      if (ev.key === "Escape") setGroupPop(null);
+    };
+    document.addEventListener("mousedown", onDown);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onDown);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [groupPop]);
 
   useEffect(() => {
     innerRef.current?.querySelector(".workspace-tab-header.is-active")?.scrollIntoView({ block: "nearest", inline: "nearest" });
@@ -290,7 +350,39 @@ function TabGroupView(p: {
   const tabMenu = (e: RMouseEvent, tab: Tab) => {
     e.preventDefault();
     const idx = group.tabs.indexOf(tab);
+    const existingGroups = Object.values(model.getTabGroups());
+    const groupMenuItems: MenuItem[] = [
+      {
+        title: "새 그룹에 추가",
+        icon: <FolderPlus />,
+        onClick: () => model.createTabGroup([tab.id]),
+      },
+      ...(existingGroups.length > 0
+        ? [
+            {
+              title: "기존 그룹에 추가",
+              icon: <Layers />,
+              submenu: existingGroups.map((cg) => ({
+                title: cg.title,
+                checked: tab.tabGroupId === cg.id,
+                onClick: () => model.addTabToGroup(tab.id, cg.id),
+              })),
+            } satisfies MenuItem,
+          ]
+        : []),
+      ...(tab.tabGroupId
+        ? [
+            {
+              title: "그룹에서 제거",
+              icon: <Ungroup />,
+              onClick: () => model.removeTabFromGroup(tab.id),
+            } satisfies MenuItem,
+          ]
+        : []),
+    ];
     const items: MenuItem[] = [
+      ...groupMenuItems,
+      { separator: true },
       { title: "닫기", icon: <X />, onClick: () => model.closeTab(tab.id, { force: true }) },
       { title: "다른 탭 모두 닫기", disabled: group.tabs.length < 2, onClick: () => model.closeOthers(tab.id) },
       { title: "오른쪽 탭 모두 닫기", disabled: idx === group.tabs.length - 1, onClick: () => model.closeToRight(tab.id) },
@@ -382,80 +474,165 @@ function TabGroupView(p: {
             if (Math.abs(e.deltaY) > Math.abs(e.deltaX)) e.currentTarget.scrollLeft += e.deltaY;
           }}
         >
-          {group.tabs.map((tab) => {
-            const isActive = tab.id === group.activeTabId;
-            const icon = props.getIcon?.(tab.view);
-            const title = props.getTitle(tab.view);
-            return (
-              <div
-                key={tab.id}
-                className={cx("workspace-tab-header", "tappable", isActive && "is-active", active && isActive && "mod-active", tab.pinned && "mod-pinned")}
-                data-type={tab.view.type}
-                draggable
-                aria-label={title}
-                title={tab.view.path ?? title}
-                onMouseDown={(e) => {
-                  if (e.button === 1) e.preventDefault();
-                  if (e.button === 0) model.activateTab(tab.id);
-                }}
-                onAuxClick={(e) => {
-                  if (e.button === 1) {
-                    e.preventDefault();
-                    model.closeTab(tab.id);
-                  }
-                }}
-                onContextMenu={(e) => tabMenu(e, tab)}
-                onDragStart={(e) => {
-                  p.draggingTab.current = tab.id;
-                  e.dataTransfer.effectAllowed = "move";
-                  e.dataTransfer.setData(TAB_MIME, tab.id);
-                  document.body.classList.add("is-grabbing");
-                }}
-                onDragEnd={() => {
-                  p.draggingTab.current = null;
-                  document.body.classList.remove("is-grabbing");
-                }}
-              >
-                <div className="workspace-tab-header-inner">
-                  {icon && <div className="workspace-tab-header-inner-icon">{icon}</div>}
-                  <div className="workspace-tab-header-inner-title">{title}</div>
-                  <div className="workspace-tab-header-status-container">
-                    {tab.linkGroup && (
-                      <div className="workspace-tab-header-status-icon mod-linked" aria-label="Linked tab" title="Linked tab">
-                        <Link />
-                      </div>
-                    )}
-                    {tab.pinned && (
+          {(() => {
+            type Seg =
+              | { kind: "single"; tab: Tab }
+              | { kind: "cluster"; meta: ChromeTabGroupMeta; tabs: Tab[] };
+            const segs: Seg[] = [];
+            let i = 0;
+            while (i < group.tabs.length) {
+              const t = group.tabs[i];
+              const meta = t.tabGroupId ? tabGroups[t.tabGroupId] : undefined;
+              if (!meta) {
+                segs.push({ kind: "single", tab: t });
+                i++;
+                continue;
+              }
+              const clusterTabs: Tab[] = [];
+              while (i < group.tabs.length && group.tabs[i].tabGroupId === meta.id) {
+                clusterTabs.push(group.tabs[i]);
+                i++;
+              }
+              segs.push({ kind: "cluster", meta, tabs: clusterTabs });
+            }
+
+            const renderHeaderTab = (tab: Tab, groupColorHex?: string) => {
+              const isActive = tab.id === group.activeTabId;
+              const icon = props.getIcon?.(tab.view);
+              const title = props.getTitle(tab.view);
+              return (
+                <div
+                  key={tab.id}
+                  data-tab-id={tab.id}
+                  className={cx(
+                    "workspace-tab-header",
+                    "tappable",
+                    isActive && "is-active",
+                    active && isActive && "mod-active",
+                    tab.pinned && "mod-pinned",
+                    groupColorHex && "mod-in-group",
+                  )}
+                  style={groupColorHex ? ({ "--tab-group-color": groupColorHex } as React.CSSProperties) : undefined}
+                  data-type={tab.view.type}
+                  draggable
+                  aria-label={title}
+                  title={tab.view.path ?? title}
+                  onMouseDown={(e) => {
+                    if (e.button === 1) e.preventDefault();
+                    if (e.button === 0) model.activateTab(tab.id);
+                  }}
+                  onAuxClick={(e) => {
+                    if (e.button === 1) {
+                      e.preventDefault();
+                      model.closeTab(tab.id);
+                    }
+                  }}
+                  onContextMenu={(e) => tabMenu(e, tab)}
+                  onDragStart={(e) => {
+                    p.draggingTab.current = tab.id;
+                    e.dataTransfer.effectAllowed = "move";
+                    e.dataTransfer.setData(TAB_MIME, tab.id);
+                    document.body.classList.add("is-grabbing");
+                  }}
+                  onDragEnd={() => {
+                    p.draggingTab.current = null;
+                    document.body.classList.remove("is-grabbing");
+                  }}
+                >
+                  <div className="workspace-tab-header-inner">
+                    {icon && <div className="workspace-tab-header-inner-icon">{icon}</div>}
+                    <div className="workspace-tab-header-inner-title">{title}</div>
+                    <div className="workspace-tab-header-status-container">
+                      {tab.linkGroup && (
+                        <div className="workspace-tab-header-status-icon mod-linked" aria-label="Linked tab" title="Linked tab">
+                          <Link />
+                        </div>
+                      )}
+                      {tab.pinned && (
+                        <div
+                          className="workspace-tab-header-status-icon mod-pinned"
+                          aria-label="Unpin"
+                          onMouseDown={(e) => e.stopPropagation()}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            model.togglePin(tab.id);
+                          }}
+                        >
+                          <Pin />
+                        </div>
+                      )}
+                    </div>
+                    {!tab.pinned && (
                       <div
-                        className="workspace-tab-header-status-icon mod-pinned"
-                        aria-label="Unpin"
+                        className="workspace-tab-header-inner-close-button"
+                        aria-label="Close"
                         onMouseDown={(e) => e.stopPropagation()}
                         onClick={(e) => {
                           e.stopPropagation();
-                          model.togglePin(tab.id);
+                          model.closeTab(tab.id);
                         }}
                       >
-                        <Pin />
+                        <X />
                       </div>
                     )}
                   </div>
-                  {!tab.pinned && (
-                    <div
-                      className="workspace-tab-header-inner-close-button"
-                      aria-label="Close"
-                      onMouseDown={(e) => e.stopPropagation()}
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        model.closeTab(tab.id);
-                      }}
-                    >
-                      <X />
-                    </div>
-                  )}
                 </div>
-              </div>
-            );
-          })}
+              );
+            };
+
+            return segs.map((seg) => {
+              if (seg.kind === "single") return renderHeaderTab(seg.tab);
+              const { meta, tabs } = seg;
+              const palette = CHROME_TAB_GROUP_COLORS[meta.color] ?? CHROME_TAB_GROUP_COLORS.purple;
+              return (
+                <div
+                  key={`cg-${meta.id}`}
+                  className={cx("workspace-tab-cluster", meta.collapsed && "is-collapsed")}
+                  style={{ "--tab-group-color": palette.hex, "--tab-group-bg": palette.bg } as React.CSSProperties}
+                >
+                  <button
+                    type="button"
+                    className={cx("workspace-tab-group-chip", chipDropId === meta.id && "is-drop-target")}
+                    title={`${meta.title} (${tabs.length}개 탭) — 클릭: 접기/펼치기 · 우클릭: 그룹 편집`}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      model.toggleTabGroupCollapsed(meta.id);
+                    }}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      const r = e.currentTarget.getBoundingClientRect();
+                      setGroupPop({
+                        id: meta.id,
+                        top: Math.min(window.innerHeight - 240, Math.round(r.bottom + 6)),
+                        left: Math.min(window.innerWidth - 250, Math.max(12, Math.round(r.left))),
+                      });
+                    }}
+                    onDragOver={(e) => {
+                      if (!e.dataTransfer.types.includes(TAB_MIME)) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      setChipDropId(meta.id);
+                    }}
+                    onDragLeave={() => setChipDropId((cur) => (cur === meta.id ? null : cur))}
+                    onDrop={(e) => {
+                      const draggedId = e.dataTransfer.getData(TAB_MIME) || p.draggingTab.current;
+                      setChipDropId(null);
+                      if (!draggedId) return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      model.addTabToGroup(draggedId, meta.id);
+                    }}
+                  >
+                    <span className="workspace-tab-group-dot" />
+                    {meta.title && <span className="workspace-tab-group-title">{meta.title}</span>}
+                    {meta.collapsed && <span className="workspace-tab-group-count">{tabs.length}</span>}
+                  </button>
+                  {!meta.collapsed && tabs.map((t) => renderHeaderTab(t, palette.hex))}
+                </div>
+              );
+            });
+          })()}
         </div>
         <div className="workspace-tab-header-new-tab">
           <button className="clickable-icon" aria-label="New tab" title="New tab" onClick={() => model.newTab(group.id)}>
@@ -470,6 +647,80 @@ function TabGroupView(p: {
           </button>
         </div>
       </div>
+      {groupPop && tabGroups[groupPop.id] && (() => {
+        const meta = tabGroups[groupPop.id];
+        return (
+          <div
+            ref={groupPopRef}
+            className="workspace-tab-group-pop"
+            style={{ top: groupPop.top, left: groupPop.left }}
+            onMouseDown={(e) => e.stopPropagation()}
+          >
+            <input
+              type="text"
+              className="workspace-tab-group-input"
+              defaultValue={meta.title}
+              key={meta.id}
+              placeholder="그룹 이름 입력"
+              autoFocus
+              onFocus={(e) => e.currentTarget.select()}
+              onChange={(e) => model.renameTabGroup(meta.id, e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) setGroupPop(null);
+              }}
+            />
+            <div className="workspace-tab-group-colors">
+              {CHROME_TAB_GROUP_COLOR_ORDER.map((c) => {
+                const pal = CHROME_TAB_GROUP_COLORS[c];
+                return (
+                  <button
+                    key={c}
+                    type="button"
+                    className={cx("workspace-tab-group-swatch", meta.color === c && "is-active")}
+                    style={{ background: pal.hex }}
+                    title={pal.label}
+                    onClick={() => model.recolorTabGroup(meta.id, c)}
+                  />
+                );
+              })}
+            </div>
+            <div className="workspace-tab-group-sep" />
+            <button
+              type="button"
+              className="workspace-tab-group-action"
+              onClick={() => {
+                model.openTabInGroup(meta.id);
+                setGroupPop(null);
+              }}
+            >
+              <Plus size={13} />
+              <span>그룹에 새 탭 추가</span>
+            </button>
+            <button
+              type="button"
+              className="workspace-tab-group-action"
+              onClick={() => {
+                model.ungroupTabGroup(meta.id);
+                setGroupPop(null);
+              }}
+            >
+              <Ungroup size={13} />
+              <span>그룹 해제</span>
+            </button>
+            <button
+              type="button"
+              className="workspace-tab-group-action is-danger"
+              onClick={() => {
+                model.closeTabGroup(meta.id);
+                setGroupPop(null);
+              }}
+            >
+              <Trash2 size={13} />
+              <span>그룹 및 탭 모두 닫기</span>
+            </button>
+          </div>
+        );
+      })()}
       <div className="workspace-tab-container">
         {group.tabs.map((tab) => {
           const visible = tab.id === group.activeTabId;

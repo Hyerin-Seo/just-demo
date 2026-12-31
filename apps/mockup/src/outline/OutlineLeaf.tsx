@@ -306,7 +306,7 @@ export function OutlineLeaf({
               showViewToggle={false}
             />
             <OutlineBody />
-            <OutlineReferencesSection />
+            <OutlineReferencesSection path={path} />
           </div>
         </OutlineEditorProvider>
       </div>

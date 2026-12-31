@@ -1,11 +1,38 @@
 import { memo, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
-import { ChevronRight, Folder, Hash, ListTree, MessageSquare, Search as SearchIcon, X } from "lucide-react";
+import {
+  Bookmark,
+  ChevronRight,
+  FileText,
+  Folder,
+  FolderPlus,
+  Layers,
+  ListTree,
+  MessageCircle,
+  MessageSquare,
+  Plus,
+  Search as SearchIcon,
+  Trash2,
+  Ungroup,
+  X,
+} from "lucide-react";
+import {
+  CHROME_TAB_GROUP_COLORS,
+  CHROME_TAB_GROUP_COLOR_ORDER,
+} from "@just-demo/tab-layout";
 import { FileExplorer } from "@just-demo/file-explorer";
-import { cx, notice, startFileDrag } from "@just-demo/ui";
+import { cx, isModEvent, notice, startFileDrag } from "@just-demo/ui";
 import { AUDIO_EXTENSIONS, IMAGE_EXTENSIONS, VIDEO_EXTENSIONS, importAttachments } from "@just-demo/editor";
 import { createNewOutline } from "../outline/outline-commands";
-import { explorer, layout, openFile, openSearch, settings, ui, useStore, vault, type Settings } from "./store";
+import { explorer, layout, openFile, openSearch, settings, ui, useLayoutState, useStore, vault, type Settings } from "./store";
+import {
+  bookmarksStore,
+  getOpenTabsSnapshot,
+  removeBookmark,
+  toggleBookmark,
+} from "../jenni/tab-groups-store";
 import { addChatContextChip } from "../jenni/store";
+import { ReadwiseNotebookPanel } from "../jenni/ReadwiseNotebookPanel";
+import { TemplateLibraryPanel } from "../jenni/TemplateLibraryPanel";
 import {
   FileTreeGuideBubble,
   FileTreeProbeInlineSearch,
@@ -62,24 +89,26 @@ function SidebarTabs<T extends string>({
   active,
   onChange,
   extraHeaderAction,
+  overrideBody,
 }: {
   tabs: SideTab<T>[];
-  active: T;
+  active: string;
   onChange: (t: T) => void;
   extraHeaderAction?: ReactNode;
+  overrideBody?: ReactNode;
 }) {
-  const cur = tabs.find((t) => t.id === active) ?? tabs[0];
+  const cur = tabs.find((t) => t.id === active);
   return (
     <div className="workspace-tabs mod-sidebar">
       <div className="sidebar-tab-header">
         {tabs.map((t) => (
-          <button key={t.id} className={cx("clickable-icon sidebar-tab", t.id === cur.id && "is-active")} aria-label={t.label} title={t.label} onClick={() => onChange(t.id)}>
+          <button key={t.id} className={cx("clickable-icon sidebar-tab", !overrideBody && cur?.id === t.id && "is-active")} aria-label={t.label} title={t.label} onClick={() => onChange(t.id)}>
             {t.icon}
           </button>
         ))}
         {extraHeaderAction}
       </div>
-      <div className="sidebar-content">{cur.render()}</div>
+      <div className="sidebar-content">{overrideBody ?? (cur ?? tabs[0]).render()}</div>
     </div>
   );
 }
@@ -89,11 +118,18 @@ export const LeftSidebar = memo(function LeftSidebar() {
   const confirmDelete = useStore(settings, (s) => s.confirmDelete);
   const activePath = useActivePath();
   const probe = useFileTreeProbe();
+  const overrideBody =
+    activeTab === "highlights" ? (
+      <ReadwiseNotebookPanel onClose={() => settings.set({ leftTab: "files" })} />
+    ) : activeTab === "templates" ? (
+      <TemplateLibraryPanel />
+    ) : undefined;
   return (
     <>
-      <SidebarTabs<Settings["leftTab"]>
+      <SidebarTabs<Exclude<Settings["leftTab"], "highlights" | "templates">>
         active={activeTab}
         onChange={(leftTab) => settings.set({ leftTab })}
+        overrideBody={overrideBody}
         tabs={[
           {
             id: "files",
@@ -164,7 +200,8 @@ export const LeftSidebar = memo(function LeftSidebar() {
             ),
           },
           { id: "search", label: "Search", icon: <SearchIcon />, render: () => <SearchPane /> },
-          { id: "tags", label: "Tags", icon: <Hash />, render: () => <TagsPane /> },
+          { id: "bookmarks", label: "책갈피", icon: <Bookmark />, render: () => <BookmarksPane /> },
+          { id: "groups", label: "그룹탭", icon: <Layers />, render: () => <TabGroupsPane /> },
         ]}
       />
       {probe.open && activeTab === "files" && (
@@ -280,21 +317,271 @@ function SearchPane() {
 }
 
 /* ------------------------------------------------------------------ */
-/* Tags                                                                */
+/* Bookmarks (책갈피 / 즐겨찾기 — Obsidian spec)                       */
 /* ------------------------------------------------------------------ */
 
-function TagsPane() {
+function BookmarksPane() {
   useVaultVersion();
-  const tags = [...vault.getAllTags().entries()].sort((a, b) => a[0].localeCompare(b[0]));
+  const bm = useStore(bookmarksStore);
+  const activePath = useActivePath();
+  const activeIsBookmarked = Boolean(activePath && bm.paths.includes(activePath));
+
   return (
-    <div className="pane-list">
-      {tags.length === 0 && <div className="pane-empty">No tags found.</div>}
-      {tags.map(([tag, count]) => (
-        <div key={tag} className="tree-item-self is-clickable tag-pane-tag" onClick={() => openSearch(`#${tag}`)}>
-          <div className="tree-item-inner">#{tag}</div>
-          <div className="tree-item-flair">{count}</div>
-        </div>
-      ))}
+    <div className="bm-pane">
+      <div className="bm-pane-head">
+        <span className="bm-pane-title">책갈피</span>
+        <button
+          type="button"
+          className="clickable-icon bm-pane-add-btn"
+          disabled={!activePath}
+          title={activeIsBookmarked ? "현재 파일 책갈피 해제" : "현재 파일 책갈피 추가"}
+          onClick={() => {
+            if (!activePath) return;
+            const added = toggleBookmark(activePath);
+            const name = activePath.split("/").pop() ?? activePath;
+            notice(added ? `"${name}"을(를) 책갈피에 추가했습니다.` : `"${name}" 책갈피를 해제했습니다.`);
+          }}
+        >
+          {activeIsBookmarked ? <X size={13} /> : <Plus size={14} />}
+          <span>{activeIsBookmarked ? "해제" : "현재 추가"}</span>
+        </button>
+      </div>
+      <div className="pane-list bm-pane-list">
+        {bm.paths.length === 0 && (
+          <div className="pane-empty">
+            저장된 책갈피가 없습니다.
+            <div className="bm-empty-hint">상단 &apos;현재 추가&apos; 버튼이나 탭 우클릭으로 자주 쓰는 문서를 즐겨찾기하세요.</div>
+          </div>
+        )}
+        {bm.paths.map((p) => {
+          const file = vault.getFileByPath(p);
+          const name = file ? (file.extension === "md" ? file.basename : file.name) : p.split("/").pop() ?? p;
+          const folder = p.includes("/") ? p.split("/").slice(0, -1).join("/") : "";
+          const isActive = p === activePath;
+          return (
+            <div
+              key={p}
+              className={cx("tree-item-self is-clickable bm-row", isActive && "is-active")}
+              onClick={(e) => openFile(p, isModEvent(e) ? "tab" : "current")}
+              onAuxClick={(e) => e.button === 1 && openFile(p, "tab")}
+            >
+              <Bookmark size={13} className="bm-row-ico" />
+              <div className="tree-item-inner bm-row-copy">
+                <div className="bm-row-name">{name}</div>
+                {folder && <div className="bm-row-folder">{folder}</div>}
+              </div>
+              <button
+                type="button"
+                className="bm-row-del"
+                title="책갈피에서 제거"
+                aria-label="책갈피에서 제거"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  removeBookmark(p);
+                }}
+              >
+                <X size={12} />
+              </button>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Tab Groups (그룹탭 관리 — VibeDocStudio spec)                       */
+/* ------------------------------------------------------------------ */
+
+function TabGroupsPane() {
+  useLayoutState();
+  const snapshot = getOpenTabsSnapshot(layout);
+  const activeTab = layout.getActiveTab();
+  const [editingGroupId, setEditingGroupId] = useState<string | null>(null);
+  const [colorPickerId, setColorPickerId] = useState<string | null>(null);
+
+  return (
+    <div className="bm-pane tg-pane">
+      <div className="bm-pane-head">
+        <span className="bm-pane-title">그룹탭</span>
+        <button
+          type="button"
+          className="clickable-icon bm-pane-add-btn"
+          disabled={!activeTab}
+          title="현재 활성 탭으로 새 그룹 만들기"
+          onClick={() => {
+            if (!activeTab) return;
+            const id = layout.createTabGroup([activeTab.id]);
+            if (id) notice("현재 탭으로 새 그룹을 만들었습니다.");
+          }}
+        >
+          <FolderPlus size={13} />
+          <span>새 그룹</span>
+        </button>
+      </div>
+
+      <div className="pane-list tg-pane-list">
+        {snapshot.groups.length === 0 && (
+          <div className="pane-empty">
+            열린 그룹탭이 없습니다.
+            <div className="bm-empty-hint">
+              상단 &apos;새 그룹&apos;을 누르거나, 탭을 다른 탭 중앙에 드래그해 겹치면 그룹이 만들어집니다.
+            </div>
+          </div>
+        )}
+
+        {snapshot.groups.map((g) => (
+          <div key={g.id} className={cx("tg-card", g.active && "is-active")}>
+            <div className="tg-card-head">
+              <button
+                type="button"
+                className="tg-dot-btn"
+                style={{ background: g.hex }}
+                title="그룹 색상 변경"
+                onClick={() => setColorPickerId((cur) => (cur === g.id ? null : g.id))}
+              />
+              {editingGroupId === g.id ? (
+                <input
+                  type="text"
+                  className="tg-rename-input"
+                  defaultValue={g.title}
+                  autoFocus
+                  onBlur={(e) => {
+                    layout.renameTabGroup(g.id, e.target.value);
+                    setEditingGroupId(null);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      layout.renameTabGroup(g.id, e.currentTarget.value);
+                      setEditingGroupId(null);
+                    } else if (e.key === "Escape") {
+                      setEditingGroupId(null);
+                    }
+                  }}
+                />
+              ) : (
+                <button
+                  type="button"
+                  className="tg-card-title"
+                  title="더블클릭해 그룹 이름 변경"
+                  onDoubleClick={() => setEditingGroupId(g.id)}
+                  onClick={() => layout.toggleTabGroupCollapsed(g.id)}
+                >
+                  <span>{g.title}</span>
+                  <span className="tg-card-count">{g.tabs.length}</span>
+                </button>
+              )}
+              <div className="tg-card-actions">
+                <button
+                  type="button"
+                  className="tg-ico-btn"
+                  title="이 그룹 탭 전체를 AI 채팅 컨텍스트에 첨부"
+                  onClick={() => {
+                    addChatContextChip({
+                      kind: "quote",
+                      label: `그룹: ${g.title} (${g.tabs.length})`,
+                      detail: g.tabs.map((t) => `- ${t.title} (${t.path})`).join("\n"),
+                    });
+                    notice(`"${g.title}" 그룹(${g.tabs.length}개 탭)을 AI 채팅에 첨부했습니다.`);
+                  }}
+                >
+                  <MessageCircle size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="tg-ico-btn"
+                  title="그룹 해제 (탭은 유지)"
+                  onClick={() => layout.ungroupTabGroup(g.id)}
+                >
+                  <Ungroup size={12} />
+                </button>
+                <button
+                  type="button"
+                  className="tg-ico-btn is-danger"
+                  title="그룹 및 소속 탭 모두 닫기"
+                  onClick={() => layout.closeTabGroup(g.id)}
+                >
+                  <Trash2 size={12} />
+                </button>
+              </div>
+            </div>
+
+            {colorPickerId === g.id && (
+              <div className="tg-color-bar">
+                {CHROME_TAB_GROUP_COLOR_ORDER.map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    className={cx("tg-color-dot", g.color === c && "is-active")}
+                    style={{ background: CHROME_TAB_GROUP_COLORS[c].hex }}
+                    title={CHROME_TAB_GROUP_COLORS[c].label}
+                    onClick={() => {
+                      layout.recolorTabGroup(g.id, c);
+                      setColorPickerId(null);
+                    }}
+                  />
+                ))}
+              </div>
+            )}
+
+            <div className="tg-member-list">
+              {g.tabs.map((t) => (
+                <div
+                  key={t.tabId}
+                  className={cx("tree-item-self is-clickable tg-member-row", t.active && "is-active")}
+                  onClick={() => layout.activateTab(t.tabId)}
+                >
+                  <FileText size={12} className="tg-member-ico" />
+                  <span className="tg-member-title">{t.title}</span>
+                  <button
+                    type="button"
+                    className="bm-row-del"
+                    title="그룹에서 빼기"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      layout.removeTabFromGroup(t.tabId);
+                    }}
+                  >
+                    <X size={11} />
+                  </button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ))}
+
+        {snapshot.ungrouped.length > 0 && (
+          <div className="tg-ungrouped">
+            <div className="tg-section-label">그룹 외 열린 탭 ({snapshot.ungrouped.length})</div>
+            {snapshot.ungrouped.map((t) => (
+              <div
+                key={t.tabId}
+                className={cx("tree-item-self is-clickable tg-member-row", t.active && "is-active")}
+                onClick={() => layout.activateTab(t.tabId)}
+              >
+                <FileText size={12} className="tg-member-ico" />
+                <span className="tg-member-title">{t.title}</span>
+                <button
+                  type="button"
+                  className="tg-quick-add"
+                  title={snapshot.groups.length > 0 ? `"${snapshot.groups[0].title}" 그룹에 추가` : "새 그룹에 추가"}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    if (snapshot.groups.length > 0) {
+                      layout.addTabToGroup(t.tabId, snapshot.groups[0].id);
+                    } else {
+                      layout.createTabGroup([t.tabId]);
+                    }
+                  }}
+                >
+                  <Plus size={11} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }

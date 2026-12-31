@@ -56,6 +56,7 @@ export interface OutlineFileHost {
 /** 호스트가 불릿 메뉴에 더하는 항목 (옵시디언: "캔버스에서 보기" 등) */
 export interface OutlineHostMenuItem {
   label: string;
+  hint?: string;
   run: () => void;
 }
 
@@ -65,6 +66,8 @@ export interface OutlineHostSelectionAction {
   label: string;
   title?: string;
   primary?: boolean;
+  /** true면 클릭 후에도 다중 선택 상태를 유지한다 (예: 채팅에서 인용). */
+  keepSelection?: boolean;
   run: (selectedIds: NodeId[]) => void;
 }
 

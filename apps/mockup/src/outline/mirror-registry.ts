@@ -131,13 +131,26 @@ function allOutlineNodeIds(): Set<NodeId> {
   return ids;
 }
 
-/** Save any node IDs in a Markdown Scaffold that are shared with `.outline` files. */
+function otherMirroredIds(excludePath: string): Set<NodeId> {
+  const ids = allOutlineNodeIds();
+  for (const [path, b] of scaffoldBindings.entries()) {
+    if (path === excludePath) continue;
+    scaffoldIds(b.getRoots()).forEach((id) => ids.add(id));
+  }
+  for (const [path, entries] of savedScaffoldMirrors.entries()) {
+    if (path === excludePath || !vault.getFileByPath(path)) continue;
+    for (const e of entries) ids.add(e.id);
+  }
+  return ids;
+}
+
+/** Save any node IDs in a Markdown Storyline that are shared with `.outline` files or other `.md` Storylines. */
 export function saveScaffoldMirrorIds(mdPath: string, roots: OutlineNode[]): void {
-  const outlineIds = allOutlineNodeIds();
+  const peerIds = otherMirroredIds(mdPath);
   const entries: SavedMirrorEntry[] = [];
   const walk = (list: OutlineNode[]) => {
     for (const n of list) {
-      if (outlineIds.has(n.id) && n.text.trim()) {
+      if (peerIds.has(n.id) && n.text.trim()) {
         entries.push({ id: n.id, text: n.text.trim() });
       }
       if (n.children.length) walk(n.children);
@@ -148,6 +161,30 @@ export function saveScaffoldMirrorIds(mdPath: string, roots: OutlineNode[]): voi
   else savedScaffoldMirrors.delete(mdPath);
   counts = null;
   persistSavedMirrors();
+}
+
+/**
+ * Explicitly register mirrored node IDs for a Markdown file's Storyline
+ * (used when extracting a mirrored bullet/section into a new `.md` or `.outline` file
+ * so `getMirrorCount(id) >= 2` immediately even before the new file's Storyline mounts).
+ */
+export function registerSavedStorylineMirrors(mdPath: string, nodes: OutlineNode[]): void {
+  const existing = savedScaffoldMirrors.get(mdPath) ?? [];
+  const byId = new Map<NodeId, SavedMirrorEntry>(existing.map((e) => [e.id, e]));
+  const walk = (list: OutlineNode[]) => {
+    for (const n of list) {
+      if (n.text.trim()) {
+        byId.set(n.id, { id: n.id, text: n.text.trim() });
+      }
+      if (n.children.length) walk(n.children);
+    }
+  };
+  walk(nodes);
+  const merged = [...byId.values()];
+  if (merged.length > 0) savedScaffoldMirrors.set(mdPath, merged);
+  counts = null;
+  persistSavedMirrors();
+  emitChange();
 }
 
 /** Return synthetic prevNodes carrying persisted mirror IDs for `markdownToScaffold`. */
@@ -239,7 +276,7 @@ export function getMirrorLocations(nodeId: NodeId): MirrorLocation[] {
   for (const [path, binding] of scaffoldBindings.entries()) {
     if (scaffoldIds(binding.getRoots()).has(nodeId)) {
       const f = vault.getFileByPath(path);
-      locs.push({ path, label: `${f ? f.basename : path} (스캐폴드)`, kind: "scaffold" });
+      locs.push({ path, label: `${f ? f.basename : path} (Storyline)`, kind: "scaffold" });
     }
   }
 
@@ -248,7 +285,7 @@ export function getMirrorLocations(nodeId: NodeId): MirrorLocation[] {
     if (scaffoldBindings.has(path)) continue;
     if (entries.some((e) => e.id === nodeId)) {
       const f = vault.getFileByPath(path);
-      if (f) locs.push({ path, label: `${f.basename} (스캐폴드)`, kind: "scaffold" });
+      if (f) locs.push({ path, label: `${f.basename} (Storyline)`, kind: "scaffold" });
     }
   }
 
@@ -273,7 +310,7 @@ export function showMirrorLocations(nodeId: NodeId): void {
       id: loc.path,
       text: loc.label,
       note: loc.path,
-      aux: loc.kind === "outline" ? "OUTLINE" : "SCAFFOLD",
+      aux: loc.kind === "outline" ? "OUTLINE" : "STORYLINE",
     })),
     onChoose: (item) => {
       openFile(item.id, "tab");
@@ -284,37 +321,49 @@ export function showMirrorLocations(nodeId: NodeId): void {
 function replaceMirroredNodesInTree(
   nodes: OutlineNode[],
   updatedById: Map<NodeId, OutlineNode>,
+  syncChildren = true,
 ): { next: OutlineNode[]; changed: boolean } {
   let changed = false;
   const next = nodes.map((n) => {
     const incoming = updatedById.get(n.id);
     if (incoming) {
       // Compare structural content (excluding local fold state so each mirror can fold independently, per Workflowy spec).
+      // When syncing between a `.md` Storyline (headings-only) and an `.outline` (which also contains body bullets),
+      // `syncChildren` is false so heading title/note/completion stay live-synced without clobbering body child bullets.
       const incomingSerialized = JSON.stringify({
         text: incoming.text,
         note: incoming.note,
         nodeType: incoming.nodeType,
         isCompleted: incoming.isCompleted,
-        children: incoming.children,
+        ...(syncChildren ? { children: incoming.children } : {}),
       });
       const currentSerialized = JSON.stringify({
         text: n.text,
         note: n.note,
         nodeType: n.nodeType,
         isCompleted: n.isCompleted,
-        children: n.children,
+        ...(syncChildren ? { children: n.children } : {}),
       });
       if (incomingSerialized !== currentSerialized) {
         changed = true;
-        return {
-          ...cloneSubtreePreserveIds(incoming),
-          isFolded: n.isFolded,
-        };
+        return syncChildren
+          ? {
+              ...cloneSubtreePreserveIds(incoming),
+              isFolded: n.isFolded,
+            }
+          : {
+              ...n,
+              text: incoming.text,
+              note: incoming.note,
+              nodeType: incoming.nodeType,
+              isCompleted: incoming.isCompleted,
+              updatedAt: incoming.updatedAt,
+            };
       }
       return n;
     }
     if (n.children.length) {
-      const childRes = replaceMirroredNodesInTree(n.children, updatedById);
+      const childRes = replaceMirroredNodesInTree(n.children, updatedById, syncChildren);
       if (childRes.changed) {
         changed = true;
         return { ...n, children: childRes.next };
@@ -326,7 +375,7 @@ function replaceMirroredNodesInTree(
 }
 
 /**
- * Propagate edits from `sourcePath` to every other `.outline` file and mounted `.md` Scaffold
+ * Propagate edits from `sourcePath` to every other `.outline` file and mounted `.md` Storyline
  * that mirrors any node in `sourceRoots`.
  */
 export function propagateMirrorUpdate(sourcePath: string, sourceRoots: OutlineNode[]): void {
@@ -335,6 +384,7 @@ export function propagateMirrorUpdate(sourcePath: string, sourceRoots: OutlineNo
   try {
     const sourceMap = collectNodesById(sourceRoots);
     if (sourceMap.size === 0) return;
+    const sourceIsMd = sourcePath.endsWith(".md");
 
     // 1. Sync to all other `.outline` files in the vault.
     for (const f of vault.getFiles()) {
@@ -346,7 +396,7 @@ export function propagateMirrorUpdate(sourcePath: string, sourceRoots: OutlineNo
       if (!shared) continue;
       const { project } = readOutlineText(vault.read(f), f.basename);
       if (!project) continue;
-      const res = replaceMirroredNodesInTree(project.rootNodes, sourceMap);
+      const res = replaceMirroredNodesInTree(project.rootNodes, sourceMap, !sourceIsMd);
       if (res.changed) {
         const updatedText = writeOutlineText(
           { ...project, rootNodes: res.next, updatedAt: Date.now() },
@@ -356,10 +406,10 @@ export function propagateMirrorUpdate(sourcePath: string, sourceRoots: OutlineNo
       }
     }
 
-    // 2. Sync to all other mounted `.md` Scaffold sidebars.
+    // 2. Sync to all other mounted `.md` Storyline sidebars.
     for (const [path, binding] of scaffoldBindings.entries()) {
       if (path === sourcePath) continue;
-      const res = replaceMirroredNodesInTree(binding.getRoots(), sourceMap);
+      const res = replaceMirroredNodesInTree(binding.getRoots(), sourceMap, sourceIsMd);
       if (res.changed) {
         binding.applyRoots(res.next);
       }

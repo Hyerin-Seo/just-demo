@@ -3,7 +3,14 @@ import { createPortal } from "react-dom";
 import { ArrowRight, X } from "lucide-react";
 import { EditorSelection } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
-import { embedFor, ghostSuggestionField, renderPdfCover, setGhostSuggestion, setInlineDiff } from "@just-demo/editor";
+import {
+  embedFor,
+  ghostSuggestionField,
+  renderPdfCover,
+  setGhostSuggestion,
+  setInlineDiff,
+  setLiveEditZone,
+} from "@just-demo/editor";
 import { cx, notice } from "@just-demo/ui";
 import { activeEditor, useStore, vault } from "../app/store";
 import { DUMMY_CITATIONS } from "./dummy-data";
@@ -370,6 +377,37 @@ export function EditorSlotMemoLayer({
     });
   };
 
+  // Activate Apple Spotlight Focus mode (dim other paragraphs to 0.28) while an inline Sticky popover is open
+  useEffect(() => {
+    const view = activeEditor.api?.getEditorView();
+    if (!view) return;
+    if (!card) {
+      if (!jenniUi.get().ghostRefineOpen) {
+        view.dispatch({ effects: setLiveEditZone.of(null) });
+      }
+      return;
+    }
+    const docLen = view.state.doc.length;
+    if (card.selection) {
+      const from = Math.max(0, Math.min(card.selection.from, docLen));
+      const to = Math.max(from, Math.min(card.selection.to, docLen));
+      view.dispatch({
+        effects: setLiveEditZone.of({ from, to, originalText: card.selection.text }),
+      });
+    } else if (card.lineNo >= 1 && card.lineNo <= view.state.doc.lines) {
+      const line = view.state.doc.line(card.lineNo);
+      view.dispatch({
+        effects: setLiveEditZone.of({ from: line.from, to: line.to, originalText: line.text }),
+      });
+    }
+    return () => {
+      if (!jenniUi.get().ghostRefineOpen) {
+        const v = activeEditor.api?.getEditorView();
+        if (v) v.dispatch({ effects: setLiveEditZone.of(null) });
+      }
+    };
+  }, [card]);
+
   // Listen to 메모/이어쓰기(V2) & Notes tab clicks (Alt+\ is handled cleanly in useInlineGhost.ts)
   useEffect(() => {
     const openAtCursor = (e?: Event) => {
@@ -443,9 +481,47 @@ export function EditorSlotMemoLayer({
       });
     };
 
+    const onAltBackslash = (e: KeyboardEvent) => {
+      if (!(e.altKey && (e.key === "\\" || e.code === "Backslash"))) return;
+      const container = shellRef.current;
+      const view = activeEditor.api?.getEditorView();
+      if (!container || !view || !container.contains(view.dom)) return;
+      e.preventDefault();
+      e.stopPropagation();
+
+      const sel = view.state.selection.main;
+      if (!sel.empty) {
+        const startLine = view.state.doc.lineAt(sel.from).number;
+        const endLine = view.state.doc.lineAt(sel.to).number;
+        const selectedText = view.state.sliceDoc(sel.from, sel.to).trim();
+        const existingInRange = slotMemoStore
+          .get()
+          .slots.find(
+            (sl) =>
+              sl.pagePath === path &&
+              !sl.resolved &&
+              sl.lineNo >= startLine &&
+              sl.lineNo <= endLine,
+          );
+        if (existingInRange) {
+          openCardForLine(existingInRange.lineNo, existingInRange);
+        } else {
+          openCardForLine(endLine, null, {
+            mode: "rewrite",
+            selection: { from: sel.from, to: sel.to, text: selectedText },
+          });
+        }
+        return;
+      }
+
+      openAtCursor();
+    };
+
     window.addEventListener("jenni:open-slot-fill", openAtCursor);
+    window.addEventListener("keydown", onAltBackslash, true);
     return () => {
       window.removeEventListener("jenni:open-slot-fill", openAtCursor);
+      window.removeEventListener("keydown", onAltBackslash, true);
     };
   }, [path, shellRef]);
 
@@ -1093,48 +1169,8 @@ export function EditorSlotMemoLayer({
       )
     : null;
 
-  const emptyHintPortal =
-    emptyHint && !card
-      ? createPortal(
-          <div
-            className="jenni-empty-line-hint"
-            style={{ top: emptyHint.top, left: emptyHint.left, height: emptyHint.height }}
-          >
-            <button
-              type="button"
-              className={cx("jenni-empty-line-hint-btn", !emptyHint.isEmptyLine && "is-tail")}
-              title="이어쓰기 (Alt+\)"
-              aria-label="이어쓰기"
-              onMouseDown={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-              }}
-              onClick={(e) => {
-                e.preventDefault();
-                e.stopPropagation();
-                setEmptyHint(null);
-                triggerGhostAtCursor();
-              }}
-            >
-              {emptyHint.isEmptyLine ? (
-                <>
-                  <span>이어쓰기</span>
-                  <kbd className="jenni-empty-line-kbd">Alt+\</kbd>
-                </>
-              ) : (
-                <ArrowRight size={12} strokeWidth={2.2} />
-              )}
-            </button>
-            {emptyHint.isEmptyLine && (
-              <>
-                <span className="jenni-empty-line-hint-sep">·</span>
-                <span className="jenni-empty-line-hint-muted">&apos;/&apos; 명령어</span>
-              </>
-            )}
-          </div>,
-          emptyHint.portalHost,
-        )
-      : null;
+  // Standalone inline "이어쓰기 / →" cursor hint removed for v1 (Ghost Tab UI is recycled for Sticky "초안 작성").
+  const emptyHintPortal = null;
 
   if (!card) {
     return (

@@ -109,6 +109,11 @@ export interface ContextChip {
   lineRange?: string;
   /** Full path or full quoted snippet shown on hover tooltip. */
   detail?: string;
+  /** Persistent highlight character range inside `.md` editor while chip is attached. */
+  from?: number;
+  to?: number;
+  /** Persistent highlight bullet node IDs inside `.outline` while chip is attached. */
+  nodeIds?: string[];
 }
 
 export interface ReviewCategory {

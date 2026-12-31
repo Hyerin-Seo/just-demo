@@ -309,7 +309,7 @@ export function useRowSelection(flattenedNodes: FlattenedNode[]) {
           e.preventDefault();
           e.stopPropagation();
           primaryAction.run(selectedIds);
-          clearSelection();
+          if (!primaryAction.keepSelection) clearSelection();
           return;
         }
       }

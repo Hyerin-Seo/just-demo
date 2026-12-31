@@ -1,9 +1,20 @@
 import { useEffect, useState } from "react";
-import { ArrowLeft, ArrowRight, ExternalLink, Globe, Highlighter, MessageCircle, RotateCw, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, BookMarked, ExternalLink, Globe, Highlighter, MessageCircle, RotateCw, X } from "lucide-react";
 import type { ViewContext } from "@just-demo/tab-layout";
 import { cx, notice } from "@just-demo/ui";
-import { layout } from "../app/store";
-import { HARVEST_CLIP_MIME, clearActiveHarvestDrag, harvestToLibrary, setActiveHarvestDrag, type HarvestClipDragPayload } from "./doc-library-store";
+import { layout, useStore } from "../app/store";
+import {
+  HARVEST_CLIP_MIME,
+  addPdfHighlightMark,
+  clearActiveHarvestDrag,
+  harvestToLibrary,
+  pdfHighlightStore,
+  readwisePrefsStore,
+  setActiveHarvestDrag,
+  setReadwisePrefs,
+  type HarvestClipDragPayload,
+} from "./doc-library-store";
+import { inboxFilterStore, openInboxForSource } from "./ReadwiseNotebookPanel";
 import { addChatContextChip } from "./store";
 
 function normalizeExternalUrl(raw: string): string {
@@ -55,6 +66,10 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
   const [showHint, setShowHint] = useState(true);
   const [clipOpen, setClipOpen] = useState(false);
   const [clipText, setClipText] = useState("");
+  const [clipNote, setClipNote] = useState("");
+  const hlState = useStore(pdfHighlightStore);
+  const rwPrefs = useStore(readwisePrefsStore);
+  const webMarksCount = currentUrl ? hlState.marks.filter((m) => m.pdfPath === currentUrl).length : 0;
 
   useEffect(() => {
     if (initialUrl && initialUrl !== history[index]) {
@@ -177,6 +192,14 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
           </button>
           <button
             type="button"
+            className={cx("jenni-header-icon-btn", Boolean(currentUrl && inboxFilterStore.get().sourcePath === currentUrl) && "is-active")}
+            title={`수집함에서 보기 (${webMarksCount})`}
+            onClick={() => currentUrl && openInboxForSource(currentUrl, titleFromUrl(currentUrl))}
+          >
+            <BookMarked size={14} />
+          </button>
+          <button
+            type="button"
             className="jenni-header-icon-btn"
             title="채팅에서 인용"
             onClick={() => {
@@ -212,6 +235,16 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
             const text = clipText.trim();
             if (!text) return;
             const hostLabel = titleFromUrl(currentUrl);
+            addPdfHighlightMark({
+              pdfPath: currentUrl,
+              page: 1,
+              rects: [],
+              mediaKind: "web",
+              url: currentUrl,
+              title: text.slice(0, 64) + (text.length > 64 ? "…" : ""),
+              excerpt: text,
+              note: clipNote.trim() || undefined,
+            });
             harvestToLibrary({
               kind: "highlight",
               title: text.slice(0, 64) + (text.length > 64 ? "…" : ""),
@@ -223,7 +256,9 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
               origin: "user",
             });
             setClipText("");
+            setClipNote("");
             setClipOpen(false);
+            openInboxForSource(currentUrl, titleFromUrl(currentUrl));
           }}
         >
           <Highlighter size={13} className="ob-webviewer-url-icon" />
@@ -232,8 +267,16 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
             className="ob-webviewer-url-input"
             value={clipText}
             onChange={(e) => setClipText(e.target.value)}
-            placeholder="웹 페이지에서 복사한 발췌 문장을 붙여넣고 Enter로 라이브러리에 수집..."
+            placeholder="웹 페이지에서 복사한 발췌 문장을 붙여넣고 Enter..."
             autoFocus
+          />
+          <input
+            type="text"
+            className="ob-webviewer-url-input"
+            style={{ maxWidth: 180 }}
+            value={clipNote}
+            onChange={(e) => setClipNote(e.target.value)}
+            placeholder="메모 / .h1 / #태그 (선택)"
           />
           <button type="submit" className="pdf-ai-sel-btn is-primary">
             발췌 수집
@@ -249,42 +292,44 @@ export function WebViewerLeaf({ ctx }: { ctx: ViewContext }) {
         </form>
       )}
 
-      <div className="ob-webviewer-body">
-        {currentUrl ? (
-          isIframeBlockedUrl(currentUrl) ? (
-            <div className="ob-webviewer-blocked">
-              <div className="ob-webviewer-blocked-card">
-                <Globe size={28} className="ob-webviewer-blocked-ico" />
-                <div className="ob-webviewer-blocked-title">{titleFromUrl(currentUrl)}</div>
-                <div className="ob-webviewer-blocked-url">{currentUrl}</div>
-                <p className="ob-webviewer-blocked-desc">
-                  이 사이트는 브라우저 보안 정책(<code>X-Frame-Options</code> / 인증 리디렉션)으로 웹 목업 내 iframe 표시를 차단합니다.
-                  <br />
-                  데스크톱 앱에서는 내장 웹뷰로 바로 열리며, 지금 바로 확인하려면 아래 버튼으로 새 탭에서 열어보세요.
-                </p>
-                <button
-                  type="button"
-                  className="ob-webviewer-blocked-btn"
-                  onClick={() => window.open(currentUrl, "_blank", "noopener,noreferrer")}
-                >
-                  <span>새 탭에서 열기</span>
-                  <ExternalLink size={13} />
-                </button>
+      <div className="ob-webviewer-body rw-split-body">
+        <div className="rw-split-main">
+          {currentUrl ? (
+            isIframeBlockedUrl(currentUrl) ? (
+              <div className="ob-webviewer-blocked">
+                <div className="ob-webviewer-blocked-card">
+                  <Globe size={28} className="ob-webviewer-blocked-ico" />
+                  <div className="ob-webviewer-blocked-title">{titleFromUrl(currentUrl)}</div>
+                  <div className="ob-webviewer-blocked-url">{currentUrl}</div>
+                  <p className="ob-webviewer-blocked-desc">
+                    이 사이트는 브라우저 보안 정책(<code>X-Frame-Options</code> / 인증 리디렉션)으로 웹 목업 내 iframe 표시를 차단합니다.
+                    <br />
+                    데스크톱 앱에서는 내장 웹뷰로 바로 열리며, 지금 바로 확인하려면 아래 버튼으로 새 탭에서 열어보세요.
+                  </p>
+                  <button
+                    type="button"
+                    className="ob-webviewer-blocked-btn"
+                    onClick={() => window.open(currentUrl, "_blank", "noopener,noreferrer")}
+                  >
+                    <span>새 탭에서 열기</span>
+                    <ExternalLink size={13} />
+                  </button>
+                </div>
               </div>
-            </div>
+            ) : (
+              <iframe
+                key={`${currentUrl}-${reloadKey}`}
+                src={currentUrl}
+                title={String(ctx.tab.view.title ?? currentUrl)}
+                className="ob-webviewer-frame"
+                sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
+                referrerPolicy="no-referrer"
+              />
+            )
           ) : (
-            <iframe
-              key={`${currentUrl}-${reloadKey}`}
-              src={currentUrl}
-              title={String(ctx.tab.view.title ?? currentUrl)}
-              className="ob-webviewer-frame"
-              sandbox="allow-same-origin allow-scripts allow-forms allow-popups allow-popups-to-escape-sandbox"
-              referrerPolicy="no-referrer"
-            />
-          )
-        ) : (
-          <div className="ob-webviewer-empty">URL을 입력하고 Enter를 누르세요.</div>
-        )}
+            <div className="ob-webviewer-empty">URL을 입력하고 Enter를 누르세요.</div>
+          )}
+        </div>
       </div>
 
       {showHint && currentUrl && (

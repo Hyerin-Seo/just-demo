@@ -16,7 +16,7 @@ import {
   OUTLINE_FORMAT_VERSION,
 } from '../../core';
 
-export const viewModeSchema: z.ZodType<ViewMode> = z.enum(['bullets', 'board']);
+export const viewModeSchema: z.ZodType<ViewMode> = z.enum(['bullets', 'board', 'table']);
 
 export const outlineNodeTypeSchema: z.ZodType<OutlineNodeType> = z.enum([
   'bullet',

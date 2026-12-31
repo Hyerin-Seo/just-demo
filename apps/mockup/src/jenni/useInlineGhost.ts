@@ -140,34 +140,13 @@ function buildSuggestionForCursor(docText: string, pos: number, lineNumber: numb
 }
 
 /**
- * Connects the active CodeMirror 6 editor to inline Jenni AI ghost autocomplete:
- * - On the demo article, immediately places an inline gray ghost suggestion under `## 문헌 검토`.
- * - When the user moves to an empty line under another heading or pauses at a line end (or presses Alt+\),
- *   shows a contextual inline gray ghost suggestion that commits to real black text on Accept / Tab / →.
+ * Connects the active CodeMirror 6 editor to inline AI draft acceptance & citation clicks.
+ * Standalone auto-continue (Alt+\ / pause ghost) is disabled for v1; the gray `| AI 제안` Tab UI
+ * is exclusively summoned by Sticky ("초안 작성") on empty lines.
  */
 export function useInlineGhost(path: string, focused: boolean) {
   useEffect(() => {
     if (!focused) return;
-
-    // Auto-show the iconic demo suggestion right under "## 문헌 검토" when opening the demo article.
-    const initTimer = window.setTimeout(() => {
-      const view = activeEditor.api?.getEditorView();
-      if (!view) return;
-      const docText = view.state.doc.toString();
-      if (path !== DEMO_ARTICLE_PATH) return;
-      const marker = "## 문헌 검토\n\n";
-      const idx = docText.indexOf(marker);
-      if (idx === -1) return;
-      const targetPos = idx + marker.length;
-      const line = view.state.doc.lineAt(targetPos);
-      // Only show if the line under "## 문헌 검토" is still empty (not yet accepted).
-      if (line.text.trim() !== "") return;
-      const suggestion = buildSuggestionForCursor(docText, line.from, line.number);
-      view.dispatch({
-        selection: EditorSelection.cursor(line.from),
-        effects: setGhostSuggestion.of(suggestion),
-      });
-    }, 120);
 
     const onAccepted = (e: Event) => {
       const detail = (e as CustomEvent<{ text: string; citationId?: string }>).detail;
@@ -182,26 +161,12 @@ export function useInlineGhost(path: string, focused: boolean) {
       if (detail?.id) openCitationPopover(detail.id, detail.rect);
     };
 
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.altKey && (e.key === "\\" || e.code === "Backslash")) {
-        e.preventDefault();
-        triggerGhostAtCursor();
-      }
-    };
-
-    const onTriggerGhost = () => triggerGhostAtCursor();
-
     window.addEventListener("jenni:ghost-accepted", onAccepted);
     window.addEventListener("jenni:open-citation", onOpenCitation);
-    window.addEventListener("jenni:trigger-ghost", onTriggerGhost);
-    window.addEventListener("keydown", onKeyDown);
 
     return () => {
-      window.clearTimeout(initTimer);
       window.removeEventListener("jenni:ghost-accepted", onAccepted);
       window.removeEventListener("jenni:open-citation", onOpenCitation);
-      window.removeEventListener("jenni:trigger-ghost", onTriggerGhost);
-      window.removeEventListener("keydown", onKeyDown);
     };
   }, [path, focused]);
 }

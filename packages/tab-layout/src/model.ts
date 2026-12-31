@@ -12,6 +12,47 @@ export interface ViewState {
   [key: string]: unknown;
 }
 
+export type ChromeTabGroupColor =
+  | "purple"
+  | "blue"
+  | "cyan"
+  | "green"
+  | "yellow"
+  | "orange"
+  | "pink"
+  | "red";
+
+export const CHROME_TAB_GROUP_COLOR_ORDER: readonly ChromeTabGroupColor[] = [
+  "purple",
+  "blue",
+  "cyan",
+  "green",
+  "yellow",
+  "orange",
+  "pink",
+  "red",
+];
+
+export const CHROME_TAB_GROUP_COLORS: Readonly<
+  Record<ChromeTabGroupColor, { readonly hex: string; readonly bg: string; readonly label: string }>
+> = {
+  purple: { hex: "#7c3aed", bg: "rgba(124, 58, 237, 0.14)", label: "보라" },
+  blue: { hex: "#2563eb", bg: "rgba(37, 99, 235, 0.14)", label: "파랑" },
+  cyan: { hex: "#0891b2", bg: "rgba(8, 145, 178, 0.14)", label: "청록" },
+  green: { hex: "#16a34a", bg: "rgba(22, 163, 74, 0.14)", label: "초록" },
+  yellow: { hex: "#ca8a04", bg: "rgba(202, 138, 4, 0.15)", label: "노랑" },
+  orange: { hex: "#ea580c", bg: "rgba(234, 88, 12, 0.14)", label: "주황" },
+  pink: { hex: "#db2777", bg: "rgba(219, 39, 119, 0.14)", label: "분홍" },
+  red: { hex: "#dc2626", bg: "rgba(220, 38, 38, 0.14)", label: "빨강" },
+};
+
+export interface ChromeTabGroupMeta {
+  id: string;
+  title: string;
+  color: ChromeTabGroupColor;
+  collapsed: boolean;
+}
+
 export interface Tab {
   id: string;
   view: ViewState;
@@ -20,6 +61,8 @@ export interface Tab {
   forward: ViewState[];
   /** Tabs sharing a link group follow each other's navigation ("Link with tab…"). */
   linkGroup?: string | null;
+  /** Chrome-style colored Tab Group id (optional). */
+  tabGroupId?: string;
 }
 
 export interface TabGroup {
@@ -57,6 +100,8 @@ export interface LayoutState {
   /** Most-recently-activated tab ids, newest last — used to pick the tab shown after a close. */
   recent: string[];
   closed: ClosedTab[];
+  /** Chrome-style colored Tab Groups metadata keyed by group id. */
+  tabGroups?: Record<string, ChromeTabGroupMeta>;
 }
 
 export const EMPTY_VIEW: ViewState = { type: "empty" };
@@ -195,6 +240,8 @@ export class LayoutModel {
     for (const t of groups.flatMap((g) => g.tabs)) if (t.linkGroup && (linkCount.get(t.linkGroup) ?? 0) < 2) t.linkGroup = null;
     const liveIds = new Set(groups.flatMap((g) => g.tabs.map((t) => t.id)));
     draft.recent = draft.recent.filter((id) => liveIds.has(id)).slice(-100);
+    this.normalizeTabGroupContiguity(draft);
+    this.pruneEmptyTabGroups(draft);
     this.commit(draft);
   }
 
@@ -286,7 +333,13 @@ export class LayoutModel {
         d.activeGroupId = group.id;
       } else if (mode === "current" || mode === "tab") {
         const t = this.makeTab(view);
-        const at = active ? group.tabs.indexOf(active) + 1 : group.tabs.length;
+        let at = active ? group.tabs.indexOf(active) + 1 : group.tabs.length;
+        // Never split an existing Chrome Tab Group when opening a new ungrouped tab
+        if (active?.tabGroupId) {
+          while (at < group.tabs.length && group.tabs[at].tabGroupId === active.tabGroupId) {
+            at += 1;
+          }
+        }
         group.tabs.splice(at, 0, t);
         group.activeTabId = t.id;
         d.activeGroupId = group.id;
@@ -304,7 +357,17 @@ export class LayoutModel {
   }
 
   newTab(groupId?: string): string {
-    return this.open(EMPTY_VIEW, "tab", groupId);
+    let openedId = "";
+    this.mutate((d) => {
+      const group = findGroup(d.root, groupId ?? d.activeGroupId) ?? allGroups(d.root)[0];
+      const t = this.makeTab(EMPTY_VIEW);
+      group.tabs.push(t);
+      group.activeTabId = t.id;
+      d.activeGroupId = group.id;
+      openedId = t.id;
+      d.recent = [...d.recent.filter((id) => id !== openedId), openedId];
+    });
+    return openedId;
   }
 
   /** Change what a specific tab shows (records history). */
@@ -491,6 +554,20 @@ export class LayoutModel {
       if (src.group.id === target.id && src.index < index) at -= 1;
       at = Math.max(0, Math.min(at, target.tabs.length));
       target.tabs.splice(at, 0, src.tab);
+      const prevTab = target.tabs[at - 1];
+      const nextTab = target.tabs[at + 1];
+      if (prevTab?.tabGroupId && prevTab.tabGroupId === nextTab?.tabGroupId) {
+        // Dropped strictly between two tabs of the same group → join that group (Chrome behavior)
+        src.tab.tabGroupId = prevTab.tabGroupId;
+      } else if (src.tab.tabGroupId) {
+        const gid = src.tab.tabGroupId;
+        const adjacentSame = prevTab?.tabGroupId === gid || nextTab?.tabGroupId === gid;
+        const otherInPane = target.tabs.some((t) => t.id !== src.tab.id && t.tabGroupId === gid);
+        if (!adjacentSame && otherInPane) {
+          // Dragged out away from its group → ungroup this tab
+          delete src.tab.tabGroupId;
+        }
+      }
       target.activeTabId = tabId;
       if (src.group.id !== target.id && src.group.activeTabId === tabId) {
         const remaining = new Set(src.group.tabs.map((t) => t.id));
@@ -629,6 +706,222 @@ export class LayoutModel {
       }
       d.closed = d.closed.filter((c) => !gone(c.view));
     });
+  }
+
+  /* ---------- Chrome-style Tab Groups ---------- */
+
+  getTabGroups(): Record<string, ChromeTabGroupMeta> {
+    return this.state.tabGroups ?? {};
+  }
+
+  private normalizeTabGroupContiguity(d: LayoutState) {
+    if (!d.tabGroups) return;
+    for (const g of allGroups(d.root)) {
+      const seen = new Set<string>();
+      const nextTabs: Tab[] = [];
+      for (let i = 0; i < g.tabs.length; i++) {
+        const t = g.tabs[i];
+        const gid = t.tabGroupId && d.tabGroups[t.tabGroupId] ? t.tabGroupId : undefined;
+        if (!gid) {
+          if (t.tabGroupId) delete t.tabGroupId;
+          nextTabs.push(t);
+          continue;
+        }
+        if (seen.has(gid)) continue;
+        seen.add(gid);
+        for (const cand of g.tabs) {
+          if (cand.tabGroupId === gid) nextTabs.push(cand);
+        }
+      }
+      g.tabs = nextTabs;
+    }
+  }
+
+  private pruneEmptyTabGroups(d: LayoutState) {
+    if (!d.tabGroups) return;
+    const used = new Set<string>();
+    for (const g of allGroups(d.root)) {
+      for (const t of g.tabs) {
+        if (t.tabGroupId) used.add(t.tabGroupId);
+      }
+    }
+    for (const id of Object.keys(d.tabGroups)) {
+      if (!used.has(id)) delete d.tabGroups[id];
+    }
+  }
+
+  createTabGroup(tabIds: string[], opts?: { title?: string; color?: ChromeTabGroupColor }): string | null {
+    let createdId: string | null = null;
+    this.mutate((d) => {
+      const hits = tabIds
+        .map((id) => findTab(d.root, id))
+        .filter((h): h is NonNullable<typeof h> => Boolean(h));
+      if (hits.length === 0) return;
+      d.tabGroups = d.tabGroups ?? {};
+      const existingCount = Object.keys(d.tabGroups).length;
+      const color = opts?.color ?? CHROME_TAB_GROUP_COLOR_ORDER[existingCount % CHROME_TAB_GROUP_COLOR_ORDER.length];
+      const title = opts?.title?.trim() || `그룹 ${existingCount + 1}`;
+      const id = this.idGen("cg");
+      d.tabGroups[id] = { id, title, color, collapsed: false };
+      const anchorGroup = hits[0].group;
+      const anchorIdx = hits[0].index;
+      const movedTabs: Tab[] = [];
+      for (const tabId of tabIds) {
+        const hit = findTab(d.root, tabId);
+        if (!hit) continue;
+        const [tab] = hit.group.tabs.splice(hit.index, 1);
+        if (hit.group.activeTabId === tab.id) {
+          hit.group.activeTabId = hit.group.tabs[Math.min(hit.index, hit.group.tabs.length - 1)]?.id ?? null;
+        }
+        tab.tabGroupId = id;
+        movedTabs.push(tab);
+      }
+      const insertAt = Math.min(anchorIdx, anchorGroup.tabs.length);
+      anchorGroup.tabs.splice(insertAt, 0, ...movedTabs);
+      anchorGroup.activeTabId = movedTabs[0]?.id ?? anchorGroup.activeTabId;
+      d.activeGroupId = anchorGroup.id;
+      this.pruneEmptyTabGroups(d);
+      createdId = id;
+    });
+    return createdId;
+  }
+
+  addTabToGroup(tabId: string, tabGroupId: string) {
+    this.mutate((d) => {
+      const meta = d.tabGroups?.[tabGroupId];
+      if (!meta) return;
+      const hit = findTab(d.root, tabId);
+      if (!hit) return;
+      // Find the pane that already holds members of this tabGroupId
+      let targetPane: TabGroup | null = null;
+      let lastMemberIdx = -1;
+      for (const g of allGroups(d.root)) {
+        for (let i = 0; i < g.tabs.length; i++) {
+          if (g.tabs[i].tabGroupId === tabGroupId) {
+            targetPane = g;
+            lastMemberIdx = i;
+          }
+        }
+      }
+      const [tab] = hit.group.tabs.splice(hit.index, 1);
+      if (hit.group.activeTabId === tab.id) {
+        hit.group.activeTabId = hit.group.tabs[Math.min(hit.index, hit.group.tabs.length - 1)]?.id ?? null;
+      }
+      tab.tabGroupId = tabGroupId;
+      const dest = targetPane ?? hit.group;
+      const insertIdx =
+        targetPane && lastMemberIdx >= 0
+          ? Math.min(dest === hit.group && hit.index <= lastMemberIdx ? lastMemberIdx : lastMemberIdx + 1, dest.tabs.length)
+          : dest.tabs.length;
+      dest.tabs.splice(insertIdx, 0, tab);
+      dest.activeTabId = tab.id;
+      d.activeGroupId = dest.id;
+      meta.collapsed = false;
+      this.pruneEmptyTabGroups(d);
+    });
+  }
+
+  removeTabFromGroup(tabId: string) {
+    this.mutate((d) => {
+      const hit = findTab(d.root, tabId);
+      if (!hit || !hit.tab.tabGroupId) return;
+      delete hit.tab.tabGroupId;
+      this.pruneEmptyTabGroups(d);
+    });
+  }
+
+  mergeTabsIntoGroup(dragTabId: string, targetTabId: string) {
+    if (dragTabId === targetTabId) return;
+    const dragHit = findTab(this.state.root, dragTabId);
+    const targetHit = findTab(this.state.root, targetTabId);
+    if (!dragHit || !targetHit) return;
+    const targetGroupId = targetHit.tab.tabGroupId;
+    const dragGroupId = dragHit.tab.tabGroupId;
+    if (targetGroupId && this.state.tabGroups?.[targetGroupId]) {
+      this.addTabToGroup(dragTabId, targetGroupId);
+      return;
+    }
+    if (dragGroupId && this.state.tabGroups?.[dragGroupId]) {
+      this.addTabToGroup(targetTabId, dragGroupId);
+      return;
+    }
+    this.createTabGroup([targetTabId, dragTabId]);
+  }
+
+  renameTabGroup(tabGroupId: string, title: string) {
+    this.mutate((d) => {
+      const meta = d.tabGroups?.[tabGroupId];
+      if (!meta) return;
+      meta.title = title;
+    });
+  }
+
+  recolorTabGroup(tabGroupId: string, color: ChromeTabGroupColor) {
+    this.mutate((d) => {
+      const meta = d.tabGroups?.[tabGroupId];
+      if (!meta) return;
+      meta.color = color;
+    });
+  }
+
+  toggleTabGroupCollapsed(tabGroupId: string) {
+    this.mutate((d) => {
+      const meta = d.tabGroups?.[tabGroupId];
+      if (!meta) return;
+      meta.collapsed = !meta.collapsed;
+    });
+  }
+
+  ungroupTabGroup(tabGroupId: string) {
+    this.mutate((d) => {
+      for (const g of allGroups(d.root)) {
+        for (const t of g.tabs) {
+          if (t.tabGroupId === tabGroupId) delete t.tabGroupId;
+        }
+      }
+      if (d.tabGroups) delete d.tabGroups[tabGroupId];
+    });
+  }
+
+  closeTabGroup(tabGroupId: string) {
+    this.mutate((d) => {
+      for (const g of allGroups(d.root)) {
+        const before = g.tabs.length;
+        g.tabs = g.tabs.filter((t) => t.tabGroupId !== tabGroupId);
+        if (g.tabs.length !== before && !g.tabs.some((t) => t.id === g.activeTabId)) {
+          g.activeTabId = g.tabs[0]?.id ?? null;
+        }
+      }
+      if (d.tabGroups) delete d.tabGroups[tabGroupId];
+    });
+  }
+
+  openTabInGroup(tabGroupId: string, view: ViewState = EMPTY_VIEW): string | null {
+    let createdTabId: string | null = null;
+    this.mutate((d) => {
+      const meta = d.tabGroups?.[tabGroupId];
+      if (!meta) return;
+      let targetPane: TabGroup | null = null;
+      let lastIdx = -1;
+      for (const g of allGroups(d.root)) {
+        for (let i = 0; i < g.tabs.length; i++) {
+          if (g.tabs[i].tabGroupId === tabGroupId) {
+            targetPane = g;
+            lastIdx = i;
+          }
+        }
+      }
+      const dest = targetPane ?? findGroup(d.root, d.activeGroupId) ?? allGroups(d.root)[0];
+      if (!dest) return;
+      const tab: Tab = { id: this.idGen("t"), view: clone(view), pinned: false, back: [], forward: [], tabGroupId };
+      const at = lastIdx >= 0 ? lastIdx + 1 : dest.tabs.length;
+      dest.tabs.splice(at, 0, tab);
+      dest.activeTabId = tab.id;
+      d.activeGroupId = dest.id;
+      meta.collapsed = false;
+      createdTabId = tab.id;
+    });
+    return createdTabId;
   }
 
   /* ---------- persistence ---------- */

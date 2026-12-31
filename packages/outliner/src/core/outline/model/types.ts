@@ -7,8 +7,8 @@ import type { OutlineFormatVersion } from './version';
 
 export type NodeId = string;
 
-/** 뷰 모드: 불릿 아웃라인 뷰 vs 칸반 보드 뷰 */
-export type ViewMode = 'bullets' | 'board';
+/** 뷰 모드: 불릿 아웃라인 뷰 / 칸반 보드 뷰 / 인라인 테이블(Dataview) 뷰 */
+export type ViewMode = 'bullets' | 'board' | 'table';
 
 /** 노드 스타일/의미적 타입 */
 export type OutlineNodeType =

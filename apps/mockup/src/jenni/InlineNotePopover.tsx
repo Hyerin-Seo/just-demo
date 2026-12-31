@@ -783,32 +783,32 @@ export const InlineNotePopover = forwardRef<HTMLDivElement, InlineNotePopoverPro
 
             <div className="nlm-fn-foot-right">
               {hasBlockText ? (
-                <>
-                  <button
-                    type="button"
-                    className="nlm-fn-action-btn is-secondary"
-                    title="기존 문장을 유지하고 뒤에 다음 문장 이어쓰기"
-                    onClick={() => onGenerate("continue")}
-                  >
-                    이어쓰기
-                  </button>
-                  <button
-                    type="button"
-                    className={cx("nlm-fn-action-btn is-primary", hasContent && "is-ready")}
-                    title="포스트잇 내용을 현재 블록에 적용 (인라인 Diff)"
-                    onClick={() => onGenerate("refine")}
-                  >
-                    적용
-                  </button>
-                </>
+                <button
+                  type="button"
+                  className={cx("nlm-fn-action-btn is-primary", hasContent && "is-ready")}
+                  title="포스트잇 내용을 현재 블록에 수정 적용 (Ctrl+Enter)"
+                  onClick={() => onGenerate("refine")}
+                >
+                  <span>수정 적용</span>
+                  <span className="fb-kbd-group is-on-dark">
+                    <kbd className="fb-kbd">Ctrl</kbd>
+                    <span className="fb-kbd-plus">+</span>
+                    <kbd className="fb-kbd">↵</kbd>
+                  </span>
+                </button>
               ) : (
                 <button
                   type="button"
                   className={cx("nlm-fn-action-btn is-primary", hasContent && "is-ready")}
-                  title="빈 블록에 초안 작성"
+                  title="모아둔 포스트잇으로 빈 줄에 AI 초안 제안 (Ctrl+Enter)"
                   onClick={() => onGenerate("continue")}
                 >
-                  초안 쓰기
+                  <span>초안 작성</span>
+                  <span className="fb-kbd-group is-on-dark">
+                    <kbd className="fb-kbd">Ctrl</kbd>
+                    <span className="fb-kbd-plus">+</span>
+                    <kbd className="fb-kbd">↵</kbd>
+                  </span>
                 </button>
               )}
             </div>

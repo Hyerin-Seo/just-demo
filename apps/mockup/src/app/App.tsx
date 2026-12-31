@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useRef, useState } from "react";
-import { Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, ShieldCheck, MessageCircle, Users, Globe } from "lucide-react";
+import { Bookmark, Image as ImageIcon, FileText, FileAudio, FileVideo, ListTree, FileQuestion, Files, Command, Sun, Moon, PanelLeft, ShieldCheck, MessageCircle, Users, Globe, Highlighter, LayoutTemplate } from "lucide-react";
 import { Workspace, type ViewContext, type ViewState } from "@just-demo/tab-layout";
 import { DRAG_MIME } from "@just-demo/ui";
 import { OverlayHost, SuggestHost, cx, type MenuItem } from "@just-demo/ui";
@@ -16,9 +16,11 @@ import { RightAiPanel } from "../jenni/RightAiPanel";
 import { FloatingAiChatBar } from "../jenni/FloatingAiChatBar";
 import { JenniModalHost } from "../jenni/Modals";
 import { CommentPopoverHost } from "../jenni/CommentOverlay";
+import { HighlightPopoverHost } from "../jenni/ReadwiseHighlightPopover";
 import { commentsStore } from "../jenni/comments-store";
 import { jenniUi, openWebBeside, watchReadingLayout } from "../jenni/store";
 import { matchLibraryOrMediaForFile } from "../jenni/doc-library-store";
+import { isBookmarked, toggleBookmark } from "../jenni/tab-groups-store";
 
 function titleOf(view: ViewState): string {
   if (view.type === "webviewer") return String(view.title || view.url || "Web Viewer");
@@ -74,6 +76,7 @@ function SidebarResizer({ side }: { side: "left" | "right" }) {
 const Ribbon = memo(function Ribbon() {
   const theme = useStore(settings, (s) => s.theme);
   const leftOpen = useStore(settings, (s) => s.leftOpen);
+  const leftTab = useStore(settings, (s) => s.leftTab);
   const rightOpen = useStore(settings, (s) => s.rightOpen);
   const mode = useStore(jenniUi, (j) => j.rightPanelMode);
   const openCommentCount = useStore(commentsStore, (c) => c.threads.filter((t) => !t.resolved).length);
@@ -91,6 +94,34 @@ const Ribbon = memo(function Ribbon() {
         </button>
         <button className="clickable-icon side-dock-ribbon-action" aria-label="Open command palette" title="Open command palette" onClick={openCommandPalette}>
           <Command />
+        </button>
+        <button
+          className={cx("clickable-icon side-dock-ribbon-action", leftOpen && leftTab === "highlights" && "is-active")}
+          aria-label="수집함 (하이라이트)"
+          title="수집함 (하이라이트)"
+          onClick={() => {
+            if (leftOpen && leftTab === "highlights") {
+              settings.set({ leftTab: "files" });
+            } else {
+              settings.set({ leftOpen: true, leftTab: "highlights" });
+            }
+          }}
+        >
+          <Highlighter />
+        </button>
+        <button
+          className={cx("clickable-icon side-dock-ribbon-action", leftOpen && leftTab === "templates" && "is-active")}
+          aria-label="컴포넌트 템플릿"
+          title="컴포넌트 템플릿"
+          onClick={() => {
+            if (leftOpen && leftTab === "templates") {
+              settings.set({ leftTab: "files" });
+            } else {
+              settings.set({ leftOpen: true, leftTab: "templates" });
+            }
+          }}
+        >
+          <LayoutTemplate />
         </button>
         <button
           className={cx("clickable-icon side-dock-ribbon-action gb-ribbon-comment-btn", rightOpen && mode === "comments" && "is-active")}
@@ -144,7 +175,15 @@ const Ribbon = memo(function Ribbon() {
 const tabMenuItems = (tab: { view: ViewState }): MenuItem[] => {
   const p = tab.view.path;
   if (!p) return [];
+  const bookmarked = isBookmarked(p);
   return [
+    {
+      title: bookmarked ? "책갈피에서 제거" : "책갈피에 추가",
+      icon: <Bookmark />,
+      onClick: () => {
+        toggleBookmark(p);
+      },
+    },
     {
       title: "Reveal file in navigation",
       icon: <PanelLeft />,
@@ -343,6 +382,7 @@ export function App() {
       <SuggestHost />
       <JenniModalHost />
       <CommentPopoverHost />
+      <HighlightPopoverHost />
       {settingsOpen && <SettingsModal onClose={() => setSettingsOpen(false)} />}
       <VaultChooser />
     </div>

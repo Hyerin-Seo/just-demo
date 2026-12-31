@@ -63,8 +63,8 @@ export function flattenTree(
         isAncestorCompleted: ancestorCompleted,
       });
 
-      // 접혀있지 않은 자식 노드만 전개
-      if (hasChildren && !isFolded) {
+      // 접혀있지 않은 자식 노드만 전개 (인라인 테이블 뷰로 표시 중인 노드는 테이블 컴포넌트가 자식을 직접 렌더링)
+      if (hasChildren && !isFolded && node.viewMode !== 'table') {
         traverse(
           node.children,
           depth + 1,

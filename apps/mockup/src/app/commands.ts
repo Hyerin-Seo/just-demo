@@ -278,7 +278,9 @@ export function commands(): Command[] {
       when: () => layout.getActiveTab()?.view.type === "outline",
       run: () => exportOutline(layout.getActiveTab()!.view.path!),
     },
-    { id: "tags", name: "Tags: Show tags", run: () => settings.set({ leftOpen: true, leftTab: "tags" }) },
+    { id: "bookmarks", name: "Bookmarks: Show bookmarks", run: () => settings.set({ leftOpen: true, leftTab: "bookmarks" }) },
+    { id: "tab-groups", name: "Tab groups: Show tab groups", run: () => settings.set({ leftOpen: true, leftTab: "groups" }) },
+    { id: "readwise-highlights", name: "Readwise: Show all highlights", run: () => settings.set({ leftOpen: true, leftTab: "highlights" }) },
     {
       id: "empty-trash",
       name: "휴지통 비우기 (Empty trash)",

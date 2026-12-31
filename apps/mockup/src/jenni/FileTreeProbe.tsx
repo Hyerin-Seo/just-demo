@@ -26,6 +26,7 @@ import { DRAG_MIME, cx, dragManager, notice } from "@just-demo/ui";
 import { createStore, explorer, layout, openFile, settings, ui, useStore, vault } from "../app/store";
 import { slotMemoStore } from "./slot-memo-store";
 import { commentsStore } from "./comments-store";
+import { MascotSvg } from "./MascotStudio";
 
 export type ProbeMode = "recent" | "remind" | "folder" | "search";
 
@@ -214,13 +215,7 @@ export function ProbeMascot({
       style={{ width: size, height: size }}
       aria-hidden="true"
     >
-      <svg viewBox="0 0 28 28" width={size} height={size} fill="none">
-        <circle cx="14" cy="14" r="12.5" className="vds-mascot-face" />
-        <g className="vds-mascot-eyes">
-          <rect x="9.6" y="10.2" width="2.4" height="5.2" rx="1.2" className="vds-mascot-eye" />
-          <rect x="15.2" y="10.2" width="2.4" height="5.2" rx="1.2" className="vds-mascot-eye" />
-        </g>
-      </svg>
+      <MascotSvg size={size} />
     </span>
   );
 }

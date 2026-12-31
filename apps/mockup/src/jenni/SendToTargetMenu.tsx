@@ -154,7 +154,7 @@ export function sendTextToScaffold(targetPath: string, text: string) {
   const cur = vault.read(f);
   const next = cur.trimEnd() ? `${cur.trimEnd()}\n\n${block}` : block;
   vault.modify(f, next);
-  notice(`"${f.basename}" 스캐폴드에 새 섹션을 추가했습니다`);
+  notice(`"${f.basename}" Storyline에 새 섹션을 추가했습니다`);
 }
 
 /** Save text as a new Note card on the target document's Notes tab and reveal it. */
@@ -340,7 +340,7 @@ export function SendToTargetPopover({
             onClick={() => run(() => sendTextToScaffold(primaryMdPath, request.text))}
           >
             <Sparkles size={13} className="jn-send-ico" />
-            <span className="jn-send-text">스캐폴드 섹션으로 추가</span>
+            <span className="jn-send-text">Storyline 섹션으로 추가</span>
           </button>
         )}
         {primaryDocPath && (

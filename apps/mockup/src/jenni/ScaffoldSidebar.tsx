@@ -723,7 +723,7 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
       ref={asideRef}
       className={cx("gb-scaffold-sidebar", resizing && "is-resizing")}
       style={{ width: effectiveWidth, flexBasis: effectiveWidth }}
-      aria-label="스캐폴드 및 그래프 사이드바"
+      aria-label="Storyline 및 그래프 사이드바"
     >
       {/* Top tabs: Outline (md only) | Library | Notes */}
       <div className="gb-scaffold-tabs">
@@ -773,7 +773,7 @@ export const ScaffoldSidebar = memo(function ScaffoldSidebar({
       {/* Unified Sub-header row across all 3 tabs: Scaffold / Library / Notes + right-aligned actions */}
       <div className="gb-scaffold-subhead">
         <span className="gb-scaffold-subhead-label">
-          {tab === "outline" ? "Scaffold" : tab === "library" ? "Library" : "Sticky"}
+          {tab === "outline" ? "Storyline" : tab === "library" ? "Library" : "Sticky"}
         </span>
         <div className="gb-scaffold-subhead-actions">
           {tab === "outline" && (
